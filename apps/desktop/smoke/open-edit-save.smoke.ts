@@ -2200,10 +2200,14 @@ test("a saved writing review resumes after a native restart without contacting i
     assert.equal(await readFile(renamedDraft, "utf8"), changed);
     const overlapping = changed.replace("First edit.", "Author's first edit.");
     await writeFile(renamedDraft, overlapping);
+    // The editor renders only the lines near its reading position (the end of the draft),
+    // so bring the edited table row at the top into view before reading it.
     await waitForView(
       "the later author edit to load from disk",
       `const tab = document.querySelector('[role=tab][aria-selected=true]');
        const panel = document.getElementById(tab?.getAttribute('aria-controls'));
+       const scroller = panel?.querySelector('.cm-scroller');
+       if (scroller?.scrollTop) scroller.scrollTop = 0;
        return tab?.textContent === 'renamed-writing-review.md' &&
          panel?.querySelector('.cm-content')?.textContent.includes("Author's first edit.");`,
     );
@@ -3242,7 +3246,7 @@ test("a shared writing skill uses fresh materials and the recipient's native con
     );
     await addPastedWritingMaterial(trialMaterial);
     await clickPath(
-      "//section[@aria-label='Ask AI']//button[starts-with(normalize-space(.), 'Trial run ·')]",
+      "//section[@aria-label='Ask AI']//button[starts-with(@aria-label, 'Trial run ·')]",
     );
     await showsIn(composer, "Trial result");
     assert.equal(received.length, 2);
@@ -4288,7 +4292,7 @@ if (prompt.instruction === ${JSON.stringify(cancelInstruction)}) {
     "const option = document.querySelector('aside[aria-label=\"Annotations\"] option[value=\"direct\"]'); if (!option) return false; option.parentElement.value = option.value; option.parentElement.dispatchEvent(new Event('change', { bubbles: true })); return true;",
   );
   await clickPath(
-    "//aside[@aria-label='Annotations']//button[@type='submit' and not(@disabled) and contains(.,'Apply directly') and contains(.,'Codex')]",
+    "//aside[@aria-label='Annotations']//button[@type='submit' and not(@disabled) and contains(@aria-label,'Apply directly') and contains(@aria-label,'Codex')]",
   );
   await waitForView(
     "the native Agent’s annotation edit to apply",
