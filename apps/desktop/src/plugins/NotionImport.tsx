@@ -1,9 +1,15 @@
 import { useState } from "react";
-import { useT } from "../i18n/index.ts";
+import { type Translate, useT } from "../i18n/index.ts";
 import type { Platform } from "../platform/platform.ts";
 import { Icon } from "../ui/Icon.tsx";
 import { canImportArchive } from "./host.ts";
 import type { importNotion } from "./notion-import.ts";
+
+/** The importer words its own failures (see `NotionImportError`); anything else gets a generic notice. */
+function failureText(error: unknown, t: Translate) {
+  if (error instanceof Error && error.name === "NotionImportError") return error.message;
+  return t("notion.failed", { reason: error instanceof Error ? error.message : String(error) });
+}
 
 interface Props {
   id: string;
@@ -29,7 +35,7 @@ export function NotionImport({ id, platform, busy, setBusy, onOpenFolder }: Prop
       const { importNotion } = await import("./notion-import.ts");
       setResult(await importNotion(platform, id, file, parent, name, t));
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(failureText(e, t));
     } finally {
       setBusy(false);
     }
@@ -81,7 +87,7 @@ export function NotionImport({ id, platform, busy, setBusy, onOpenFolder }: Prop
             setName(archive.name.replace(/\.zip$/i, ""));
             setError("");
           } catch (e) {
-            setError(e instanceof Error ? e.message : String(e));
+            setError(failureText(e, t));
           }
         }}
       >

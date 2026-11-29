@@ -8,6 +8,15 @@ function idOf(name: string) {
   return name.match(pageId)?.[1]?.replaceAll("-", "").toLowerCase();
 }
 
+/** A reference as the writer would recognise it: `Field%20notes.md` reads as `Field notes.md`. */
+function readable(href: string) {
+  try {
+    return decodeURIComponent(href);
+  } catch {
+    return href;
+  }
+}
+
 /** Only resolve targets against archive entries. References never initiate file or network reads. */
 export function archiveLinks(
   outputs: Map<string, string>,
@@ -113,7 +122,7 @@ export function archiveLinks(
             owner.name === "Image" ||
             /\.(?!html?\b|md\b|markdown\b)[\w]+(?:[?#]|$)/i.test(href.split("/").at(-1) ?? "");
           issues.add(
-            `${outputs.get(source)}:${line} — ${t(asset ? "notion.missingAsset" : "notion.missingLink")} — ${href}`,
+            `${outputs.get(source)}:${line} — ${t(asset ? "notion.missingAsset" : "notion.missingLink")} — ${readable(href)}`,
           );
         } else if (mapped !== href) {
           if (owner.name === "Autolink")

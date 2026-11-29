@@ -132,7 +132,9 @@ export function Proofreading({
   return (
     <section
       aria-label={t("proofreading.suggestion")}
-      className="flex flex-wrap items-center gap-x-1.5 gap-y-1 border-b border-(--mint-line) bg-(--mint-surface) px-4 py-1 text-[13px]"
+      // Floats over the top of the editor: a suggestion neither moves nor covers the line
+      // being typed, which sits lower in the view while writing.
+      className="mint-popover absolute inset-x-0 top-3 z-20 mx-auto flex w-fit max-w-[min(40rem,calc(100%-2rem))] flex-wrap items-center gap-x-1.5 gap-y-1 px-3 py-1.5 text-[13px]"
     >
       <span className="min-w-0 flex-1 wrap-anywhere" role="status">
         <del className="text-(--mint-muted) decoration-(--mint-error-fg)">{original}</del>{" "}

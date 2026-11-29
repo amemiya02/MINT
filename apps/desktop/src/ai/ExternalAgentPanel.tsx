@@ -534,7 +534,18 @@ function ExternalAgentPanel({
             type="button"
             disabled={busy}
             className="mint-btn"
-            onClick={() => void run(async () => setFound(await platform.discover()))}
+            onClick={() =>
+              void run(async () => {
+                const paths = await platform.discover();
+                setFound(paths);
+                // One installation found: show it right away instead of asking for another click.
+                const [only] = paths;
+                if (paths.length === 1 && only && !agent) {
+                  picker.clear();
+                  select(await platform.inspect(only));
+                }
+              })
+            }
           >
             <Icon name="search" size={14} />
             {t("agent.discover")}

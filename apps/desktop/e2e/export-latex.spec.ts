@@ -13,7 +13,8 @@ test("LaTeX alone typesets the current draft and can be disabled independently",
   page,
 }, info) => {
   const manuscript =
-    "# 结果 Results & limits\n\n- Yield: 50%\n- Mass $m_1$\n\n$$\n\\frac{a}{b}\n$$\n\n";
+    "# 结果 Results & limits\n\n- Yield: 50%\n- Mass $m_1$\n\n$$\n\\frac{a}{b}\n$$\n\n" +
+    "## 2. 方法\n\n| Step | Source |\n|---|---|\n| 1 | [data](https://example.com/a_b?x=1#c) |\n\n";
   await launch(page, {
     locale: "en-US",
     files: { "/notes/report.md": manuscript, [settingsPath]: '{"autosave":false}' },
@@ -44,6 +45,10 @@ test("LaTeX alone typesets the current draft and can be disabled independently",
     "\\item Yield: 50\\%",
     "\\item Mass $m_1$",
     "\\frac{a}{b}",
+    "\\subsection*{2. 方法}",
+    "\\begin{tabular}{ll}\n\\hline\nStep & Source \\\\\n\\hline",
+    "1 & \\href{https://example.com/a_b?x=1\\#c}{data} \\\\",
+    "\\usepackage[hidelinks,bookmarks=false]{hyperref}",
     "Unpublished findings.",
   ])
     expect(source).toContain(fragment);

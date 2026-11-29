@@ -644,6 +644,8 @@ function Composer({
   const store = useTabStore();
   const [error, setError] = useState<
     | "sendFailed"
+    | "sendUnauthorized"
+    | "sendNotFound"
     | "agentChanged"
     | "agentTaskCopyUnavailable"
     | "missingSelection"
@@ -756,6 +758,16 @@ function Composer({
         recipient: labelFor(recipient),
       })
     : t("writing.send");
+
+  // The visible button says "Send"; its full name spells out what goes where.
+  const submitLabel = toolPicker.plan?.exact
+    ? t("mcp.send", {
+        send: skillDraft ? t("writing.skill.trial", { send: sendLabel }) : sendLabel,
+        effect: t(`mcp.effect.${toolPicker.plan.effect}`),
+      })
+    : skillDraft
+      ? t("writing.skill.trial", { send: sendLabel })
+      : sendLabel;
 
   const capacity = useMaterialCapacity({
     recipient: recipient && labelFor(recipient),
@@ -1431,7 +1443,11 @@ function Composer({
         ? code
         : code === "agentAccessRequired" || code === "agentChanged"
           ? "agentChanged"
-          : "sendFailed",
+          : code === 401 || code === 403 || code === "invalidKey"
+            ? "sendUnauthorized"
+            : code === 404
+              ? "sendNotFound"
+              : "sendFailed",
     );
   }
 
@@ -3461,10 +3477,17 @@ function Composer({
                 {t("writing.includeHistory")}
               </label>
             )}
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            {/* Pinned to the bottom of the panel: the materials above can be long. */}
+            <div
+              className={`sticky -bottom-3 z-10 -mx-3 flex flex-wrap items-center justify-between gap-2 border-t border-(--mint-line) px-3 pt-2 pb-3 ${
+                sidebar ? "bg-(--mint-bg)" : "bg-(--mint-raised)"
+              }`}
+            >
               <button
                 type="submit"
-                className="mint-btn mint-btn-primary mint-btn-wrap min-w-0 shrink"
+                aria-label={submitLabel}
+                title={submitLabel}
+                className="mint-btn mint-btn-primary min-w-0 shrink"
                 disabled={
                   !recipient ||
                   !capacity.plan ||
@@ -3481,14 +3504,7 @@ function Composer({
                 }
               >
                 <Icon name="arrowUp" size={14} className="shrink-0" />
-                {toolPicker.plan?.exact
-                  ? t("mcp.send", {
-                      send: skillDraft ? t("writing.skill.trial", { send: sendLabel }) : sendLabel,
-                      effect: t(`mcp.effect.${toolPicker.plan.effect}`),
-                    })
-                  : skillDraft
-                    ? t("writing.skill.trial", { send: sendLabel })
-                    : sendLabel}
+                {t(skillDraft ? "writing.skill.trialShort" : "writing.send")}
               </button>
               <button type="button" className={quietButton} onClick={onSettings}>
                 {t("writing.manage")}

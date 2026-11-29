@@ -6,6 +6,11 @@ import type { Platform } from "../platform/platform.ts";
 import { canImportArchive } from "./host.ts";
 import { archiveLinks } from "./notion-links.ts";
 
+/** A failure the importer has already worded for the writer; anything else is unexpected. */
+export class NotionImportError extends Error {
+  override name = "NotionImportError";
+}
+
 function validSegment(segment: string) {
   return (
     !!segment &&
@@ -21,7 +26,7 @@ function validSegment(segment: string) {
 
 async function readExport(file: File, t: Translate) {
   const limit = 256 * 1024 * 1024;
-  if (file.size > limit) throw new Error(t("notion.large"));
+  if (file.size > limit) throw new NotionImportError(t("notion.large"));
   let total = 0;
   let count = 0;
   function unpack(bytes: Uint8Array) {
@@ -29,12 +34,12 @@ async function readExport(file: File, t: Translate) {
     return unzipSync(bytes, {
       filter(entry) {
         total += entry.originalSize;
-        if (++count > 20000 || total > limit) throw new Error(t("notion.large"));
+        if (++count > 20000 || total > limit) throw new NotionImportError(t("notion.large"));
         if (entry.name.startsWith("__MACOSX/") || baseName(entry.name) === ".DS_Store")
           return false;
         const path = entry.name.replace(/\/$/, "");
         if (!path.split("/").every(validSegment) || path === "__proto__" || paths.has(path))
-          throw new Error(t("notion.invalid", { path }));
+          throw new NotionImportError(t("notion.invalid", { path }));
         paths.add(path);
         return !entry.name.endsWith("/");
       },
@@ -47,7 +52,7 @@ async function readExport(file: File, t: Translate) {
   const merged: Record<string, Uint8Array> = Object.create(null);
   for (const [, part] of entries) {
     for (const [path, data] of Object.entries(unpack(part))) {
-      if (path in merged) throw new Error(t("notion.invalid", { path }));
+      if (path in merged) throw new NotionImportError(t("notion.invalid", { path }));
       merged[path] = data;
     }
   }
@@ -64,11 +69,11 @@ export async function importNotion(
   t: Translate,
 ) {
   const checkGrant = () => {
-    if (!canImportArchive(id)) throw new Error(t("notion.denied"));
+    if (!canImportArchive(id)) throw new NotionImportError(t("notion.denied"));
   };
   checkGrant();
   if (name.startsWith(".") || !validSegment(name))
-    throw new Error(t("notion.invalid", { path: name }));
+    throw new NotionImportError(t("notion.invalid", { path: name }));
   const raw = await readExport(file, t);
   checkGrant();
   const pages = new Map<string, string>();
@@ -79,7 +84,7 @@ export async function importNotion(
   for (const path of Object.keys(raw)) {
     const output = path.replace(/\.html?$/i, ".md");
     const key = output.normalize("NFC").toLowerCase();
-    if (used.has(key)) throw new Error(t("notion.invalid", { path: output }));
+    if (used.has(key)) throw new NotionImportError(t("notion.invalid", { path: output }));
     used.add(key);
     outputs.set(path, output);
   }
@@ -106,15 +111,17 @@ export async function importNotion(
       }
     } else assets.set(path, bytes);
   }
-  if (!pages.size) throw new Error(t("notion.empty"));
+  if (!pages.size) throw new NotionImportError(t("notion.empty"));
   const convertLinks = archiveLinks(outputs, pages, aliases, issues, t);
   for (const [source, output] of outputs) {
     const page = pages.get(output);
     if (page !== undefined) pages.set(output, convertLinks(source, page));
   }
-  let report = "Import report.txt";
+  const reportName = t("notion.reportFile");
+  let report = `${reportName}.txt`;
   if (issues.size) {
-    for (let n = 2; used.has(report.toLowerCase()); n++) report = `Import report (${n}).txt`;
+    for (let n = 2; used.has(report.normalize("NFC").toLowerCase()); n++)
+      report = `${reportName} (${n}).txt`;
     pages.set(report, `${[...issues].join("\n")}\n`);
   }
 
@@ -148,10 +155,17 @@ export async function importNotion(
       const target = await prepareFile(path);
       checkGrant();
       const saved = await platform.saveAsset(parentPath(target), baseName(target), bytes);
-      if (saved !== target) throw new Error(t("notion.invalid", { path }));
+      if (saved !== target) throw new NotionImportError(t("notion.invalid", { path }));
     }
     checkGrant();
-    await platform.rename(stage, destination);
+    await platform.rename(stage, destination).catch((error: unknown) => {
+      // The platform words this in English with the full path; the writer chose only the name.
+      if (
+        /already exists|file exists/i.test(error instanceof Error ? error.message : String(error))
+      )
+        throw new NotionImportError(t("notion.exists", { name }));
+      throw error;
+    });
   } catch (error) {
     await platform.moveToTrash(stage);
     throw error;

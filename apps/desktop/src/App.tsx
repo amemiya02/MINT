@@ -280,9 +280,10 @@ function Window({ platform, store, recovery, onEdited }: WindowProps) {
     const target = store.editor(active.id)?.getAnnotationTarget();
     if (target) setAnnotationDraft({ tab: active, target });
   }
+  // The formatting toolbar is opt-in (View menu): the editor's chrome stays out of the way.
   const [toolbarPositions, setToolbarPositions] = useState<Record<Pane, ToolbarPosition>>({
-    primary: "top",
-    reference: "top",
+    primary: "hidden",
+    reference: "hidden",
   });
   function placeToolbar(position: ToolbarPosition) {
     if (!active) return;
@@ -696,6 +697,20 @@ function Window({ platform, store, recovery, onEdited }: WindowProps) {
     return true;
   }
 
+  /**
+   * Insert a template. A block template (heading, list, quote, table, fence or several
+   * lines) inserted mid-line starts a paragraph of its own, so its first line still parses
+   * as the block it is meant to be.
+   */
+  function insertTemplateAtSelection(text: string) {
+    const editor = activeId === null ? null : store.editor(activeId);
+    if (!editor) return false;
+    const { anchor, head } = editor.getSelection();
+    const before = editor.getText().slice(0, Math.min(anchor, head));
+    const block = text.includes("\n") || /^(#{1,6}\s|[-*+]\s|>|\||```|~~~|\d+[.)]\s)/.test(text);
+    return insertAtSelection(block && before && !before.endsWith("\n") ? `\n\n${text}` : text);
+  }
+
   const content = (
     <div className="flex h-full flex-col bg-(--mint-bg) text-(--mint-fg)">
       <UpdateNotice updates={updates} />
@@ -931,6 +946,37 @@ function Window({ platform, store, recovery, onEdited }: WindowProps) {
                 name={name ?? ""}
                 mode={mode}
                 wordCount={wordCount}
+                plugins={
+                  <>
+                    <PluginEntries
+                      readDocument={() =>
+                        activeId === null ? null : (store.editor(activeId)?.getWordCount() ?? null)
+                      }
+                    />
+                    {canPresentSlides(plugins) && (
+                      <PresentationEntry
+                        key={active.id}
+                        editor={store.editor(active.id)}
+                        dialect={dialect}
+                        platform={platform}
+                        path={active.path}
+                      />
+                    )}
+                    {plugins
+                      .filter((i) => i.enabled && i.manifest.citation === "zotero")
+                      .map((i) => (
+                        <ZoteroCitation
+                          key={JSON.stringify([active.id, i.manifest.id])}
+                          id={i.manifest.id}
+                          platform={platform}
+                          granted={
+                            i.grants.includes("zotero.read") && i.grants.includes("document.write")
+                          }
+                          insert={insertAtSelection}
+                        />
+                      ))}
+                  </>
+                }
               />
             )}
           </div>
@@ -964,38 +1010,12 @@ function Window({ platform, store, recovery, onEdited }: WindowProps) {
             ))}
         </div>
       </div>
-      {active && canPresentSlides(plugins) && (
-        <PresentationEntry
-          key={active.id}
-          editor={store.editor(active.id)}
-          dialect={dialect}
-          platform={platform}
-          path={active.path}
-        />
-      )}
-      {activeId !== null &&
-        plugins
-          .filter((i) => i.enabled && i.manifest.citation === "zotero")
-          .map((i) => (
-            <ZoteroCitation
-              key={JSON.stringify([activeId, i.manifest.id])}
-              id={i.manifest.id}
-              platform={platform}
-              granted={i.grants.includes("zotero.read") && i.grants.includes("document.write")}
-              insert={insertAtSelection}
-            />
-          ))}
-      <PluginEntries
-        readDocument={() =>
-          activeId === null ? null : (store.editor(activeId)?.getWordCount() ?? null)
-        }
-      />
       {paletteVisible && (
         <CommandPalette
           onRun={(id) => run.current(id)}
           onJournal={openJournal}
           onTemplate={(id, name) => {
-            const result = insertTemplate(id, name, insertAtSelection);
+            const result = insertTemplate(id, name, insertTemplateAtSelection);
             setShellError(
               result === "ok"
                 ? null

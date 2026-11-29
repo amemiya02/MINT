@@ -75,7 +75,7 @@ test("converts HTML pages and Notion page links and locates missing references",
   zip.file(`Research ${id}.md`, "# Research\n");
   zip.file(
     "Pages/Checklist.md",
-    `# Checklist\n[Research](https://www.notion.so/Research-${id})\n![Scan](missing.png)\n[Old page](deleted.md)\n[Missing section](Child.html#removed)\n\n\`[Example](not-a-link)\`\n`,
+    `# Checklist\n[Research](https://www.notion.so/Research-${id})\n![Scan](missing%20scan.png)\n[Old page](deleted.md)\n[Missing section](Child.html#removed)\n\n\`[Example](not-a-link)\`\n`,
   );
   await pickFile(page, dialog.getByRole("button", { name: "Notion export (.zip)" }), {
     name: "Transfer.zip",
@@ -85,7 +85,9 @@ test("converts HTML pages and Notion page links and locates missing references",
   await dialog.getByRole("button", { name: "Import", exact: true }).click();
   await expect(dialog).toContainText("Pages/Checklist.md:3");
   await expect(dialog).toContainText("Missing attachment");
-  await expect(dialog).toContainText("missing.png");
+  await expect(dialog).toContainText("missing scan.png");
+  await expect(dialog).not.toContainText("missing%20scan.png");
+  await expect(dialog).toContainText("Items to review · Import report.txt");
   await expect(dialog).toContainText("Pages/Checklist.md:4");
   await expect(dialog).toContainText("Unresolved link");
   await expect(dialog).toContainText("deleted.md");
@@ -97,6 +99,9 @@ test("converts HTML pages and Notion page links and locates missing references",
   expect(await readFile(page, "/chosen/Transfer/Pages/Child.md")).toContain("## Details");
   expect(await readFile(page, "/chosen/Transfer/Pages/Checklist.md")).toContain(
     `[Research](../Research%20${id}.md)`,
+  );
+  expect(await readFile(page, "/chosen/Transfer/Import report.txt")).toContain(
+    "Missing attachment — missing scan.png",
   );
 });
 
@@ -165,7 +170,9 @@ test("cancelling and retrying never replaces an existing folder", async ({ page 
   await expect(submit).toBeEnabled();
   await expect(dialog.getByRole("status")).toHaveCount(0);
   await submit.click();
-  await expect(dialog.getByRole("alert")).toContainText("already exists");
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "A folder named “Notebook” already exists there. Choose another folder name.",
+  );
   expect(await readFile(page, "/chosen/Notebook/Home.md")).toBe("Keep this");
   await dialog.getByLabel("New folder name").fill("Imported");
   await submit.click();

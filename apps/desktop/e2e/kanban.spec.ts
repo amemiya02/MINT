@@ -1,14 +1,14 @@
 import { expect, type Page, test } from "@playwright/test";
-import { externalWrite, launch, readFile } from "./memory-platform.ts";
+import { externalWrite, launch, readFile, settingsPath } from "./memory-platform.ts";
 
 const path = "/notes/trips/draft.md";
 const source =
   "\uFEFF---\r\ntitle: Research\r\nstatus: 'Draft'  # keep\r\n---\r\n\r\nDraft body  \r\n";
 
-async function openBoard(page: Page) {
+async function openBoard(page: Page, files: Record<string, string> = {}) {
   await launch(page, {
     locale: "en-US",
-    files: { [path]: source, "/notes/done.md": "---\nstatus: Done\n---\n" },
+    files: { [path]: source, "/notes/done.md": "---\nstatus: Done\n---\n", ...files },
     openFolderDialogResults: ["/notes"],
   });
   await page.getByRole("button", { name: "Open Folder…" }).click();
@@ -89,5 +89,22 @@ test("a writer can browse cards after denying status changes", async ({ page }) 
   await expect(draft.getByRole("combobox", { name: "Move trips/draft.md" })).toBeDisabled();
   await draft.getByRole("article").dragTo(done);
   await expect(draft.getByRole("button", { name: "trips/draft.md" })).toBeVisible();
+  expect(await readFile(page, path)).toBe(source);
+});
+
+test("a card whose document has unsaved edits asks the writer to save it first", async ({
+  page,
+}) => {
+  const { board } = await openBoard(page, { [settingsPath]: '{"autosave":false}' });
+  await board.getByRole("button", { name: "trips/draft.md" }).click();
+  const editor = page.locator(".cm-content");
+  await expect(editor).toContainText("Draft body");
+  await editor.click();
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.insertText("Unsaved.");
+  await board.getByRole("combobox", { name: "Move trips/draft.md" }).selectOption("Done");
+  await expect(board.getByRole("alert")).toHaveText(
+    "trips/draft.md has unsaved changes. Save it, then move the card.",
+  );
   expect(await readFile(page, path)).toBe(source);
 });

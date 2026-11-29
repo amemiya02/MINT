@@ -10,6 +10,8 @@ test("a writer grants folder access to browse tags and open the original documen
     files: {
       "/notes/trips/draft.md": draft,
       "/notes/tasks.md": "---\ntags:\n  - work\n---\n\nTasks.",
+      "/notes/survey.md": "---\ntags: 检索， 评测, 2026\n---\n",
+      "/notes/plan.md": "---\ntags: [2026]\n---\n",
       "/elsewhere/private.md": "---\ntags: [private]\n---\n",
     },
     openFolderDialogResults: ["/notes"],
@@ -33,6 +35,17 @@ test("a writer grants folder access to browse tags and open the original documen
   await plugin.getByRole("button", { name: "Allow access" }).click();
   await settings.getByRole("button", { name: "Close", exact: true }).click();
   const filter = view.getByRole("combobox", { name: "Tag" });
+  await expect(filter.getByRole("option")).toHaveText([
+    "2026",
+    "research",
+    "Tokyo",
+    "work",
+    "检索",
+    "评测",
+  ]);
+  await filter.selectOption("2026");
+  await expect(view.getByRole("button", { name: "survey.md" })).toBeVisible();
+  await expect(view.getByRole("button", { name: "plan.md" })).toBeVisible();
   await filter.selectOption("work");
   await expect(view.getByRole("button", { name: "tasks.md" })).toBeVisible();
   await filter.selectOption("research");

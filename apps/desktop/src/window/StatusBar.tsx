@@ -1,15 +1,23 @@
 import type { EditorMode, WordCount } from "@mint/editor";
-import { useSyncExternalStore } from "react";
+import { type ReactNode, useSyncExternalStore } from "react";
 import { useT } from "../i18n/index.ts";
 import { useTabStore } from "../tabs/context.ts";
 import type { Tab } from "../tabs/tab-store.ts";
 import { Icon } from "../ui/Icon.tsx";
 
-const statusButton =
-  "rounded-(--mint-radius-s) px-1.5 py-0.5 hover:bg-(--mint-hover) hover:text-(--mint-fg) focus-visible:outline-2 focus-visible:outline-(--mint-accent) aria-expanded:bg-(--mint-accent-soft) aria-expanded:text-(--mint-fg)";
-const readout = "px-1.5 py-0.5 tabular-nums";
+const statusButton = "mint-statusbar-btn";
+const readout = "mint-statusbar-readout";
 
-/** The line under the editor: the active document's name, word count, mode and save state. */
+/** A dot beside the save state: quiet when saved, accent while changes are pending. */
+function SaveDot({ dirty }: { readonly dirty: boolean }) {
+  return <span aria-hidden="true" className={`mint-save-dot ${dirty ? "is-dirty" : ""}`} />;
+}
+
+/**
+ * The line under the editor. Left: save state (opens version history) and editor mode.
+ * Right: counts, plugin readouts, then the annotation and track-changes switches.
+ * The document's name is already in the tab and the window title, so it is not repeated.
+ */
 export function StatusBar(props: {
   readonly tab: Tab;
   readonly name: string;
@@ -19,6 +27,8 @@ export function StatusBar(props: {
   readonly annotationsOpen: boolean;
   readonly mode: EditorMode;
   readonly wordCount: WordCount | null;
+  /** Readouts contributed by enabled plugins (e.g. writing statistics). */
+  readonly plugins?: ReactNode;
 }) {
   const t = useT();
   const { tab, name, mode, wordCount } = props;
@@ -84,18 +94,43 @@ export function StatusBar(props: {
           ))}
         </section>
       )}
-      <footer className="flex flex-wrap items-center justify-between gap-x-4 border-t border-(--mint-border) px-2.5 py-0.5 text-xs text-(--mint-muted)">
-        <span title={tab.path ?? undefined} className="px-1.5 py-0.5">
-          {name}
+      <footer className="mint-statusbar">
+        <span className="flex min-w-0 items-center gap-x-0.5">
+          {tab.path ? (
+            <button
+              type="button"
+              title={`${t("command.file.history")} · ${tab.path}`}
+              aria-label={t("command.file.history")}
+              className={statusButton}
+              onClick={props.openHistory}
+            >
+              <SaveDot dirty={tab.dirty} />
+              {t(tab.dirty ? "status.unsaved" : "status.saved")}
+            </button>
+          ) : (
+            <span className={readout} title={name}>
+              <SaveDot dirty={tab.dirty} />
+              {t(tab.dirty ? "status.unsaved" : "status.saved")}
+            </span>
+          )}
+          <span className="mint-statusbar-divider" aria-hidden="true" />
+          <span className={readout}>
+            {t(mode === "source" ? "status.mode.source" : "status.mode.livePreview")}
+          </span>
         </span>
-        <span className="flex flex-wrap items-center gap-x-1">
+        <span className="flex min-w-0 flex-wrap items-center justify-end gap-x-0.5">
+          {wordCount && <WordCountStatus count={wordCount} />}
+          {props.plugins}
+          <span className="mint-statusbar-divider" aria-hidden="true" />
           <button
             type="button"
-            className={statusButton}
+            className={`${statusButton} mint-statusbar-icon`}
+            aria-label={t("command.edit.addAnnotation")}
+            title={t("command.edit.addAnnotation")}
             onMouseDown={(event) => event.preventDefault()}
             onClick={props.addAnnotation}
           >
-            {t("command.edit.addAnnotation")}
+            <Icon name="commentPlus" size={14} />
           </button>
           <button
             type="button"
@@ -103,36 +138,22 @@ export function StatusBar(props: {
             aria-expanded={props.annotationsOpen}
             onClick={props.toggleAnnotations}
           >
+            <Icon name="comment" size={14} />
             {t("command.view.annotations")}
           </button>
           <button
             type="button"
             className={statusButton}
+            aria-pressed={!!changes}
             onClick={() => {
               if (changes) review.stop();
               else review.start();
               store.editor(tab.id)?.focus();
             }}
           >
+            <Icon name="revisions" size={14} />
             {t(changes ? (changes.length ? "review.keepAndStop" : "review.stop") : "review.start")}
           </button>
-          {wordCount && <WordCountStatus count={wordCount} />}
-          <span className={readout}>
-            {t(mode === "source" ? "status.mode.source" : "status.mode.livePreview")}
-          </span>
-          {tab.path ? (
-            <button
-              type="button"
-              title={t("command.file.history")}
-              aria-label={t("command.file.history")}
-              className={statusButton}
-              onClick={props.openHistory}
-            >
-              {t(tab.dirty ? "status.unsaved" : "status.saved")}
-            </button>
-          ) : (
-            <span className={readout}>{t(tab.dirty ? "status.unsaved" : "status.saved")}</span>
-          )}
         </span>
       </footer>
     </>
@@ -143,14 +164,15 @@ export function StatusBar(props: {
 function WordCountStatus({ count }: { readonly count: WordCount }) {
   const t = useT();
   const plural = (key: "status.words" | "status.characters", n: number) =>
-    n === 1 ? t(`${key}.one`) : t(`${key}.other`, { count: String(n) });
+    n === 1 ? t(`${key}.one`) : t(`${key}.other`, { count: n.toLocaleString() });
+  const words = plural("status.words", count.words);
+  const characters = plural("status.characters", count.characters);
+  const reading = t("status.readingTime", { minutes: String(count.readingMinutes) });
   return (
-    <>
-      <span className={readout}>{plural("status.words", count.words)}</span>
-      <span className={readout}>{plural("status.characters", count.characters)}</span>
-      <span className={readout}>
-        {t("status.readingTime", { minutes: String(count.readingMinutes) })}
-      </span>
-    </>
+    <span className={readout} title={`${words} · ${characters} · ${reading}`}>
+      <span>{words}</span>
+      <span className="mint-statusbar-secondary">{characters}</span>
+      <span className="mint-statusbar-secondary">{reading}</span>
+    </span>
   );
 }

@@ -51,11 +51,14 @@ export function PresentationEntry({ editor, dialect, platform, path }: Presentat
     pages: DocumentFragment[];
     restoreScroll: () => void;
   } | null>(null);
+  // A status bar entry (beside the other plugin readouts), not a bar of its own.
   return (
-    <div className="flex border-t border-(--mint-line) px-3 py-1">
+    <>
       <button
         type="button"
-        className="mint-btn mint-btn-sm mint-btn-ghost"
+        className="mint-statusbar-btn mint-statusbar-icon"
+        aria-label={t("slides.present")}
+        title={t("slides.present")}
         disabled={!editor}
         onClick={() => {
           if (!editor || !canPresentSlides()) return;
@@ -66,7 +69,6 @@ export function PresentationEntry({ editor, dialect, platform, path }: Presentat
         }}
       >
         <Icon name="slides" size={14} />
-        {t("slides.present")}
       </button>
       {deck && (
         <Presentation
@@ -78,7 +80,7 @@ export function PresentationEntry({ editor, dialect, platform, path }: Presentat
           }}
         />
       )}
-    </div>
+    </>
   );
 }
 

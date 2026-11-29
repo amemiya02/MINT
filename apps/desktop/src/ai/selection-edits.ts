@@ -7,8 +7,21 @@ export interface SelectionEdit {
   readonly after: string;
 }
 
+/**
+ * Models often put the replacement on lines of its own (`<replacement>\ntext\n</replacement>`).
+ * Those framing line breaks are not part of the edit when the original text does not start or
+ * end with one: kept, they would split the paragraph the selection sits in.
+ */
+export function fitReplacement(before: string, after: string): string {
+  let fitted = after;
+  if (!/^(?:\r\n|\r|\n)/.test(before)) fitted = fitted.replace(/^(?:\r\n|\r|\n)+/, "");
+  if (!/(?:\r\n|\r|\n)$/.test(before)) fitted = fitted.replace(/(?:\r\n|\r|\n)+$/, "");
+  return fitted;
+}
+
 /** Use unchanged lines to separate decisions, ignoring the provider's choice of line endings. */
-export function selectionEdits(before: string, after: string): SelectionEdit[] {
+export function selectionEdits(before: string, proposal: string): SelectionEdit[] {
+  const after = fitReplacement(before, proposal);
   const original = rawLines(before);
   const proposed = rawLines(after);
   const normalized = (line: string) => line.replace(/\r\n?/g, "\n");

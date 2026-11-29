@@ -151,7 +151,7 @@ export function TabPanel({
       onFocus={() => {
         if (!active) store.activate(id);
       }}
-      className="flex min-w-0 min-h-0 h-full flex-col"
+      className="relative flex min-w-0 min-h-0 h-full flex-col"
     >
       {preview && active && (
         <LinkPreview

@@ -3,7 +3,7 @@ import { useT } from "../i18n/index.ts";
 import { relativePath } from "../paths.ts";
 import { Icon } from "../ui/Icon.tsx";
 import type { FolderViewProps } from "./folder-documents.ts";
-import { useFolderProperties } from "./folder-properties.ts";
+import { tagsOf, useFolderProperties } from "./folder-properties.ts";
 import { canReadFolder } from "./host.ts";
 import { pluginName } from "./Plugins.tsx";
 
@@ -15,12 +15,7 @@ export function TagBrowser(props: FolderViewProps) {
   const index = useMemo(() => {
     const result = new Map<string, string[]>();
     for (const { path, properties } of documents ?? []) {
-      const values = properties.tags;
-      const tags = (Array.isArray(values) ? values : [values])
-        .filter((tag): tag is string => typeof tag === "string")
-        .map((tag) => tag.trim())
-        .filter(Boolean);
-      for (const tag of new Set(tags)) {
+      for (const tag of tagsOf(properties.tags)) {
         const matches = result.get(tag);
         if (matches) matches.push(path);
         else result.set(tag, [path]);

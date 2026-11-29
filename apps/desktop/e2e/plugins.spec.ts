@@ -46,6 +46,8 @@ test("a writer controls access to the active draft and manages the statistics pl
   await settings();
   await dialog.getByRole("button", { name: "Enable" }).click();
   await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  // The entry sits in the status bar, which a document brings.
+  await page.keyboard.press("ControlOrMeta+n");
   await expect(entry).toBeVisible();
   await settings();
   await dialog.getByRole("button", { name: "Uninstall" }).click();

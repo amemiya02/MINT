@@ -306,6 +306,15 @@ export function AnnotationReview({
   const appliedCount =
     results?.filter(({ outcome }) => outcome.kind === "edit" && outcome.status === "applied")
       .length ?? 0;
+  // The button reads "Send"; its accessible name and tooltip spell out what goes where.
+  const submitLabel = recipient
+    ? t("writing.sendAuthorized", {
+        action: t(`writing.${isDocument ? "comment" : action}`),
+        scope,
+        recipient: label(recipient),
+      })
+    : t("writing.send");
+
   return (
     <div className="mt-3 space-y-3 border-t border-(--mint-line) pt-3">
       <form
@@ -402,7 +411,9 @@ export function AnnotationReview({
         <div className="flex flex-wrap gap-1.5">
           <button
             type="submit"
-            className="mint-btn mint-btn-primary mint-btn-wrap max-w-full shrink"
+            aria-label={submitLabel}
+            title={submitLabel}
+            className="mint-btn mint-btn-primary max-w-full shrink"
             disabled={
               !recipient ||
               !preferences.available ||
@@ -412,13 +423,8 @@ export function AnnotationReview({
               busy
             }
           >
-            {recipient
-              ? t("writing.sendAuthorized", {
-                  action: t(`writing.${isDocument ? "comment" : action}`),
-                  scope,
-                  recipient: label(recipient),
-                })
-              : t("writing.send")}
+            <Icon name="arrowUp" size={14} className="shrink-0" />
+            {t("writing.send")}
           </button>
           <button type="button" className="mint-btn mint-btn-ghost" onClick={onSettings}>
             {t("writing.manage")}

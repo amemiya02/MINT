@@ -5,12 +5,15 @@ import { useTabStore } from "../tabs/context.ts";
 import type { FolderViewProps } from "./folder-documents.ts";
 import { type FolderDocument, propertiesOf, useFolderProperties } from "./folder-properties.ts";
 import { canMoveCard, canReadFolder } from "./host.ts";
-import { withStatus } from "./kanban-status.ts";
+import { columnOf, type KanbanColumn, kanbanColumns, withStatus } from "./kanban-status.ts";
 import { pluginName } from "./Plugins.tsx";
 
 function statusOf(card: Pick<FolderDocument, "properties">) {
   return typeof card.properties.status === "string" ? card.properties.status : "";
 }
+
+/** The card's document is open with edits the writer has not saved yet. */
+class UnsavedEdits extends Error {}
 
 export function KanbanBoard(props: FolderViewProps) {
   const { manifest, folder, platform, granted, onOpen } = props;
@@ -29,34 +32,33 @@ export function KanbanBoard(props: FolderViewProps) {
   }, []);
   const dragged = useRef<FolderDocument | null>(null);
   const canWrite = canMoveCard(manifest.id);
-  const statuses = [
-    ...new Set([
-      t("kanban.todo"),
-      t("kanban.inProgress"),
-      t("kanban.done"),
-      ...(documents ?? []).map(statusOf),
-    ]),
-  ];
-  async function move(card: FolderDocument, status: string) {
-    if (!folder || !status || statusOf(card) === status || moving || !canMoveCard(manifest.id))
+  const columns = kanbanColumns((documents ?? []).map(statusOf), t);
+  async function move(card: FolderDocument, column: KanbanColumn | undefined) {
+    const status = column?.status;
+    if (
+      !folder ||
+      !status ||
+      columnOf(columns, statusOf(card)) === column ||
+      moving ||
+      !canMoveCard(manifest.id)
+    )
       return;
     setMoving(true);
     setError("");
     try {
       const before = await platform.readTextFile(card.path);
-      if (
-        !active.current ||
-        !canMoveCard(manifest.id) ||
-        store.getState().tabs.some((tab) => tab.path === card.path && tab.dirty)
-      )
+      if (!active.current || !canMoveCard(manifest.id))
         throw new Error("Document unavailable for editing");
+      if (store.getState().tabs.some((tab) => tab.path === card.path && tab.dirty))
+        throw new UnsavedEdits();
       if (statusOf({ properties: propertiesOf(before) }) !== statusOf(card))
         throw new Error("Status changed");
       const after = withStatus(before, status);
       if (propertiesOf(after).status !== status) throw new Error("Invalid status edit");
       await platform.applyDocumentEdit({ from: card.path, to: card.path, before, after });
-    } catch {
-      setError(t("kanban.failed", { name: relativePath(folder, card.path) }));
+    } catch (e) {
+      const name = relativePath(folder, card.path);
+      setError(t(e instanceof UnsavedEdits ? "kanban.unsaved" : "kanban.failed", { name }));
     } finally {
       setRevision((r) => r + 1);
       setMoving(false);
@@ -91,31 +93,29 @@ export function KanbanBoard(props: FolderViewProps) {
         <>
           {!canWrite && <p className="mint-notice">{t("kanban.readOnly")}</p>}
           <div className="flex min-h-36 gap-2">
-            {statuses.map((status) => (
-              <section
-                key={status}
-                aria-label={status || t("kanban.unassigned")}
-                className="mint-panel w-36 shrink-0 p-2"
-                onDragOver={(e) => {
-                  if (dragged.current && canWrite && status) e.preventDefault();
-                }}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  if (dragged.current) void move(dragged.current, status);
-                  dragged.current = null;
-                }}
-              >
-                <div className="mb-2 flex min-h-5 items-center justify-between gap-2">
-                  <h3 className="mint-group-title min-w-0 break-words">
-                    {status || t("kanban.unassigned")}
-                  </h3>
-                  <span className="mint-badge">
-                    {documents.filter((card) => statusOf(card) === status).length}
-                  </span>
-                </div>
-                {documents
-                  .filter((card) => statusOf(card) === status)
-                  .map((card) => {
+            {columns.map((column) => {
+              const cards = documents.filter(
+                (card) => columnOf(columns, statusOf(card)) === column,
+              );
+              return (
+                <section
+                  key={column.status}
+                  aria-label={column.label}
+                  className="mint-panel w-36 shrink-0 p-2"
+                  onDragOver={(e) => {
+                    if (dragged.current && canWrite && column.status) e.preventDefault();
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    if (dragged.current) void move(dragged.current, column);
+                    dragged.current = null;
+                  }}
+                >
+                  <div className="mb-2 flex min-h-5 items-center justify-between gap-2">
+                    <h3 className="mint-group-title min-w-0 break-words">{column.label}</h3>
+                    <span className="mint-badge">{cards.length}</span>
+                  </div>
+                  {cards.map((card) => {
                     const name = relativePath(folder, card.path);
                     return (
                       <article
@@ -144,22 +144,28 @@ export function KanbanBoard(props: FolderViewProps) {
                           className="mint-field mt-2 min-h-6 w-full py-0 text-[12px]"
                           aria-label={t("kanban.move", { name })}
                           disabled={!canWrite || moving}
-                          value={status}
-                          onChange={(e) => void move(card, e.target.value)}
+                          value={column.status}
+                          onChange={(e) =>
+                            void move(
+                              card,
+                              columns.find((c) => c.status === e.target.value),
+                            )
+                          }
                         >
-                          {statuses
-                            .filter((s) => s || !status)
-                            .map((s) => (
-                              <option key={s} value={s} disabled={!s}>
-                                {s || t("kanban.unassigned")}
+                          {columns
+                            .filter((c) => c.status || !column.status)
+                            .map((c) => (
+                              <option key={c.status} value={c.status} disabled={!c.status}>
+                                {c.label}
                               </option>
                             ))}
                         </select>
                       </article>
                     );
                   })}
-              </section>
-            ))}
+                </section>
+              );
+            })}
           </div>
         </>
       )}

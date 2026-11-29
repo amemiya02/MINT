@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import { launch, readFile, settingsPath } from "./memory-platform.ts";
 
 async function openPanes(page: Page) {
@@ -19,7 +19,17 @@ async function openPanes(page: Page) {
   await expect(reference.getByRole("textbox")).toBeFocused();
   await page.getByRole("button", { name: "Open reference.md in other pane" }).click();
   await expect(draft).toBeVisible();
+  await showToolbars(page, draft.getByRole("textbox"), reference.getByRole("textbox"));
   return { draft, reference };
+}
+
+/** The toolbar is hidden until the View menu shows it, pane by pane. */
+async function showToolbars(page: Page, ...editors: Locator[]) {
+  for (const editor of editors) {
+    await editor.focus();
+    await runCommand(page, "Show formatting toolbar on top");
+    await expect(editor).toBeFocused();
+  }
 }
 
 test("each pane formats its own selection and can undo the edit", async ({ page }) => {
@@ -130,6 +140,7 @@ test("toolbars for the same manuscript use each view's selection and share undo"
   await page.getByRole("button", { name: "Open manuscript.md in other pane" }).click();
   const right = page.getByRole("textbox").nth(1);
   await expect(right).toBeFocused();
+  await showToolbars(page, left, right);
   await right.press("ControlOrMeta+End");
   await right.press("Shift+Home");
 

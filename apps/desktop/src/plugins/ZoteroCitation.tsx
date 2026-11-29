@@ -17,16 +17,15 @@ export function ZoteroCitation(props: Props) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <div className="flex border-t border-(--mint-line) px-3 py-1">
-        <button
-          className="mint-btn mint-btn-sm mint-btn-ghost"
-          type="button"
-          onClick={() => setOpen(true)}
-        >
-          <Icon name="book" size={14} />
-          {t("zotero.insert")}
-        </button>
-      </div>
+      <button
+        className="mint-statusbar-btn mint-statusbar-icon"
+        type="button"
+        aria-label={t("zotero.insert")}
+        title={t("zotero.insert")}
+        onClick={() => setOpen(true)}
+      >
+        <Icon name="book" size={14} />
+      </button>
       {open && <Picker {...props} onClose={() => setOpen(false)} />}
     </>
   );

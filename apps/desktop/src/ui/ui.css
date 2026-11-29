@@ -107,6 +107,93 @@
     white-space: normal;
   }
 
+  /* A square button holding only an icon; its accessible name is on the element. */
+  .mint-btn-icon {
+    width: 28px;
+    padding: 0;
+  }
+  .mint-btn-sm.mint-btn-icon {
+    width: 26px;
+    min-height: 26px;
+  }
+
+  /* --- Status bar ---------------------------------------------------- */
+  .mint-statusbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 2px 12px;
+    min-height: 28px;
+    padding: 2px 8px;
+    border-top: 1px solid var(--mint-line);
+    color: var(--mint-muted);
+    font-size: 12px;
+    line-height: 1;
+  }
+  .mint-statusbar-btn,
+  .mint-statusbar-readout {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 22px;
+    padding: 0 7px;
+    border-radius: var(--mint-radius-s);
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  .mint-statusbar-btn {
+    transition:
+      background-color 80ms,
+      color 80ms;
+  }
+  .mint-statusbar-btn:hover:not(:disabled) {
+    background: var(--mint-hover);
+    color: var(--mint-fg);
+  }
+  .mint-statusbar-btn:focus-visible {
+    outline: 2px solid var(--mint-accent);
+    outline-offset: 1px;
+  }
+  .mint-statusbar-btn[aria-expanded="true"],
+  .mint-statusbar-btn[aria-pressed="true"] {
+    background: var(--mint-accent-soft);
+    color: var(--mint-fg);
+  }
+  .mint-statusbar-icon {
+    width: 24px;
+    padding: 0;
+    justify-content: center;
+  }
+  .mint-statusbar-readout {
+    gap: 8px;
+  }
+  .mint-statusbar-secondary {
+    opacity: 0.75;
+  }
+  .mint-statusbar-divider {
+    width: 1px;
+    height: 12px;
+    margin: 0 4px;
+    background: var(--mint-line);
+  }
+  .mint-save-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: var(--mint-success-fg);
+    opacity: 0.8;
+  }
+  .mint-save-dot.is-dirty {
+    background: var(--mint-accent);
+    opacity: 1;
+  }
+  @media (max-width: 720px) {
+    .mint-statusbar-secondary {
+      display: none;
+    }
+  }
+
   .mint-icon-btn {
     display: inline-flex;
     flex-shrink: 0;

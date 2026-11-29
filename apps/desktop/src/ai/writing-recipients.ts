@@ -52,6 +52,24 @@ export function writingRecipientLabel(t: Translate, recipient: WritingRecipient)
     : t("writing.recipient.model", { name: recipient.name, endpoint: recipient.endpoint });
 }
 
+/**
+ * A compact name for menus and summaries: "Codex 0.169.1" instead of the executable's path,
+ * "Name · host" instead of the full completion URL. The full label stays available as a tooltip.
+ */
+export function writingRecipientShortLabel(t: Translate, recipient: WritingRecipient) {
+  if (recipient.kind === "agent") {
+    const version = /(?:^|[/\\])(\d+\.\d+\.\d+)(?:[-/\\]|$)/.exec(recipient.path)?.[1];
+    return t("writing.recipient.agentShort", { version: version ? ` ${version}` : "" });
+  }
+  let host = recipient.endpoint;
+  try {
+    host = new URL(recipient.endpoint).host;
+  } catch {
+    // An unparsable endpoint is shown as saved.
+  }
+  return t("writing.recipient.model", { name: recipient.name, endpoint: host });
+}
+
 /** Bind native-approved Agent policies and saved model IDs to the shared text sender. */
 export function writingRecipients(
   platform: Platform,

@@ -63,16 +63,17 @@ test("each writing action can try its effective connection with sample text", as
 
   await settings.getByLabel(defaults, { exact: true }).selectOption({ label: "Cloud writer" });
   await settings.getByLabel(completion, { exact: true }).selectOption({ label: "Local writer" });
-  await settings.getByLabel(multiFile, { exact: true }).selectOption({ label: agent });
+  await settings.getByLabel(multiFile, { exact: true }).selectOption({ label: "Codex" });
 
+  // Each row names its effective recipient briefly; the full address is the tooltip.
   for (const [action, recipient, reply] of [
-    [defaults, cloud, "Sample model response."],
-    [completion, local, "Sample model response."],
-    [review, cloud, "Sample model response."],
-    [multiFile, agent, "Sample Agent response."],
+    [defaults, "Cloud writer · writer.example.test", "Sample model response."],
+    [completion, "Local writer · 127.0.0.1:19896", "Sample model response."],
+    [review, "Cloud writer · writer.example.test", "Sample model response."],
+    [multiFile, "Codex", "Sample Agent response."],
   ] as const) {
     const setting = settings.getByRole("group", { name: action, exact: true });
-    await expect(setting.locator("p").filter({ hasText: recipient })).toBeVisible();
+    await expect(setting.getByText(`Sends to ${recipient}`, { exact: true })).toBeVisible();
     await setting.getByRole("button", { name: "Run sample" }).click();
     await expect(setting.getByText(reply, { exact: true })).toBeVisible();
   }

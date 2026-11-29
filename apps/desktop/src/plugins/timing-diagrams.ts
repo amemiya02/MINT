@@ -38,6 +38,14 @@ function invalidDiagram(source: string, message: string) {
   return block;
 }
 
+/** One signal line, `NAME: 0101`. A Chinese IME's full-width colon (`CLK：0101`) works too. */
+export function timingSignal(line: string): { name: string; bits: string } | null {
+  const match = /^([^:：]+)[:：]\s*([01]+)$/.exec(line.trim());
+  const name = match?.[1]?.trim();
+  const bits = match?.[2];
+  return name && bits ? { name, bits } : null;
+}
+
 export function timingRenderer(t: Translate): CodeBlockRenderer {
   return {
     language: "timing",
@@ -49,11 +57,10 @@ export function timingRenderer(t: Translate): CodeBlockRenderer {
       let width = 0;
       for (const [index, line] of source.split("\n").entries()) {
         if (!line.trim()) continue;
-        const match = /^([^:]+):\s*([01]+)$/.exec(line.trim());
-        const name = match?.[1]?.trim();
-        const bits = match?.[2];
+        const signal = timingSignal(line);
         const lineNumber = { line: String(index + 1) };
-        if (!name || !bits) return invalidDiagram(source, t("plugin.timingSyntax", lineNumber));
+        if (!signal) return invalidDiagram(source, t("plugin.timingSyntax", lineNumber));
+        const { name, bits } = signal;
         if (width && bits.length !== width)
           return invalidDiagram(source, t("plugin.timingWidth", lineNumber));
         width = bits.length;

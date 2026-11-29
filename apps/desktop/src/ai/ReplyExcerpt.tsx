@@ -5,6 +5,14 @@ import { tabName } from "../tabs/tab-name.ts";
 import { ProposedSelectionEdit } from "./ProposedSelectionEdit.tsx";
 import { applyWritingSelection, type WritingSelection } from "./writing-selection.ts";
 
+/** Rows for the reply field: every line, with long lines counted as wrapped, between 4 and 14. */
+function replyRows(reply: string) {
+  const rows = reply
+    .split("\n")
+    .reduce((total, line) => total + Math.max(1, Math.ceil(line.length / 36)), 0);
+  return Math.min(14, Math.max(4, rows));
+}
+
 export function ReplyExcerpt({
   reply,
   origin,
@@ -67,14 +75,16 @@ export function ReplyExcerpt({
 
   return (
     <div className="space-y-2">
+      {/* Sized to the reply (up to a limit) and set in the interface face, so it reads as an answer. */}
       <textarea
         ref={replyField}
         aria-label={t("writing.reply")}
-        className="mint-field mint-scroll block w-full font-(family-name:--mint-font-code) text-xs text-(--mint-fg)"
+        className="mint-field mint-scroll block max-h-80 w-full resize-y py-2 text-[13px] leading-relaxed text-(--mint-fg)"
         readOnly
-        rows={3}
+        rows={replyRows(reply)}
         value={reply}
       />
+      {!excerpt && <p className="mint-hint">{t("writing.reply.selectHint")}</p>}
       <div className="flex flex-wrap gap-1.5">
         {cursorTab && (
           <button

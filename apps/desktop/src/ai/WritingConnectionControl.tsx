@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 import { useT } from "../i18n/index.ts";
 import type { Platform } from "../platform/platform.ts";
 import { settingsSchema } from "../settings/schema.ts";
@@ -13,6 +13,7 @@ import {
   writingConnectionChoice,
   writingConnectionId,
   writingRecipientLabel,
+  writingRecipientShortLabel,
 } from "./writing-recipients.ts";
 
 export function WritingConnectionControl({
@@ -38,6 +39,9 @@ export function WritingConnectionControl({
       : undefined;
   const chosen = saved && effectiveWritingRecipient(available ?? [], saved);
   const value = chosen ? writingConnectionId(chosen) : saved;
+  // A task that follows the default connection only says so; the default row owns the
+  // permissions and the sample, instead of every row repeating them.
+  const follows = inherited && (saved === "" || saved === inheritWritingConnection);
   return (
     <fieldset className="mint-row">
       <legend className="sr-only">{t(settingsSchema[setting].label)}</legend>
@@ -47,7 +51,7 @@ export function WritingConnectionControl({
         </label>
         <select
           id={id}
-          className="mint-field max-w-[55%]"
+          className="mint-field w-56 max-w-[55%]"
           disabled={!available}
           value={value}
           onChange={(event) => void store.set(setting, event.currentTarget.value)}
@@ -68,7 +72,9 @@ export function WritingConnectionControl({
           )}
           {available?.map((candidate) => (
             <option key={candidate.id} value={writingConnectionId(candidate)}>
-              {candidate.kind === "model" ? candidate.name : candidate.path}
+              {candidate.kind === "model"
+                ? candidate.name
+                : writingRecipientShortLabel(t, candidate)}
             </option>
           ))}
           {saved && saved !== inheritWritingConnection && !chosen && (
@@ -81,21 +87,28 @@ export function WritingConnectionControl({
       {completion && <p className="mint-hint">{t("settings.inlineCompletion.hint")}</p>}
       {recipient ? (
         <>
-          <p className="mint-hint">
-            {t("settings.modelRecipient", { address: writingRecipientLabel(t, recipient) })}
-          </p>
-          {recipient.kind === "agent" && (
-            <details className="mint-disclosure text-xs text-(--mint-muted)">
-              <summary>{t("agent.access")}</summary>
-              <ExternalAgentAccessNotice access={recipient.access} />
-            </details>
-          )}
           <ConnectionSample
             key={recipient.id}
             completion={completion}
             platform={platform}
             recipient={recipient}
+            summary={
+              <p
+                className="mint-hint min-w-0 flex-1 truncate"
+                title={writingRecipientLabel(t, recipient)}
+              >
+                {t("settings.modelRecipient", {
+                  address: writingRecipientShortLabel(t, recipient),
+                })}
+              </p>
+            }
           />
+          {!follows && recipient.kind === "agent" && (
+            <details className="mint-disclosure text-xs text-(--mint-muted)">
+              <summary>{t("agent.access")}</summary>
+              <ExternalAgentAccessNotice access={recipient.access} />
+            </details>
+          )}
         </>
       ) : (
         !off && available && <p className="mint-hint">{t("settings.modelUnavailable")}</p>
@@ -104,14 +117,17 @@ export function WritingConnectionControl({
   );
 }
 
+/** Where the row sends, with a one-click sample; the sample text is in the button's tooltip. */
 function ConnectionSample({
   completion,
   platform,
   recipient,
+  summary,
 }: {
   readonly completion: boolean;
   readonly platform: Platform;
   readonly recipient: WritingRecipient;
+  readonly summary: ReactNode;
 }) {
   const t = useT();
   const [working, setWorking] = useState(false);
@@ -150,11 +166,10 @@ function ConnectionSample({
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex items-center gap-2">
-        <p className="mint-hint min-w-0 flex-1 truncate">
-          {t("settings.writingConnection.sample", { text: sample })}
-        </p>
+        {summary}
         <button
           type="button"
+          title={t("settings.writingConnection.sample", { text: sample })}
           className="mint-btn mint-btn-sm"
           disabled={working}
           onClick={() => void run()}

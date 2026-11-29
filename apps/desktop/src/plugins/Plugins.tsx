@@ -122,6 +122,8 @@ export function PluginSettings({ platform }: { platform: Platform }) {
   const [invalidFile, setInvalidFile] = useState(false);
   const [failed, setFailed] = useState(false);
   function apply(action: () => void) {
+    // Any later plugin action supersedes the notice about an earlier rejected file.
+    setInvalidFile(false);
     try {
       action();
       setFailed(false);
@@ -392,11 +394,9 @@ export function PluginEntries({ readDocument }: { readDocument: () => WordCount 
   const t = useT();
   const items = useInstallations().filter((i) => i.enabled && "statistics" in i.manifest);
   if (items.length === 0) return null;
+  // Shown inside the status bar, beside the counts the views expand on.
   return (
-    <nav
-      aria-label={t("plugin.title")}
-      className="flex gap-1 border-t border-(--mint-line) px-3 py-1"
-    >
+    <nav aria-label={t("plugin.title")} className="flex items-center gap-0.5">
       {items.map((i) => (
         <PluginEntry key={i.manifest.id} manifest={i.manifest} readDocument={readDocument} />
       ))}
@@ -416,11 +416,12 @@ function PluginEntry({ manifest, readDocument }: DocumentViewProps) {
     <>
       <button
         type="button"
-        className={`mint-btn mint-btn-sm mint-btn-ghost`}
+        className="mint-statusbar-btn mint-statusbar-icon"
+        title={pluginName(manifest, t)}
+        aria-label={pluginName(manifest, t)}
         onClick={() => setOpened(true)}
       >
         <Icon name={known(manifest.id)?.icon ?? "puzzle"} size={14} />
-        {pluginName(manifest, t)}
       </button>
       {opened && (
         <PluginView

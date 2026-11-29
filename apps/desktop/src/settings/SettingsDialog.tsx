@@ -85,9 +85,17 @@ export function SettingsDialog({
   // The section the page is scrolled to; the sidebar marks it.
   const page = useRef<HTMLDivElement>(null);
   const [active, setActive] = useState<string>(settingsSections[0].id);
+  // The section chosen in the sidebar stays marked while its heading is in view, even when
+  // the page cannot scroll it to the top (a short last section).
+  const jumped = useRef<string | null>(null);
   function followScroll() {
     const view = page.current;
     if (!view) return;
+    const target = jumped.current && document.getElementById(sectionId(jumped.current));
+    if (target && target.offsetTop < view.scrollTop + view.clientHeight - 48) {
+      if (target.offsetTop >= view.scrollTop - 16) return;
+    }
+    jumped.current = null;
     const atEnd = view.scrollTop + view.clientHeight >= view.scrollHeight - 2;
     let current: string | undefined;
     for (const section of view.querySelectorAll<HTMLElement>("[data-settings-section]")) {
@@ -99,6 +107,7 @@ export function SettingsDialog({
   function goTo(id: string) {
     const section = document.getElementById(sectionId(id));
     if (!section || !page.current) return;
+    jumped.current = id;
     page.current.scrollTop = section.offsetTop - 12;
     setActive(id);
   }
@@ -314,7 +323,7 @@ function SettingControl({
           id={id}
           value={String(value)}
           onChange={(e) => set(e.target.value)}
-          className="mint-field"
+          className="mint-field w-56 max-w-[55%]"
         >
           {definition.options.map((option) => (
             <option key={option.value} value={option.value}>
@@ -364,7 +373,7 @@ function SettingControl({
             const next = e.target.valueAsNumber;
             if (next >= definition.min && next <= definition.max) set(next);
           }}
-          className="mint-field w-20 tabular-nums"
+          className="mint-field w-24 tabular-nums"
         />
       );
       break;
@@ -377,7 +386,7 @@ function SettingControl({
           <select
             id={id}
             aria-describedby={`${id}-hint`}
-            className="mint-field max-w-[55%]"
+            className="mint-field w-56 max-w-[55%]"
             disabled={!models}
             value={String(value)}
             onChange={(event) => set(event.target.value)}
@@ -461,7 +470,7 @@ function TextField({
       onKeyDown={(e) => {
         if (e.key === "Enter") commit();
       }}
-      className="mint-field w-56"
+      className="mint-field w-56 max-w-[55%]"
     />
   );
 }
@@ -484,7 +493,7 @@ function ThemeSelect({
       id={id}
       value={builtin?.id ?? value}
       onChange={(e) => onChange(e.target.value)}
-      className="mint-field max-w-[55%]"
+      className="mint-field w-56 max-w-[55%]"
     >
       <ThemeOptions customThemes={themes} />
       {!builtin && !themes.includes(value) && (

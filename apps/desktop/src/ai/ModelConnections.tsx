@@ -456,6 +456,9 @@ function failureMessage(error: unknown): MessageKey {
       return "models.error.interrupted";
     case "timeout":
       return "models.error.timeout";
+    case 413:
+    case "materialCapacity":
+      return "models.error.capacity";
     default:
       return typeof error === "number" ? "models.error.http" : "models.error.network";
   }
