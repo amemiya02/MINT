@@ -125,12 +125,13 @@ export function StatusBar(props: {
           <button
             type="button"
             className={`${statusButton} mint-statusbar-icon`}
-            aria-label={t("command.edit.addAnnotation")}
             title={t("command.edit.addAnnotation")}
             onMouseDown={(event) => event.preventDefault()}
             onClick={props.addAnnotation}
           >
             <Icon name="commentPlus" size={14} />
+            {/* Named by text, not aria-label, so text-based lookups (native smoke) still match. */}
+            <span className="sr-only">{t("command.edit.addAnnotation")}</span>
           </button>
           <button
             type="button"

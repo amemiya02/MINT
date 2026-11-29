@@ -57,7 +57,6 @@ export function PresentationEntry({ editor, dialect, platform, path }: Presentat
       <button
         type="button"
         className="mint-statusbar-btn mint-statusbar-icon"
-        aria-label={t("slides.present")}
         title={t("slides.present")}
         disabled={!editor}
         onClick={() => {
@@ -69,6 +68,7 @@ export function PresentationEntry({ editor, dialect, platform, path }: Presentat
         }}
       >
         <Icon name="slides" size={14} />
+        <span className="sr-only">{t("slides.present")}</span>
       </button>
       {deck && (
         <Presentation

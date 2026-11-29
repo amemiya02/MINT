@@ -418,10 +418,10 @@ function PluginEntry({ manifest, readDocument }: DocumentViewProps) {
         type="button"
         className="mint-statusbar-btn mint-statusbar-icon"
         title={pluginName(manifest, t)}
-        aria-label={pluginName(manifest, t)}
         onClick={() => setOpened(true)}
       >
         <Icon name={known(manifest.id)?.icon ?? "puzzle"} size={14} />
+        <span className="sr-only">{pluginName(manifest, t)}</span>
       </button>
       {opened && (
         <PluginView

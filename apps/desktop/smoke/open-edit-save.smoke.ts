@@ -571,8 +571,14 @@ async function clickPath(xpath: string) {
   }).catch(explain);
 }
 
+// A send button shows "Send" and carries its full authorization ("Comment only · …") as its
+// accessible label, so a text lookup also matches the label.
 const click = (label: string, by: "text" | "aria-label" = "text") =>
-  clickPath(`//button[${by === "text" ? "normalize-space(.)" : "@aria-label"}='${label}']`);
+  clickPath(
+    by === "text"
+      ? `//button[normalize-space(.)='${label}' or @aria-label='${label}']`
+      : `//button[@aria-label='${label}']`,
+  );
 const clickSettingsButton = (label: string, group?: string) =>
   clickPath(
     `//dialog[@open][.//h2[normalize-space(.)='Settings']]${group ? `//fieldset[legend[normalize-space(.)='${group}']]` : ""}//button[normalize-space(.)='${label}']`,
@@ -596,7 +602,7 @@ const chooseSettingsOption = (setting: string, label: string) =>
     command<string | null>("POST", `/session/${session}/execute/sync`, {
       script: `const select = [...document.querySelectorAll('dialog[open] label')]
         .find(label => label.textContent.trim() === arguments[0])?.control;
-        const option = select && [...select.options].find(item => item.text === arguments[1]);
+        const option = select && [...select.options].find(item => item.text === arguments[1] || item.value === arguments[1]);
         if (!option || option.disabled || select.disabled) return null;
         select.value = option.value;
         select.dispatchEvent(new Event('change', { bubbles: true }));
@@ -1360,7 +1366,7 @@ test("native citation verification reads Zotero only after approval and edits on
     await keyActions(typing(instruction));
     const send = `Apply directly · Current selection · ${recipient}`;
     await clickPath(
-      `${assistant}//button[@type='submit' and not(@disabled) and normalize-space(.)='${send}']`,
+      `${assistant}//button[@type='submit' and not(@disabled) and @aria-label='${send}']`,
     );
     await waitForView(
       "the citation revision in the native editor",
@@ -1520,7 +1526,7 @@ test("a native model receives only the sample or live selection and edits throug
       await waitForView(
         "the direct edit authorization on the send button",
         `return [...document.querySelectorAll('section[aria-label="Ask AI"] button[type=submit]')]
-          .some((button) => !button.disabled && button.textContent.trim() === ${JSON.stringify(authorization)});`,
+          .some((button) => !button.disabled && button.getAttribute('aria-label') === ${JSON.stringify(authorization)});`,
       );
     }
     await keyActions(typing(keys.enter));
@@ -2601,7 +2607,7 @@ test("read-only document review receives native model findings and preserves man
     );
     assert.equal(requests.length, 0);
     await clickPath(
-      "//aside[@aria-label='Annotations']//button[@type='submit' and not(@disabled) and contains(.,'Comment only') and contains(.,'Native annotation review fixture')]",
+      "//aside[@aria-label='Annotations']//button[@type='submit' and not(@disabled) and contains(@aria-label,'Comment only') and contains(@aria-label,'Native annotation review fixture')]",
     );
     await waitForView(
       "the native finding to appear as an annotation",
@@ -4556,7 +4562,7 @@ if (prompt.instruction === ${JSON.stringify(cancelInstruction)}) {
   );
   assert.equal((await readFile(calls, "utf8")).trim().split("\n").length, callsBeforeTemporary + 1);
   await openSettings();
-  await chooseSettingsOption("Multi-file connection", executable);
+  await chooseSettingsOption("Multi-file connection", `agent:${executable}`);
   await clickSettingsButton("Run sample", "Multi-file connection");
   await shows("Fixture Agent reply.");
   const callsBeforeReplacement = callsBeforeTemporary + 2;

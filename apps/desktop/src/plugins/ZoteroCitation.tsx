@@ -20,11 +20,11 @@ export function ZoteroCitation(props: Props) {
       <button
         className="mint-statusbar-btn mint-statusbar-icon"
         type="button"
-        aria-label={t("zotero.insert")}
         title={t("zotero.insert")}
         onClick={() => setOpen(true)}
       >
         <Icon name="book" size={14} />
+        <span className="sr-only">{t("zotero.insert")}</span>
       </button>
       {open && <Picker {...props} onClose={() => setOpen(false)} />}
     </>

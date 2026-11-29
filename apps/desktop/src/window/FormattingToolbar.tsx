@@ -64,7 +64,6 @@ export function FormattingToolbar({
               editor?.execute(command.editor[0]);
               editor?.focus();
             }}
-            aria-label={icon ? label : undefined}
             aria-keyshortcuts={
               command.accelerator ? ariaKeyShortcut(command.accelerator) : undefined
             }
@@ -73,7 +72,14 @@ export function FormattingToolbar({
             }
             className={`mint-btn mint-btn-sm border-transparent ${icon ? "mint-btn-icon" : ""}`}
           >
-            {icon ? <Icon name={icon} size={15} /> : label}
+            {icon ? (
+              <>
+                <Icon name={icon} size={15} />
+                <span className="sr-only">{label}</span>
+              </>
+            ) : (
+              label
+            )}
           </button>
         );
       })}
