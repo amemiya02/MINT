@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useT } from "../i18n/index.ts";
 import type { Platform } from "../platform/platform.ts";
+import { Icon } from "../ui/Icon.tsx";
 import { canImportArchive } from "./host.ts";
 import type { importNotion } from "./notion-import.ts";
 
@@ -11,8 +12,6 @@ interface Props {
   setBusy: (busy: boolean) => void;
   onOpenFolder: (folder: string) => Promise<void>;
 }
-const button =
-  "rounded border border-(--mint-border) px-3 py-1 hover:bg-(--mint-hover) disabled:opacity-50";
 
 export function NotionImport({ id, platform, busy, setBusy, onOpenFolder }: Props) {
   const t = useT();
@@ -35,15 +34,23 @@ export function NotionImport({ id, platform, busy, setBusy, onOpenFolder }: Prop
       setBusy(false);
     }
   }
-  if (!canImportArchive(id)) return <p role="alert">{t("notion.denied")}</p>;
+  if (!canImportArchive(id))
+    return (
+      <p role="alert" className="mint-notice mint-notice-error">
+        {t("notion.denied")}
+      </p>
+    );
   if (result)
     return (
       <>
-        <p role="status">{t("notion.complete", { path: result.destination })}</p>
+        <p role="status" className="mint-notice flex items-start gap-2">
+          <Icon name="check" size={14} className="mt-0.5 shrink-0 text-(--mint-success-fg)" />
+          <span className="min-w-0">{t("notion.complete", { path: result.destination })}</span>
+        </p>
         {result.issues.length > 0 && (
-          <section>
-            <h3>{t("notion.report", { name: result.report })}</h3>
-            <ul className="max-h-52 overflow-auto break-words">
+          <section className="mint-notice mint-notice-warn">
+            <h3 className="mb-1 font-medium">{t("notion.report", { name: result.report })}</h3>
+            <ul className="mint-scroll flex max-h-52 flex-col gap-1 overflow-auto break-words">
               {result.issues.map((issue) => (
                 <li key={issue}>{issue}</li>
               ))}
@@ -52,9 +59,10 @@ export function NotionImport({ id, platform, busy, setBusy, onOpenFolder }: Prop
         )}
         <button
           type="button"
-          className={button}
+          className="mint-btn mint-btn-primary self-end"
           onClick={() => void onOpenFolder(result.destination)}
         >
+          <Icon name="folder" size={14} />
           {t("notion.open")}
         </button>
       </>
@@ -63,7 +71,7 @@ export function NotionImport({ id, platform, busy, setBusy, onOpenFolder }: Prop
     <>
       <button
         type="button"
-        className={button}
+        className="mint-btn self-start"
         disabled={busy}
         onClick={async () => {
           try {
@@ -77,13 +85,18 @@ export function NotionImport({ id, platform, busy, setBusy, onOpenFolder }: Prop
           }
         }}
       >
+        <Icon name="file" size={14} />
         {t("notion.archive")}
       </button>
-      {file && <span>{file.name}</span>}
-      <label className="grid gap-1">
+      {file && (
+        <span className="mint-chip self-start">
+          <span className="min-w-0 break-all">{file.name}</span>
+        </span>
+      )}
+      <label className="mint-label grid gap-1.5">
         {t("notion.folder")}
         <input
-          className="rounded border border-(--mint-border) px-2 py-1"
+          className="mint-field font-normal"
           value={name}
           disabled={busy}
           onChange={(e) => setName(e.target.value)}
@@ -92,12 +105,17 @@ export function NotionImport({ id, platform, busy, setBusy, onOpenFolder }: Prop
       <button
         type="button"
         disabled={busy || !file || !name.trim()}
-        className={button}
+        className="mint-btn mint-btn-primary self-end"
         onClick={() => void run()}
       >
+        {busy && <span className="mint-spinner" />}
         {t(busy ? "notion.busy" : "notion.submit")}
       </button>
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <p role="alert" className="mint-notice mint-notice-error">
+          {error}
+        </p>
+      )}
     </>
   );
 }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useT } from "../i18n/index.ts";
 import { baseName, parentPath } from "../paths.ts";
+import { Icon } from "../ui/Icon.tsx";
 
 // One key per absolute path keeps additions and removals independent across windows.
 const prefix = "mint.bookmark:";
@@ -44,46 +45,53 @@ export function Bookmarks({
   return (
     <aside
       aria-label={t("bookmarks.label")}
-      className="flex h-full w-60 shrink-0 flex-col gap-2 overflow-auto border-r border-(--mint-border) bg-(--mint-sidebar-bg) p-2 text-sm"
+      className="flex h-full w-60 shrink-0 flex-col border-r border-(--mint-line) bg-(--mint-sidebar-bg) text-[13px]"
     >
-      <h2 className="font-semibold">{t("bookmarks.label")}</h2>
-      <button
-        type="button"
-        disabled={!activePath || paths.includes(activePath)}
-        onClick={() => activePath && update(activePath, true)}
-        className="rounded border border-(--mint-border) px-2 py-1 enabled:hover:bg-(--mint-hover) disabled:opacity-50"
-      >
-        {t("bookmarks.add")}
-      </button>
-      {error && <p role="alert">{t("bookmarks.saveError")}</p>}
-      {!paths.length && <p className="text-(--mint-muted)">{t("bookmarks.empty")}</p>}
-      <ul>
-        {paths.map((path) => (
-          <li key={path} className="flex items-center gap-1">
-            <button
-              type="button"
-              title={path}
-              aria-label={path}
-              onClick={() => onOpen(path)}
-              className="min-w-0 flex-1 rounded px-2 py-1 text-left hover:bg-(--mint-hover)"
-            >
-              <span className="block break-all font-medium">{baseName(path)}</span>
-              <span className="block break-all text-xs text-(--mint-muted)">
-                {parentPath(path)}
-              </span>
-            </button>
-            <button
-              type="button"
-              aria-label={t("bookmarks.remove", { path })}
-              title={t("bookmarks.remove", { path })}
-              onClick={() => update(path, false)}
-              className="rounded px-2 py-1 text-(--mint-muted) hover:bg-(--mint-hover)"
-            >
-              ×
-            </button>
-          </li>
-        ))}
-      </ul>
+      <h2 className="mint-pane-title flex h-8 shrink-0 items-center border-b border-(--mint-line) px-3">
+        {t("bookmarks.label")}
+      </h2>
+      <div className="mint-scroll flex min-h-0 flex-1 flex-col gap-2 overflow-auto p-2">
+        <button
+          type="button"
+          disabled={!activePath || paths.includes(activePath)}
+          onClick={() => activePath && update(activePath, true)}
+          className="mint-btn"
+        >
+          <Icon name="plus" size={14} />
+          {t("bookmarks.add")}
+        </button>
+        {error && (
+          <p role="alert" className="mint-notice mint-notice-error">
+            {t("bookmarks.saveError")}
+          </p>
+        )}
+        {!paths.length && <p className="mint-hint px-1">{t("bookmarks.empty")}</p>}
+        <ul>
+          {paths.map((path) => (
+            <li key={path} className="flex items-center gap-0.5">
+              <button
+                type="button"
+                title={path}
+                aria-label={path}
+                onClick={() => onOpen(path)}
+                className="mint-list-item flex-1 flex-col items-start gap-0 py-1"
+              >
+                <span className="block break-all font-medium">{baseName(path)}</span>
+                <span className="mint-hint block break-all">{parentPath(path)}</span>
+              </button>
+              <button
+                type="button"
+                aria-label={t("bookmarks.remove", { path })}
+                title={t("bookmarks.remove", { path })}
+                onClick={() => update(path, false)}
+                className="mint-icon-btn size-6"
+              >
+                <Icon name="close" size={14} />
+              </button>
+            </li>
+          ))}
+        </ul>
+      </div>
     </aside>
   );
 }

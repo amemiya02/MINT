@@ -3,6 +3,7 @@ import { useLayoutEffect, useState } from "react";
 import { useT } from "../i18n/index.ts";
 import type { Platform } from "../platform/platform.ts";
 import { useSettingsStore } from "../settings/useSettings.ts";
+import { Icon } from "../ui/Icon.tsx";
 import { modelWritingSender } from "./model.ts";
 
 const quietPeriodMs = 800;
@@ -119,8 +120,6 @@ export function Proofreading({
   if (!correction) return null;
   const { passage, from, original, replacement } = correction;
   const to = from + original.length;
-  const buttonClass =
-    "rounded px-2 py-1 underline focus-visible:outline-2 focus-visible:outline-(--mint-accent)";
   function stillApplies() {
     const current = settings.getSnapshot().settings;
     return (
@@ -133,14 +132,18 @@ export function Proofreading({
   return (
     <section
       aria-label={t("proofreading.suggestion")}
-      className="flex flex-wrap items-baseline gap-x-2 border-b border-(--mint-border) px-4 py-1 text-sm"
+      className="flex flex-wrap items-center gap-x-1.5 gap-y-1 border-b border-(--mint-line) bg-(--mint-surface) px-4 py-1 text-[13px]"
     >
-      <span className="wrap-anywhere" role="status">
-        <del>{original}</del> <span aria-hidden="true">→</span> <ins>{replacement}</ins>
+      <span className="min-w-0 flex-1 wrap-anywhere" role="status">
+        <del className="text-(--mint-muted) decoration-(--mint-error-fg)">{original}</del>{" "}
+        <span aria-hidden="true" className="text-(--mint-muted)">
+          →
+        </span>{" "}
+        <ins className="font-medium text-(--mint-success-fg) no-underline">{replacement}</ins>
       </span>
       <button
         type="button"
-        className={buttonClass}
+        className="mint-btn mint-btn-ghost mint-btn-sm"
         onClick={() => {
           if (stillApplies()) {
             editor.setSelection({ anchor: from, head: to, scrollIntoView: true });
@@ -148,11 +151,12 @@ export function Proofreading({
           } else setCorrection(null);
         }}
       >
+        <Icon name="locate" size={13} />
         {t("proofreading.show")}
       </button>
       <button
         type="button"
-        className={buttonClass}
+        className="mint-btn mint-btn-accept mint-btn-sm bg-(--mint-bg)"
         onClick={() => {
           if (stillApplies()) {
             editor.replaceRange({ from, to }, replacement);
@@ -161,6 +165,7 @@ export function Proofreading({
           setCorrection(null);
         }}
       >
+        <Icon name="check" size={13} />
         {t("proofreading.apply")}
       </button>
     </section>

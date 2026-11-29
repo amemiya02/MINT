@@ -1,6 +1,7 @@
 import type { FindQuery, FindStatus, MintEditor } from "@mint/editor";
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { useT } from "../i18n/index.ts";
+import { Icon } from "../ui/Icon.tsx";
 
 export type FindMode = "find" | "replace";
 
@@ -123,7 +124,7 @@ export function FindBar({ mode, request, editorKey, getEditor, onClose }: FindBa
     <search
       aria-label={t("find.label")}
       onKeyDown={onKeyDown}
-      className="flex flex-col gap-1.5 border-b border-(--mint-border) bg-(--mint-hover) px-3 py-1.5 text-sm"
+      className="flex flex-col gap-1.5 border-b border-(--mint-line) bg-(--mint-bg) px-3 py-1.5 text-[13px]"
     >
       <div className="flex items-center gap-1.5">
         <input
@@ -136,7 +137,7 @@ export function FindBar({ mode, request, editorKey, getEditor, onClose }: FindBa
           onChange={(e) => setSearch(e.target.value)}
           onKeyDown={onSearchKeyDown}
           spellCheck={false}
-          className={field}
+          className="mint-field w-64 aria-invalid:border-(--mint-error-fg)"
         />
         <Toggle pressed={caseSensitive} onChange={setCaseSensitive} label={t("find.caseSensitive")}>
           Aa
@@ -147,17 +148,17 @@ export function FindBar({ mode, request, editorKey, getEditor, onClose }: FindBa
         <Toggle pressed={regexp} onChange={setRegexp} label={t("find.regexp")}>
           .*
         </Toggle>
-        <output aria-live="polite" className="min-w-24 px-1 text-xs text-(--mint-muted)">
+        <output aria-live="polite" className="mint-hint min-w-24 px-1">
           {message}
         </output>
         <IconButton label={t("find.previous")} onClick={() => run("findPrevious")}>
-          ↑
+          <Icon name="arrowUp" />
         </IconButton>
         <IconButton label={t("find.next")} onClick={() => run("findNext")}>
-          ↓
+          <Icon name="arrowUp" className="rotate-180" />
         </IconButton>
         <IconButton label={t("find.close")} onClick={close}>
-          ×
+          <Icon name="close" />
         </IconButton>
       </div>
       {mode === "replace" && (
@@ -170,7 +171,7 @@ export function FindBar({ mode, request, editorKey, getEditor, onClose }: FindBa
             onChange={(e) => setReplace(e.target.value)}
             onKeyDown={onReplaceKeyDown}
             spellCheck={false}
-            className={field}
+            className="mint-field w-64"
           />
           <TextButton onClick={() => run("replaceNext")} disabled={status.total === 0}>
             {t("find.replace")}
@@ -183,11 +184,6 @@ export function FindBar({ mode, request, editorKey, getEditor, onClose }: FindBa
     </search>
   );
 }
-
-const field =
-  "w-64 rounded border border-(--mint-border) bg-(--mint-bg) px-2 py-0.5 text-(--mint-fg) outline-none focus:border-(--mint-accent) aria-invalid:border-(--mint-error-fg)";
-const button =
-  "rounded px-1.5 py-0.5 text-(--mint-muted) hover:bg-(--mint-border) hover:text-(--mint-fg) focus-visible:outline-2 focus-visible:outline-(--mint-accent) disabled:opacity-40";
 
 export function Toggle(props: {
   pressed: boolean;
@@ -202,7 +198,7 @@ export function Toggle(props: {
       title={props.label}
       aria-pressed={props.pressed}
       onClick={() => props.onChange(!props.pressed)}
-      className={`${button} font-mono text-xs aria-pressed:bg-(--mint-accent) aria-pressed:text-(--mint-bg)`}
+      className="mint-icon-btn font-mono text-xs"
     >
       {props.children}
     </button>
@@ -216,7 +212,7 @@ export function IconButton(props: { label: string; onClick: () => void; children
       aria-label={props.label}
       title={props.label}
       onClick={props.onClick}
-      className={button}
+      className="mint-icon-btn"
     >
       {props.children}
     </button>
@@ -225,12 +221,7 @@ export function IconButton(props: { label: string; onClick: () => void; children
 
 function TextButton(props: { onClick: () => void; disabled: boolean; children: ReactNode }) {
   return (
-    <button
-      type="button"
-      onClick={props.onClick}
-      disabled={props.disabled}
-      className={`${button} border border-(--mint-border)`}
-    >
+    <button type="button" onClick={props.onClick} disabled={props.disabled} className="mint-btn">
       {props.children}
     </button>
   );

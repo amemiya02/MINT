@@ -2,6 +2,7 @@ import { type KeyboardEvent, useEffect, useId, useMemo, useState } from "react";
 import { useT } from "../i18n/index.ts";
 import { baseName, documentExtensions, isWithin } from "../paths.ts";
 import type { Platform } from "../platform/platform.ts";
+import { Icon } from "../ui/Icon.tsx";
 import { useModalDialog } from "../window/useModalDialog.ts";
 import { type FuzzyMatch, fuzzyMatch } from "./fuzzy.ts";
 
@@ -132,27 +133,37 @@ export function QuickOpen(props: QuickOpenProps) {
         // A click on the backdrop dismisses quick open.
         if (event.target === event.currentTarget) close();
       }}
-      className="mx-auto mt-[12vh] w-[min(36rem,calc(100%-2rem))] rounded-lg border border-(--mint-border) bg-(--mint-bg) p-0 text-(--mint-fg) shadow-xl backdrop:bg-black/20"
+      className="mint-dialog mx-auto mt-[12vh] w-[min(36rem,calc(100%-2rem))] overflow-hidden p-0"
     >
-      <input
-        role="combobox"
-        aria-expanded={results.length > 0}
-        aria-controls={listId}
-        aria-autocomplete="list"
-        aria-activedescendant={results.length > 0 ? `${listId}-${current}` : undefined}
-        aria-label={t("quickOpen.title")}
-        placeholder={t(folder === null ? "quickOpen.placeholderRecent" : "quickOpen.placeholder")}
-        value={query}
-        onChange={(event) => {
-          setQuery(event.target.value);
-          setSelected(0);
-        }}
-        onKeyDown={onKeyDown}
-        spellCheck={false}
-        autoComplete="off"
-        className="w-full border-b border-(--mint-border) bg-transparent px-4 py-2.5 text-sm outline-none"
-      />
-      <div id={listId} role="listbox" className="max-h-[50vh] overflow-y-auto py-1">
+      <div className="relative border-b border-(--mint-line)">
+        <Icon
+          name="search"
+          className="pointer-events-none absolute start-4 top-1/2 -translate-y-1/2 text-(--mint-muted)"
+        />
+        <input
+          role="combobox"
+          aria-expanded={results.length > 0}
+          aria-controls={listId}
+          aria-autocomplete="list"
+          aria-activedescendant={results.length > 0 ? `${listId}-${current}` : undefined}
+          aria-label={t("quickOpen.title")}
+          placeholder={t(folder === null ? "quickOpen.placeholderRecent" : "quickOpen.placeholder")}
+          value={query}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            setSelected(0);
+          }}
+          onKeyDown={onKeyDown}
+          spellCheck={false}
+          autoComplete="off"
+          className="h-11 w-full bg-transparent ps-10 pe-4 text-[13px] outline-none placeholder:text-(--mint-muted)"
+        />
+      </div>
+      <div
+        id={listId}
+        role="listbox"
+        className="mint-scroll max-h-[50vh] overflow-y-auto py-1.5 empty:py-0"
+      >
         {results.map((result, index) => (
           <div
             key={result.path}
@@ -165,21 +176,17 @@ export function QuickOpen(props: QuickOpenProps) {
             tabIndex={-1}
             onClick={() => choose(result)}
             onKeyDown={(event) => event.key === "Enter" && choose(result)}
-            className={`flex cursor-default items-baseline gap-2 px-4 py-1 text-sm ${
-              index === current ? "bg-(--mint-hover)" : ""
-            }`}
+            className="mint-option"
           >
             <Label result={result} />
             {result.recent !== null && (
-              <span className="ml-auto shrink-0 text-xs text-(--mint-muted)">
-                {t("quickOpen.recent")}
-              </span>
+              <span className="mint-badge ml-auto">{t("quickOpen.recent")}</span>
             )}
           </div>
         ))}
       </div>
       {candidates !== null && results.length === 0 && (
-        <p className="px-4 py-3 text-sm text-(--mint-muted)">
+        <p className="mint-hint px-4 py-3">
           {t(query.trim() === "" ? "quickOpen.empty" : "quickOpen.noMatches")}
         </p>
       )}
@@ -209,9 +216,7 @@ function Label({ result }: { readonly result: Result }) {
     <>
       <span className="shrink-0">{highlight(nameStart, label.length)}</span>
       {nameStart > 0 && (
-        <span className="truncate text-xs text-(--mint-muted)">
-          {highlight(0, Math.max(0, nameStart - 1))}
-        </span>
+        <span className="mint-hint truncate">{highlight(0, Math.max(0, nameStart - 1))}</span>
       )}
     </>
   );

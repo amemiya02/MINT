@@ -15,9 +15,6 @@ import {
   writingRecipientLabel,
 } from "./writing-recipients.ts";
 
-const field =
-  "max-w-[55%] truncate rounded-md border border-(--mint-border) bg-(--mint-bg) px-2 py-1 text-sm focus-visible:outline-2 focus-visible:outline-(--mint-accent)";
-
 export function WritingConnectionControl({
   setting,
   platform,
@@ -42,15 +39,15 @@ export function WritingConnectionControl({
   const chosen = saved && effectiveWritingRecipient(available ?? [], saved);
   const value = chosen ? writingConnectionId(chosen) : saved;
   return (
-    <fieldset className="min-w-0 space-y-1">
+    <fieldset className="mint-row">
       <legend className="sr-only">{t(settingsSchema[setting].label)}</legend>
-      <div className="flex items-center justify-between gap-4">
-        <label htmlFor={id} className="text-sm">
+      <div className="mint-row-main">
+        <label htmlFor={id} className="min-w-0">
           {t(settingsSchema[setting].label)}
         </label>
         <select
           id={id}
-          className={field}
+          className="mint-field max-w-[55%]"
           disabled={!available}
           value={value}
           onChange={(event) => void store.set(setting, event.currentTarget.value)}
@@ -81,16 +78,14 @@ export function WritingConnectionControl({
           )}
         </select>
       </div>
-      {completion && (
-        <p className="text-xs text-(--mint-muted)">{t("settings.inlineCompletion.hint")}</p>
-      )}
+      {completion && <p className="mint-hint">{t("settings.inlineCompletion.hint")}</p>}
       {recipient ? (
         <>
-          <p className="wrap-anywhere text-xs text-(--mint-muted)">
+          <p className="mint-hint">
             {t("settings.modelRecipient", { address: writingRecipientLabel(t, recipient) })}
           </p>
           {recipient.kind === "agent" && (
-            <details className="text-xs text-(--mint-muted)">
+            <details className="mint-disclosure text-xs text-(--mint-muted)">
               <summary>{t("agent.access")}</summary>
               <ExternalAgentAccessNotice access={recipient.access} />
             </details>
@@ -103,8 +98,7 @@ export function WritingConnectionControl({
           />
         </>
       ) : (
-        !off &&
-        available && <p className="text-xs text-(--mint-muted)">{t("settings.modelUnavailable")}</p>
+        !off && available && <p className="mint-hint">{t("settings.modelUnavailable")}</p>
       )}
     </fieldset>
   );
@@ -154,20 +148,26 @@ function ConnectionSample({
   }
 
   return (
-    <div className="space-y-1 text-xs">
-      <p className="text-(--mint-muted)">
-        {t("settings.writingConnection.sample", { text: sample })}
-      </p>
-      <button
-        type="button"
-        className="rounded-md border border-(--mint-border) px-2 py-1 hover:bg-(--mint-hover) disabled:opacity-50"
-        disabled={working}
-        onClick={() => void run()}
-      >
-        {t(working ? "models.running" : "models.run")}
-      </button>
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-center gap-2">
+        <p className="mint-hint min-w-0 flex-1 truncate">
+          {t("settings.writingConnection.sample", { text: sample })}
+        </p>
+        <button
+          type="button"
+          className="mint-btn mint-btn-sm"
+          disabled={working}
+          onClick={() => void run()}
+        >
+          {working && <span className="mint-spinner" />}
+          {t(working ? "models.running" : "models.run")}
+        </button>
+      </div>
       {result && (
-        <p role={result.error ? "alert" : "status"} className="whitespace-pre-wrap wrap-anywhere">
+        <p
+          role={result.error ? "alert" : "status"}
+          className={`mint-notice mint-prose ${result.error ? "mint-notice-error" : ""}`}
+        >
           {result.text}
         </p>
       )}

@@ -4,6 +4,7 @@ import type { Platform } from "../platform/platform.ts";
 import { useDialect } from "../settings/useDialect.ts";
 import { useSettings } from "../settings/useSettings.ts";
 import { useTabStore } from "../tabs/context.ts";
+import { Icon } from "../ui/Icon.tsx";
 import { ExternalAgentAccessNotice } from "./ExternalAgentPanel.tsx";
 import type { AgentAccess } from "./external-agent.ts";
 import {
@@ -81,10 +82,10 @@ import {
 import { readWritingSkill } from "./writing-skills.ts";
 import { mapReviewRanges } from "./writing-tasks.ts";
 
-const field =
-  "w-full rounded-md border border-(--mint-border) bg-(--mint-bg) px-2 py-1 focus-visible:outline-2 focus-visible:outline-(--mint-accent)";
-const button =
-  "rounded-md border border-(--mint-border) px-3 py-1 hover:bg-(--mint-hover) focus-visible:outline-2 focus-visible:outline-(--mint-accent) disabled:opacity-50";
+const column = "mx-auto w-full max-w-[46rem]";
+const labelled = "grid min-w-0 gap-1";
+const resultText =
+  "mint-prose mint-scroll max-h-32 overflow-auto font-(family-name:--mint-font-ui)";
 
 interface DraftConnection {
   readonly id: string;
@@ -715,13 +716,13 @@ export function DraftComposer({
       <>
         {closeDialog}
         {temporary && (
-          <div className="flex flex-wrap items-center gap-2 border-b border-(--mint-border) px-4 py-2 text-sm">
-            <button type="button" className={button} onClick={close}>
+          <div className="flex flex-wrap items-center gap-2 border-b border-(--mint-line) px-4 py-2 text-[13px]">
+            <button type="button" className="mint-btn mint-btn-sm" onClick={close}>
               {t("writing.temporary.close")}
             </button>
             <button
               type="button"
-              className={button}
+              className="mint-btn mint-btn-sm"
               onClick={() => {
                 const editor = store.editor(tabId);
                 if (!editor) return;
@@ -742,13 +743,18 @@ export function DraftComposer({
                 setShowAppliedReply(false);
               }}
             >
+              <Icon name="undo" size={14} />
               {t("writing.edit.revertAll")}
             </button>
-            {revertConflict && <p role="alert">{t("writing.edit.revertConflict")}</p>}
+            {revertConflict && (
+              <p role="alert" className="mint-notice mint-notice-error min-w-0 flex-1">
+                {t("writing.edit.revertConflict")}
+              </p>
+            )}
           </div>
         )}
         {applied.passages.length > 0 && (
-          <div className="max-h-[45%] shrink-0 overflow-auto border-b border-(--mint-border) px-4 py-2">
+          <div className="mint-scroll max-h-[45%] shrink-0 overflow-auto border-b border-(--mint-line) px-4 py-2">
             <SourcePassageReview
               draft={applied.text}
               passages={applied.passages}
@@ -767,42 +773,51 @@ export function DraftComposer({
         {showAppliedReply && (
           <section
             aria-label={t("command.file.draftWithAi")}
-            className="max-h-[70%] shrink-0 space-y-2 overflow-auto border-b border-(--mint-border) px-4 py-3 text-sm"
+            className="mint-scroll max-h-[70%] shrink-0 overflow-auto border-b border-(--mint-line) px-4 py-3 text-[13px]"
           >
-            <header className="flex items-center justify-between gap-2">
-              <h2 className="font-medium">{attempt?.task.title}</h2>
-              <button
-                type="button"
-                className={button}
-                onClick={() => {
-                  setShowAppliedReply(false);
-                  store.editor(tabId)?.focus();
-                }}
-              >
-                {t("settings.close")}
-              </button>
-            </header>
-            <textarea
-              aria-label={t("writing.reply")}
-              className="block w-full resize-y rounded bg-(--mint-hover) p-2 font-mono focus-visible:outline-2 focus-visible:outline-(--mint-accent)"
-              readOnly
-              rows={3}
-              value={appliedReply}
-            />
+            <div className={`${column} space-y-2`}>
+              <header className="flex items-center justify-between gap-2">
+                <h2 className="mint-section-title min-w-0 wrap-anywhere">{attempt?.task.title}</h2>
+                <button
+                  type="button"
+                  className="mint-btn mint-btn-ghost mint-btn-sm"
+                  onClick={() => {
+                    setShowAppliedReply(false);
+                    store.editor(tabId)?.focus();
+                  }}
+                >
+                  <Icon name="close" size={14} />
+                  {t("settings.close")}
+                </button>
+              </header>
+              <textarea
+                aria-label={t("writing.reply")}
+                className="mint-pre mint-scroll block w-full resize-y focus-visible:outline-2 focus-visible:outline-(--mint-accent)"
+                readOnly
+                rows={3}
+                value={appliedReply}
+              />
+            </div>
           </section>
         )}
-        {attempt?.task.request.preferences && (
-          <details className="px-4 py-2 text-xs">
-            <summary>{t("writing.preference.used")}</summary>
-            <AppliedWritingPreferences preferences={attempt.task.request.preferences} />
-          </details>
-        )}
-        <WritingToolOutcome outcome={toolApproval.outcome} />
-        {(attempt?.task.plan.contexts.some(Boolean) ||
-          (materialRequests.usage?.reportedCalls ?? 0) > 1) && (
-          <WritingReportedUsage usage={materialRequests.usage} />
-        )}
-        {saveFailed && <p role="alert">{t("writing.tasks.saveFailed")}</p>}
+        <div className="flex shrink-0 flex-col gap-1.5 border-b border-(--mint-line) px-4 py-2 text-[12.5px] empty:hidden">
+          {attempt?.task.request.preferences && (
+            <details className="mint-disclosure">
+              <summary>{t("writing.preference.used")}</summary>
+              <AppliedWritingPreferences preferences={attempt.task.request.preferences} />
+            </details>
+          )}
+          <WritingToolOutcome outcome={toolApproval.outcome} />
+          {(attempt?.task.plan.contexts.some(Boolean) ||
+            (materialRequests.usage?.reportedCalls ?? 0) > 1) && (
+            <WritingReportedUsage usage={materialRequests.usage} />
+          )}
+          {saveFailed && (
+            <p role="alert" className="mint-notice mint-notice-error">
+              {t("writing.tasks.saveFailed")}
+            </p>
+          )}
+        </div>
       </>
     );
   if (collapsed)
@@ -810,9 +825,10 @@ export function DraftComposer({
       active && (
         <button
           type="button"
-          className={`${button} self-start`}
+          className="mint-btn mint-btn-sm mx-4 my-2 self-start"
           onClick={() => setCollapsed(false)}
         >
+          <Icon name="sparkle" size={14} />
           {t("writing.resume")}
         </button>
       )
@@ -823,267 +839,299 @@ export function DraftComposer({
       aria-labelledby={id}
       onSubmit={submit}
       onPaste={busy ? undefined : materialDropHandlers(named).onPaste}
-      className="max-h-[70%] shrink-0 space-y-2 overflow-auto border-b border-(--mint-border) px-4 py-3 text-sm"
+      className="mint-scroll max-h-[70%] shrink-0 overflow-auto border-b border-(--mint-line) px-4 py-4 text-[13px]"
     >
       {closeDialog}
-      <div className="flex items-center justify-between gap-2">
-        <h2 id={id} className="font-medium">
-          {t("command.file.draftWithAi")}
-        </h2>
-        <button type="button" className={button} onClick={close}>
-          {t(temporary && attempt ? "writing.temporary.close" : "settings.close")}
-        </button>
-      </div>
-      <label className="flex items-center gap-2">
-        <input
-          type="checkbox"
-          checked={temporary}
-          disabled={!!attempt}
-          onChange={(event) => setTemporary(event.target.checked)}
-        />
-        {t("writing.temporary.label")}
-      </label>
-      <fieldset
-        hidden={!!pending || !!materialRequests.paused}
-        disabled={busy || !!unapplied}
-        className="space-y-2"
-      >
-        <label className="block">
-          {t("draft.instruction")}
+      <div className={`${column} flex flex-col gap-3`}>
+        <div className="flex items-center justify-between gap-2">
+          <h2 id={id} className="mint-section-title flex min-w-0 items-center gap-1.5">
+            <Icon name="sparkle" className="shrink-0 text-(--mint-accent)" />
+            {t("command.file.draftWithAi")}
+          </h2>
+          <button type="button" className="mint-btn mint-btn-ghost mint-btn-sm" onClick={close}>
+            <Icon name="close" size={14} />
+            {t(temporary && attempt ? "writing.temporary.close" : "settings.close")}
+          </button>
+        </div>
+        <label className="flex items-center gap-2 self-start">
           <input
-            ref={input}
-            className={field}
-            value={instruction}
-            onChange={(event) => chooseSkill(event.target.value)}
-            placeholder={draftSkills.length ? t("writing.skill.placeholder") : undefined}
+            type="checkbox"
+            className="mint-switch"
+            checked={temporary}
+            disabled={!!attempt}
+            onChange={(event) => setTemporary(event.target.checked)}
           />
+          {t("writing.temporary.label")}
         </label>
-        {!!skill.suggestions?.length && (
-          <WritingSkillChoices
+        <fieldset
+          hidden={!!pending || !!materialRequests.paused}
+          disabled={busy || !!unapplied}
+          className="min-w-0 space-y-3"
+        >
+          <div className="mint-composer">
+            <label className="block">
+              <span className="mint-label block px-3 pt-2.5">{t("draft.instruction")}</span>
+              <input
+                ref={input}
+                className="mint-composer-input pt-1"
+                value={instruction}
+                onChange={(event) => chooseSkill(event.target.value)}
+                placeholder={draftSkills.length ? t("writing.skill.placeholder") : undefined}
+              />
+            </label>
+            {!!skill.suggestions?.length && (
+              <div className="px-2 pb-1">
+                <WritingSkillChoices
+                  platform={platform}
+                  skills={draftSkills}
+                  suggestions={skill.suggestions}
+                  onChoose={(id) => {
+                    chooseSkill(`/${id} `);
+                    input.current?.focus();
+                  }}
+                  showImport={false}
+                />
+              </div>
+            )}
+            <div className="mint-composer-bar">
+              {(!!recipients?.length || unavailable) && (
+                <label className="flex min-w-0 max-w-full">
+                  <span className="sr-only">{t("draft.connection")}</span>
+                  <select
+                    className="mint-composer-select max-w-64"
+                    value={selected}
+                    onChange={(event) => {
+                      setChoice(event.target.value);
+                      setKey("");
+                      setAllowedFolder(null);
+                      toolPicker.clear();
+                    }}
+                  >
+                    <option value="">{t("models.custom")}</option>
+                    {unavailable && (
+                      <option value={selected} disabled>
+                        {t("draft.connectionUnavailable")}
+                      </option>
+                    )}
+                    {recipients?.map((candidate) => (
+                      <option key={candidate.id} value={writingConnectionId(candidate)}>
+                        {candidate.kind === "agent" ? candidate.path : candidate.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <p className="mint-hint min-w-0 flex-1 basis-32">{t("draft.scope")}</p>
+              <button
+                type="submit"
+                disabled={!canSend}
+                className="mint-btn mint-btn-primary mint-btn-wrap ms-auto max-w-full shrink"
+              >
+                {toolPicker.plan?.exact
+                  ? t("mcp.send", {
+                      send: t("draft.generate"),
+                      effect: t(`mcp.effect.${toolPicker.plan.effect}`),
+                    })
+                  : t("draft.generate")}
+              </button>
+            </div>
+          </div>
+          {skill.custom && (
+            <fieldset className="mint-fieldset space-y-1 text-[12.5px]">
+              <legend>{t("writing.skill.plan")}</legend>
+              <WritingSkillDetails draft={skill.custom} />
+              <ExportWritingSkillButton platform={platform} skill={skill.custom} />
+            </fieldset>
+          )}
+          {custom && (
+            <div className="mint-panel @container space-y-2">
+              <div className="grid items-end gap-2 @lg:grid-cols-3">
+                <label className={labelled}>
+                  <span className="mint-label">{t("models.address")}</span>
+                  <input
+                    type="url"
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="mint-field w-full"
+                    value={address}
+                    onChange={(event) => {
+                      setChoice("");
+                      setAddress(event.target.value);
+                      setKey("");
+                      setAllowedFolder(null);
+                      toolPicker.clear();
+                    }}
+                  />
+                </label>
+                <label className={labelled}>
+                  <span className="mint-label">{t("models.model")}</span>
+                  <input
+                    className="mint-field w-full"
+                    spellCheck={false}
+                    value={model}
+                    onChange={(event) => setModel(event.target.value)}
+                  />
+                </label>
+                <label className={labelled}>
+                  <span className="mint-label">{t("draft.key")}</span>
+                  <input
+                    type="password"
+                    autoComplete="off"
+                    className="mint-field w-full"
+                    value={key}
+                    onChange={(event) => setKey(event.target.value)}
+                  />
+                </label>
+              </div>
+              {address && !endpoint && <p className="mint-hint">{t("models.error.address")}</p>}
+            </div>
+          )}
+          <TaskContextChecklist
             platform={platform}
-            skills={draftSkills}
-            suggestions={skill.suggestions}
-            onChoose={(id) => {
-              chooseSkill(`/${id} `);
-              input.current?.focus();
-            }}
-            showImport={false}
+            named={named}
+            emptyDraft
+            recipient={recipient}
+            vision={vision}
+            handlingFull={capacity.method === "full"}
+            folder={folder}
+            searchEnabled={!!searchFolder}
+            onSearchChange={(checked) => setAllowedFolder(checked ? folder : null)}
+          />
+          {capacity.controls}
+          <WritingPreferences preferences={preferences} correction={instruction} />
+          <WritingToolPicker picker={toolPicker} />
+          {recipient && capacity.plan && showCallPlan && (
+            <WritingCallPlan
+              recipient={recipient}
+              requests={capacity.plan.contexts.map((taskContext) => ({ taskContext }))}
+              limit={callLimit}
+              toolEndpoint={toolPicker.plan?.endpoint}
+            />
+          )}
+          {agent && (
+            <details className="mint-disclosure text-xs text-(--mint-muted)">
+              <summary>{t(`agent.${agent.access}`)}</summary>
+              <ExternalAgentAccessNotice access={agent.access} />
+            </details>
+          )}
+        </fieldset>
+        {pause && <WritingCallPause pause={pause} usage={materialRequests.usage} />}
+        {toolApproval.pending && (
+          <WritingToolNotice pending={toolApproval.pending} onDecision={toolApproval.decide} />
+        )}
+        <WritingToolOutcome outcome={toolApproval.outcome} />
+        {materialRequests.pending ? (
+          <MaterialRequestNotice
+            key={materialRequests.pending.id}
+            pending={materialRequests.pending}
+            platform={platform}
+            vision={checkVision(retryConnection.current?.visionTarget)}
+            onDecision={materialRequests.decide}
+          />
+        ) : (
+          busy &&
+          !pending &&
+          !materialRequests.paused && (
+            <p role="status">
+              <span className="mint-working">{t("draft.generating")}</span>
+            </p>
+          )
+        )}
+        {attempt && (
+          <WritingTaskMaterials
+            request={attempt.task.request}
+            approved={attempt.approved}
+            folder={attempt.task.folder}
           />
         )}
-        {skill.custom && (
-          <fieldset className="min-w-0 space-y-1 rounded border border-(--mint-border) p-2">
-            <legend>{t("writing.skill.plan")}</legend>
-            <WritingSkillDetails draft={skill.custom} />
-            <ExportWritingSkillButton platform={platform} skill={skill.custom} />
-          </fieldset>
+        {busy && (
+          <button
+            type="button"
+            className="mint-btn self-start"
+            onClick={() => controller.current?.abort()}
+          >
+            <Icon name="stop" size={14} />
+            {t("writing.task.stop")}
+          </button>
         )}
-        {(!!recipients?.length || unavailable) && (
-          <label className="block">
-            {t("draft.connection")}
-            <select
-              className={field}
-              value={selected}
-              onChange={(event) => {
-                setChoice(event.target.value);
-                setKey("");
-                setAllowedFolder(null);
-                toolPicker.clear();
-              }}
-            >
-              <option value="">{t("models.custom")}</option>
-              {unavailable && (
-                <option value={selected} disabled>
-                  {t("draft.connectionUnavailable")}
-                </option>
-              )}
-              {recipients?.map((candidate) => (
-                <option key={candidate.id} value={writingConnectionId(candidate)}>
-                  {candidate.kind === "agent" ? candidate.path : candidate.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        {custom && (
-          <div className="grid gap-2 lg:grid-cols-3">
-            <label>
-              {t("models.address")}
-              <input
-                type="url"
-                autoComplete="off"
-                spellCheck={false}
-                className={field}
-                value={address}
-                onChange={(event) => {
-                  setChoice("");
-                  setAddress(event.target.value);
-                  setKey("");
-                  setAllowedFolder(null);
-                  toolPicker.clear();
-                }}
-              />
-            </label>
-            <label>
-              {t("models.model")}
-              <input
-                className={field}
-                spellCheck={false}
-                value={model}
-                onChange={(event) => setModel(event.target.value)}
-              />
-            </label>
-            <label>
-              {t("draft.key")}
-              <input
-                type="password"
-                autoComplete="off"
-                className={field}
-                value={key}
-                onChange={(event) => setKey(event.target.value)}
-              />
-            </label>
+        {retry && (
+          <div className="mint-panel space-y-2">
+            <p role="status" className="font-medium">
+              {t(`writing.task.${retry.status}`)}
+            </p>
+            <button type="button" className="mint-btn" onClick={() => retryDraft(retry.connection)}>
+              {t("writing.task.retry")}
+            </button>
+            <WritingRetryEstimate usage={materialRequests.usage} />
+            {alternatives.length > 0 && (
+              <div className="space-y-2 border-t border-(--mint-line) pt-2">
+                <label className={`${labelled} max-w-sm`}>
+                  <span className="mint-label">{t("writing.task.retryConnection")}</span>
+                  <select
+                    className="mint-field w-full"
+                    value={retryId}
+                    onChange={(event) => setRetryId(event.target.value)}
+                  >
+                    <option value="">{t("writing.chooseRecipient")}</option>
+                    {alternatives.map(({ id, label }) => (
+                      <option key={id} value={id}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {alternate && retryPlan && (
+                  <MaterialPlanPreview plan={retryPlan} recipient={alternate.label} />
+                )}
+                {retryHasImages && alternateVision && <VisionControl check={alternateVision} />}
+                {retryHasImages && alternate && !alternateVision && (
+                  <p role="alert" className="mint-notice mint-notice-error">
+                    {t("materials.visionRequired")}
+                  </p>
+                )}
+                <button
+                  type="button"
+                  className="mint-btn"
+                  disabled={!alternate || (retryHasImages && !alternateVision?.verified)}
+                  onClick={() => alternate && retryDraft(alternate)}
+                >
+                  {t("writing.task.retryOther")}
+                </button>
+              </div>
+            )}
           </div>
         )}
-        {custom && address && !endpoint && (
-          <p className="text-xs text-(--mint-muted)">{t("models.error.address")}</p>
+        {[true, false].map((finished) => {
+          const results = partials.filter((reply) => !!reply.finished === finished);
+          const progress = !finished && !pause ? attempt?.partial : undefined;
+          if (!results.length && !progress) return null;
+          return (
+            <section
+              key={String(finished)}
+              aria-label={t(finished ? "writing.calls.retained" : "writing.task.partial")}
+              className="mint-panel space-y-2"
+            >
+              {results.map(({ id, text }) => (
+                <pre key={id} className={resultText}>
+                  {text}
+                </pre>
+              ))}
+              {progress && <pre className={resultText}>{progress}</pre>}
+            </section>
+          );
+        })}
+        {error && (
+          <p role="alert" className="mint-notice mint-notice-error">
+            {t(error)}
+          </p>
         )}
-        <p className="text-xs text-(--mint-muted)">{t("draft.scope")}</p>
-        <TaskContextChecklist
-          platform={platform}
-          named={named}
-          emptyDraft
-          recipient={recipient}
-          vision={vision}
-          handlingFull={capacity.method === "full"}
-          folder={folder}
-          searchEnabled={!!searchFolder}
-          onSearchChange={(checked) => setAllowedFolder(checked ? folder : null)}
-        />
-        {capacity.controls}
-        <WritingPreferences preferences={preferences} correction={instruction} />
-        <WritingToolPicker picker={toolPicker} />
-        {recipient && capacity.plan && showCallPlan && (
-          <WritingCallPlan
-            recipient={recipient}
-            requests={capacity.plan.contexts.map((taskContext) => ({ taskContext }))}
-            limit={callLimit}
-            toolEndpoint={toolPicker.plan?.endpoint}
-          />
+        {saveFailed && (
+          <p role="alert" className="mint-notice mint-notice-error">
+            {t("writing.tasks.saveFailed")}
+          </p>
         )}
-        {agent && (
-          <details className="space-y-1 text-xs text-(--mint-muted)">
-            <summary>{t(`agent.${agent.access}`)}</summary>
-            <ExternalAgentAccessNotice access={agent.access} />
-          </details>
-        )}
-        <button type="submit" disabled={!canSend} className={button}>
-          {toolPicker.plan?.exact
-            ? t("mcp.send", {
-                send: t("draft.generate"),
-                effect: t(`mcp.effect.${toolPicker.plan.effect}`),
-              })
-            : t("draft.generate")}
-        </button>
-      </fieldset>
-      {pause && <WritingCallPause pause={pause} usage={materialRequests.usage} />}
-      {toolApproval.pending && (
-        <WritingToolNotice pending={toolApproval.pending} onDecision={toolApproval.decide} />
-      )}
-      <WritingToolOutcome outcome={toolApproval.outcome} />
-      {materialRequests.pending ? (
-        <MaterialRequestNotice
-          key={materialRequests.pending.id}
-          pending={materialRequests.pending}
-          platform={platform}
-          vision={checkVision(retryConnection.current?.visionTarget)}
-          onDecision={materialRequests.decide}
-        />
-      ) : (
-        busy && !pending && !materialRequests.paused && <p role="status">{t("draft.generating")}</p>
-      )}
-      {attempt && (
-        <WritingTaskMaterials
-          request={attempt.task.request}
-          approved={attempt.approved}
-          folder={attempt.task.folder}
-        />
-      )}
-      {busy && (
-        <button type="button" className={button} onClick={() => controller.current?.abort()}>
-          {t("writing.task.stop")}
-        </button>
-      )}
-      {retry && (
-        <div className="space-y-2">
-          <p role="status">{t(`writing.task.${retry.status}`)}</p>
-          <button type="button" className={button} onClick={() => retryDraft(retry.connection)}>
-            {t("writing.task.retry")}
-          </button>
-          <WritingRetryEstimate usage={materialRequests.usage} />
-          {alternatives.length > 0 && (
-            <>
-              <label>
-                {t("writing.task.retryConnection")}
-                <select
-                  className={field}
-                  value={retryId}
-                  onChange={(event) => setRetryId(event.target.value)}
-                >
-                  <option value="">{t("writing.chooseRecipient")}</option>
-                  {alternatives.map(({ id, label }) => (
-                    <option key={id} value={id}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {alternate && retryPlan && (
-                <MaterialPlanPreview plan={retryPlan} recipient={alternate.label} />
-              )}
-              {retryHasImages && alternateVision && <VisionControl check={alternateVision} />}
-              {retryHasImages && alternate && !alternateVision && (
-                <p role="alert">{t("materials.visionRequired")}</p>
-              )}
-              <button
-                type="button"
-                className={button}
-                disabled={!alternate || (retryHasImages && !alternateVision?.verified)}
-                onClick={() => alternate && retryDraft(alternate)}
-              >
-                {t("writing.task.retryOther")}
-              </button>
-            </>
-          )}
-        </div>
-      )}
-      {[true, false].map((finished) => {
-        const results = partials.filter((reply) => !!reply.finished === finished);
-        const progress = !finished && !pause ? attempt?.partial : undefined;
-        if (!results.length && !progress) return null;
-        return (
-          <section
-            key={String(finished)}
-            aria-label={t(finished ? "writing.calls.retained" : "writing.task.partial")}
-            className="space-y-2"
-          >
-            {results.map(({ id, text }) => (
-              <pre key={id} className="max-h-32 overflow-auto whitespace-pre-wrap wrap-anywhere">
-                {text}
-              </pre>
-            ))}
-            {progress && (
-              <pre className="max-h-32 overflow-auto whitespace-pre-wrap wrap-anywhere">
-                {progress}
-              </pre>
-            )}
-          </section>
-        );
-      })}
-      {error && <p role="alert">{t(error)}</p>}
-      {saveFailed && <p role="alert">{t("writing.tasks.saveFailed")}</p>}
-      {unapplied && (
-        <pre className="max-h-32 overflow-auto whitespace-pre-wrap wrap-anywhere">{unapplied}</pre>
-      )}
+        {unapplied && <pre className={`mint-panel ${resultText}`}>{unapplied}</pre>}
+      </div>
     </form>
   );
 }

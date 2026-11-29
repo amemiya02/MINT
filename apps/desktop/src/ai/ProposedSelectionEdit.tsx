@@ -2,6 +2,7 @@ import { renderHtml } from "@mint/markdown";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useT } from "../i18n/index.ts";
 import { useDialect } from "../settings/useDialect.ts";
+import { Icon, type IconName } from "../ui/Icon.tsx";
 import type { EditStatus } from "./writing-tasks.ts";
 
 export function ProposedSelectionEdit({
@@ -11,6 +12,7 @@ export function ProposedSelectionEdit({
   statusLabel,
   showAppliedComparison,
   label,
+  icon,
   source,
   review,
   current,
@@ -33,6 +35,7 @@ export function ProposedSelectionEdit({
   readonly statusLabel?: string | undefined;
   readonly showAppliedComparison?: boolean | undefined;
   readonly label: string;
+  readonly icon?: IconName | undefined;
   readonly source: boolean;
   readonly review?: { readonly before: string; readonly after: string };
   readonly current?: string | undefined;
@@ -67,16 +70,20 @@ export function ProposedSelectionEdit({
   const restore = onRestore && (
     <button
       type="button"
-      className="rounded border border-(--mint-border) px-2 py-1"
+      className="mint-btn"
       disabled={busy}
       onClick={() => {
         restoring.current = !review;
         onRestore();
       }}
     >
+      <Icon name="undo" size={14} />
       {t("writing.review.restore")}
     </button>
   );
+  const statusBadge = `mint-badge h-auto min-h-[18px] max-w-full py-0.5 whitespace-normal ${
+    status === "applied" ? "mint-badge-success" : ""
+  }`;
 
   if (
     !review &&
@@ -86,9 +93,11 @@ export function ProposedSelectionEdit({
       status === "kept")
   ) {
     return (
-      <fieldset aria-label={label} className="min-w-0 space-y-1">
-        <p>{statusLabel ?? t(`writing.edit.${status}`)}</p>
-        {status !== "kept" && <pre className="whitespace-pre-wrap wrap-anywhere">{after}</pre>}
+      <fieldset aria-label={label} className="mint-card flex flex-col items-start gap-2 p-2.5">
+        <p className={statusBadge}>{statusLabel ?? t(`writing.edit.${status}`)}</p>
+        {status !== "kept" && (
+          <pre className="mint-pre mint-scroll w-full text-(--mint-muted)">{after}</pre>
+        )}
         {conversation}
         {restore}
       </fieldset>
@@ -121,150 +130,160 @@ export function ProposedSelectionEdit({
       ref={proposal}
       tabIndex={-1}
       aria-label={label}
-      className="@container min-w-0 space-y-2 rounded border border-(--mint-border) p-2"
+      className="mint-card @container flow-root"
     >
-      <legend className="px-1 text-xs font-medium">{label}</legend>
-      {status !== "preview" && <p>{statusLabel ?? t(`writing.edit.${status}`)}</p>}
-      {(current !== undefined || blocked) && (
-        <p role="alert">
-          {t(
-            replyExcerpt
-              ? "writing.reply.conflict"
-              : status === "applied"
-                ? "writing.edit.revertConflict"
-                : "writing.edit.conflict",
-          )}
-        </p>
+      <legend className="float-left me-2 flex max-w-full items-start gap-1.5 p-0 text-[13px] leading-[18px] font-medium wrap-anywhere">
+        {icon && <Icon name={icon} size={14} className="mt-0.5 shrink-0 text-(--mint-muted)" />}
+        {label}
+      </legend>
+      {status !== "preview" && (
+        <p className={`${statusBadge} float-right`}>{statusLabel ?? t(`writing.edit.${status}`)}</p>
       )}
-      {blocked && <p>{t(`writing.edit.blocked.${blocked}`)}</p>}
-      <div className="grid gap-2 @min-[35rem]:grid-cols-2">
-        <section
-          aria-label={review ? beforeLabel : undefined}
-          className="min-w-0 rounded bg-(--mint-diff-removed-bg) p-1"
-        >
-          <p className="text-xs font-medium">{beforeLabel}</p>
-          {replyExcerpt && current === "" ? (
-            <p className="text-(--mint-muted)">{t("writing.reply.emptySelection")}</p>
-          ) : (
-            <Excerpt
-              text={!source && review ? review.before : (current ?? before)}
-              source={source}
-            />
-          )}
-        </section>
-        <section
-          aria-label={review ? afterLabel : undefined}
-          className="min-w-0 rounded bg-(--mint-diff-added-bg) p-1"
-        >
-          <p className="text-xs font-medium">{afterLabel}</p>
-          <Excerpt
-            text={!source && review ? review.after : comparingReversion ? before : after}
-            source={source}
-          />
-        </section>
-      </div>
-      {current !== undefined && (
-        <details>
-          <summary>
+      <div className="clear-both space-y-2 pt-2">
+        {(current !== undefined || blocked) && (
+          <p role="alert" className="mint-notice mint-notice-warn">
             {t(
               replyExcerpt
-                ? "writing.reply.original"
-                : comparingReversion
-                  ? "writing.edit.appliedText"
-                  : "writing.edit.before",
+                ? "writing.reply.conflict"
+                : status === "applied"
+                  ? "writing.edit.revertConflict"
+                  : "writing.edit.conflict",
             )}
-          </summary>
-          <Excerpt text={comparingReversion ? after : before} source={source} />
-        </details>
-      )}
-      <div className="flex flex-wrap gap-2">
-        {onApply && (
-          <button
-            type="button"
-            className="rounded border border-(--mint-border) px-2 py-1"
-            disabled={busy || applyDisabled}
-            onClick={onApply}
-          >
-            {t(current === undefined ? "writing.edit.apply" : "writing.edit.applyCompared")}
-          </button>
-        )}
-        {onDiscard && (
-          <button
-            type="button"
-            className="rounded border border-(--mint-border) px-2 py-1"
-            disabled={busy}
-            onClick={onDiscard}
-          >
-            {t(replyExcerpt ? "writing.reply.dismissComparison" : "writing.edit.discard")}
-          </button>
-        )}
-        {restore}
-        {onRevert && (
-          <button
-            type="button"
-            className="rounded border border-(--mint-border) px-2 py-1"
-            disabled={busy}
-            onClick={onRevert}
-          >
-            {t(comparingReversion ? "writing.edit.revertCompared" : "writing.edit.revert")}
-          </button>
-        )}
-        {onKeepCurrent && (
-          <button
-            type="button"
-            className="rounded border border-(--mint-border) px-2 py-1"
-            disabled={busy}
-            onClick={onKeepCurrent}
-          >
-            {t("writing.edit.keepCurrent")}
-          </button>
-        )}
-        {onRewrite && !rewriting && (
-          <button
-            type="button"
-            className="rounded border border-(--mint-border) px-2 py-1"
-            disabled={busy}
-            onClick={() => setRewriting(true)}
-          >
-            {t("writing.edit.rewrite")}
-          </button>
-        )}
-      </div>
-      {rewriting && onRewrite && recipient && (
-        <form
-          className="space-y-2"
-          onSubmit={async (event) => {
-            event.preventDefault();
-            if (!instruction.trim() || busy) return;
-            if (await onRewrite(instruction.trim())) {
-              setRewriting(false);
-              setInstruction("");
-            }
-          }}
-        >
-          <p className="text-xs text-(--mint-muted)">
-            {t("writing.edit.rewriteContext", { recipient })}
           </p>
-          <label className="grid gap-1">
-            {t("writing.edit.rewriteInstruction")}
-            <input
-              ref={input}
-              className="rounded border border-(--mint-border) px-2 py-1"
-              value={instruction}
-              disabled={busy}
-              onChange={(event) => setInstruction(event.target.value)}
-            />
-          </label>
-          <button
-            type="submit"
-            className="rounded border border-(--mint-border) px-2 py-1"
-            disabled={busy || !instruction.trim()}
+        )}
+        {blocked && (
+          <p className="mint-notice mint-notice-error">{t(`writing.edit.blocked.${blocked}`)}</p>
+        )}
+        <div className="grid gap-2 @min-[35rem]:grid-cols-2">
+          <section
+            aria-label={review ? beforeLabel : undefined}
+            className="mint-diff-side mint-diff-removed"
           >
-            {t("writing.edit.sendRewrite")}
-          </button>
-        </form>
-      )}
-      {conversation}
+            <p className="mint-label mb-1">{beforeLabel}</p>
+            {replyExcerpt && current === "" ? (
+              <p className="text-(--mint-muted)">{t("writing.reply.emptySelection")}</p>
+            ) : (
+              <Excerpt
+                text={!source && review ? review.before : (current ?? before)}
+                source={source}
+              />
+            )}
+          </section>
+          <section
+            aria-label={review ? afterLabel : undefined}
+            className="mint-diff-side mint-diff-added"
+          >
+            <p className="mint-label mb-1">{afterLabel}</p>
+            <Excerpt
+              text={!source && review ? review.after : comparingReversion ? before : after}
+              source={source}
+            />
+          </section>
+        </div>
+        {current !== undefined && (
+          <details className="mint-disclosure">
+            <summary>
+              {t(
+                replyExcerpt
+                  ? "writing.reply.original"
+                  : comparingReversion
+                    ? "writing.edit.appliedText"
+                    : "writing.edit.before",
+              )}
+            </summary>
+            <div className="border-s-2 border-(--mint-line) ps-2.5 text-[13px]">
+              <Excerpt text={comparingReversion ? after : before} source={source} />
+            </div>
+          </details>
+        )}
+        <div className="flex flex-wrap gap-1.5 empty:hidden">
+          {onApply && (
+            <button
+              type="button"
+              className="mint-btn mint-btn-accept"
+              disabled={busy || applyDisabled}
+              onClick={onApply}
+            >
+              <Icon name="check" size={14} />
+              {t(current === undefined ? "writing.edit.apply" : "writing.edit.applyCompared")}
+            </button>
+          )}
+          {onDiscard && (
+            <button
+              type="button"
+              className="mint-btn mint-btn-danger"
+              disabled={busy}
+              onClick={onDiscard}
+            >
+              <Icon name="close" size={14} />
+              {t(replyExcerpt ? "writing.reply.dismissComparison" : "writing.edit.discard")}
+            </button>
+          )}
+          {restore}
+          {onRevert && (
+            <button type="button" className="mint-btn" disabled={busy} onClick={onRevert}>
+              <Icon name="undo" size={14} />
+              {t(comparingReversion ? "writing.edit.revertCompared" : "writing.edit.revert")}
+            </button>
+          )}
+          {onKeepCurrent && (
+            <button type="button" className="mint-btn" disabled={busy} onClick={onKeepCurrent}>
+              {t("writing.edit.keepCurrent")}
+            </button>
+          )}
+          {onRewrite && !rewriting && (
+            <button
+              type="button"
+              className="mint-btn mint-btn-ghost"
+              disabled={busy}
+              onClick={() => setRewriting(true)}
+            >
+              <Icon name="comment" size={14} />
+              {t("writing.edit.rewrite")}
+            </button>
+          )}
+        </div>
+        {rewriting && onRewrite && recipient && (
+          <form
+            className="mint-composer"
+            onSubmit={async (event) => {
+              event.preventDefault();
+              if (!instruction.trim() || busy) return;
+              if (await onRewrite(instruction.trim())) {
+                setRewriting(false);
+                setInstruction("");
+              }
+            }}
+          >
+            <label className="block">
+              <span className="mint-label block px-3 pt-2">
+                {t("writing.edit.rewriteInstruction")}
+              </span>
+              <input
+                ref={input}
+                className="mint-composer-input min-h-0 pt-1"
+                value={instruction}
+                disabled={busy}
+                onChange={(event) => setInstruction(event.target.value)}
+              />
+            </label>
+            <div className="mint-composer-bar">
+              <p className="mint-hint min-w-0 flex-1">
+                {t("writing.edit.rewriteContext", { recipient })}
+              </p>
+              <button
+                type="submit"
+                className="mint-btn mint-btn-primary mint-btn-sm"
+                disabled={busy || !instruction.trim()}
+              >
+                <Icon name="arrowUp" size={13} />
+                {t("writing.edit.sendRewrite")}
+              </button>
+            </div>
+          </form>
+        )}
+        {conversation}
+      </div>
     </fieldset>
   );
 }
@@ -293,7 +312,9 @@ function Excerpt({ text, source }: { readonly text: string; readonly source: boo
   return text === "" ? (
     <span className="text-(--mint-muted)">{t("writing.edit.empty")}</span>
   ) : source ? (
-    <pre className="whitespace-pre-wrap wrap-anywhere">{text}</pre>
+    <pre className="font-(family-name:--mint-font-code) text-xs leading-relaxed whitespace-pre-wrap wrap-anywhere">
+      {text}
+    </pre>
   ) : (
     <div ref={ref} className="mint-document mint-link-preview wrap-anywhere" />
   );

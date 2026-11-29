@@ -21,6 +21,8 @@ import {
   resolveFrom,
 } from "../paths.ts";
 import type { DirectoryEntry } from "../platform/platform.ts";
+import { pluginIcon } from "../plugins/Plugins.tsx";
+import { Icon } from "../ui/Icon.tsx";
 import type { FolderTree, TreeRow } from "./file-tree.ts";
 
 export type SidebarView = "files" | "outline";
@@ -64,7 +66,7 @@ export function NavigationRail({
   return (
     <nav
       aria-label={t("sidebar.tools")}
-      className="flex w-10 shrink-0 flex-col items-center gap-1 border-r border-(--mint-border) bg-(--mint-sidebar-bg) py-2"
+      className="flex w-10 shrink-0 flex-col items-center gap-1 border-r border-(--mint-line) bg-(--mint-sidebar-bg) py-1.5"
     >
       {tools.map(({ view, label, icon }) => (
         <IconButton
@@ -79,12 +81,12 @@ export function NavigationRail({
       {plugins.map(({ id, label }) => (
         <IconButton
           key={id}
+          bare
           label={label}
           pressed={active === `plugin:${id}`}
           onClick={() => onToggle(`plugin:${id}`)}
         >
-          <path d="M2 2h6l6 6-6 6-6-6z" />
-          <circle cx="5.5" cy="5.5" r="1" />
+          <Icon name={pluginIcon(id)} size={16} />
         </IconButton>
       ))}
     </nav>
@@ -105,10 +107,10 @@ export function Sidebar(props: SidebarProps) {
   return (
     <aside
       aria-label={t("sidebar.label")}
-      className="flex h-full w-60 shrink-0 flex-col border-r border-(--mint-border) bg-(--mint-sidebar-bg)"
+      className="flex h-full w-60 shrink-0 flex-col border-r border-(--mint-line) bg-(--mint-sidebar-bg)"
     >
-      <header className="flex items-center gap-1 border-b border-(--mint-border) px-2 py-1">
-        <span className="flex-1 text-xs font-semibold">
+      <header className="flex h-8 shrink-0 items-center gap-0.5 border-b border-(--mint-line) pr-1 pl-3">
+        <span className="mint-pane-title flex-1 truncate">
           {t(view === "files" ? "sidebar.files" : "sidebar.outline")}
         </span>
         <IconButton label={t("sidebar.hide")} onClick={onHide}>
@@ -121,11 +123,7 @@ export function Sidebar(props: SidebarProps) {
       ) : tree ? (
         <FileTree key={tree.root} tree={tree} {...fileTreeProps} />
       ) : (
-        <button
-          type="button"
-          className="m-2 self-start rounded px-2 py-1 text-sm hover:bg-(--mint-hover) focus-visible:outline-2 focus-visible:outline-(--mint-accent)"
-          onClick={onOpenFolder}
-        >
+        <button type="button" className="mint-btn m-2 self-start" onClick={onOpenFolder}>
           {t("welcome.openFolder")}
         </button>
       )}
@@ -296,7 +294,7 @@ function FileTree(props: FileTreeProps) {
   }
 
   const nameField = (target: NameEdit, level: number) => (
-    <div key="name-field" className="px-2 py-0.5" style={{ paddingLeft: `${level * 12}px` }}>
+    <div key="name-field" className="py-px pr-1" style={{ paddingLeft: `${level * 12}px` }}>
       <NameField
         initial={defaultName(target)}
         label={t(target.kind === "rename" && target.move ? "move.path" : "tree.name")}
@@ -331,17 +329,24 @@ function FileTree(props: FileTreeProps) {
         onContextMenu={(e) => openMenu(e, entry)}
         onKeyDown={(e) => onRowKeyDown(e, row)}
         className={[
-          "flex cursor-default items-center gap-1 truncate rounded-sm py-0.5 pr-2 text-sm outline-none",
-          "focus-visible:ring-2 focus-visible:ring-(--mint-accent)",
-          entry.path === activePath ? "bg-(--mint-selected)" : "hover:bg-(--mint-hover)",
+          "mint-list-item cursor-default gap-1 py-0 select-none",
+          entry.path === activePath ? "font-medium" : "",
           disabled ? "text-(--mint-muted) opacity-70" : "",
-          entry.kind === "directory" || document ? "font-medium" : "",
         ].join(" ")}
-        style={{ paddingLeft: `${row.level * 12 - 4}px` }}
+        style={{ paddingLeft: `${row.level * 12 - 8}px` }}
       >
-        <span aria-hidden="true" className="w-3 shrink-0 text-center text-(--mint-muted)">
-          {entry.kind === "directory" ? (row.expanded ? "▾" : "▸") : ""}
+        <span className="flex w-3 shrink-0 justify-center text-(--mint-muted)">
+          {entry.kind === "directory" && (
+            <Icon name={row.expanded ? "chevronDown" : "chevronRight"} size={12} />
+          )}
         </span>
+        <Icon
+          name={entry.kind === "directory" ? "folder" : "file"}
+          size={14}
+          className={`shrink-0 ${
+            entry.path === activePath ? "text-(--mint-accent)" : "text-(--mint-muted)"
+          }`}
+        />
         <span className="truncate">{entry.name}</span>
       </div>,
     );
@@ -352,8 +357,8 @@ function FileTree(props: FileTreeProps) {
 
   return (
     <>
-      <div className="flex items-center gap-1 border-b border-(--mint-border) px-2 py-1">
-        <span className="flex-1 truncate text-xs font-semibold" title={root}>
+      <div className="flex h-8 shrink-0 items-center gap-0.5 pr-1 pl-3">
+        <span className="flex-1 truncate text-[13px] font-medium" title={root}>
           {baseName(root)}
         </span>
         <IconButton label={t("tree.newDocument")} onClick={() => void startCreate("file", root)}>
@@ -369,7 +374,7 @@ function FileTree(props: FileTreeProps) {
         ref={treeRef}
         role="tree"
         aria-label={baseName(root)}
-        className="min-h-0 flex-1 overflow-auto px-1 py-1"
+        className="mint-scroll min-h-0 flex-1 overflow-auto px-1 pb-1"
         onContextMenu={(e) => openMenu(e, null)}
       >
         {items}
@@ -430,6 +435,8 @@ function FileTree(props: FileTreeProps) {
 
 function IconButton(props: {
   readonly pressed?: boolean;
+  /** The child is a finished icon, not paths for the 16-unit frame. */
+  readonly bare?: boolean;
   readonly label: string;
   readonly onClick: () => void;
   readonly children: ReactNode;
@@ -441,21 +448,25 @@ function IconButton(props: {
       aria-pressed={props.pressed}
       title={props.label}
       onClick={props.onClick}
-      className="flex size-6 [&[aria-pressed]]:size-8 aria-pressed:bg-(--mint-selected) aria-pressed:text-(--mint-fg) items-center justify-center rounded-sm text-sm text-(--mint-muted) hover:bg-(--mint-hover) hover:text-(--mint-fg) focus-visible:outline-2 focus-visible:outline-(--mint-accent)"
+      className="mint-icon-btn size-6 [&[aria-pressed]]:size-7"
     >
-      <svg
-        aria-hidden="true"
-        viewBox="0 0 16 16"
-        width="16"
-        height="16"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      >
-        {props.children}
-      </svg>
+      {props.bare ? (
+        props.children
+      ) : (
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 16 16"
+          width="16"
+          height="16"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          {props.children}
+        </svg>
+      )}
     </button>
   );
 }
@@ -500,7 +511,7 @@ function NameField(props: {
         else if (e.key === "Escape") finish(false);
       }}
       onBlur={() => finish(true)}
-      className="w-full rounded-sm border border-(--mint-accent) bg-(--mint-bg) px-1 text-sm outline-none"
+      className="mint-field min-h-6 w-full px-1.5 py-0"
     />
   );
 }
@@ -538,7 +549,7 @@ function EntryMenu(props: {
       role="menu"
       tabIndex={-1}
       onKeyDown={onKeyDown}
-      className="fixed z-10 min-w-40 rounded-md border border-(--mint-border) bg-(--mint-bg) py-1 text-sm shadow-lg"
+      className="mint-popover fixed z-10 flex min-w-40 flex-col p-1"
       style={{ left: props.menu.x, top: props.menu.y }}
     >
       {props.actions.map((action) => (
@@ -548,7 +559,7 @@ function EntryMenu(props: {
           role="menuitem"
           tabIndex={-1}
           onClick={action.run}
-          className="block w-full px-3 py-1 text-left hover:bg-(--mint-hover) focus:bg-(--mint-hover) focus:outline-none"
+          className="mint-list-item focus:bg-(--mint-hover) focus-visible:outline-none"
         >
           {action.label}
         </button>

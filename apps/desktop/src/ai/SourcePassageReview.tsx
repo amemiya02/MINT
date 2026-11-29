@@ -2,6 +2,7 @@ import type { MintEditor } from "@mint/editor";
 import { useEffect, useId, useMemo, useState } from "react";
 import { type MessageKey, useT } from "../i18n/index.ts";
 import type { Platform } from "../platform/platform.ts";
+import { Icon } from "../ui/Icon.tsx";
 import { materialLabel } from "./material-display.ts";
 import { usableMaterialText } from "./material-source.ts";
 import {
@@ -15,7 +16,8 @@ import { MaterialPreview } from "./TaskContext.tsx";
 import type { NamedMaterial, TaskContext } from "./writing-sender.ts";
 import { mapReviewRanges } from "./writing-tasks.ts";
 
-const button = "rounded px-1 text-left text-(--mint-accent) underline focus-visible:outline-2";
+const quote =
+  "mint-scroll max-h-24 overflow-auto border-s-2 border-(--mint-accent) ps-2.5 whitespace-pre-wrap";
 
 function citationText(text: string) {
   return text
@@ -202,15 +204,18 @@ export function SourcePassageReview({
   }
 
   return (
-    <section aria-label={t("sources.review")} className="space-y-1 text-sm">
-      <h3 className="font-medium">{t("sources.review")}</h3>
-      <ul className="max-h-24 space-y-1 overflow-auto">
+    <section aria-label={t("sources.review")} className="space-y-2 text-[13px]">
+      <h3 className="flex items-center gap-1.5 font-medium">
+        <Icon name="book" size={14} className="shrink-0 text-(--mint-muted)" />
+        {t("sources.review")}
+      </h3>
+      <ul className="mint-scroll max-h-24 space-y-1 overflow-auto">
         {passages.map((passage) => (
-          <li key={passage.from} className="wrap-anywhere">
+          <li key={passage.from} className="leading-normal wrap-anywhere">
             {passage.excerpts.length ? (
               <button
                 type="button"
-                className={button}
+                className="mint-link text-[13px] aria-expanded:font-medium"
                 aria-controls={detailId}
                 aria-expanded={selected === passage}
                 onClick={() => reveal(passage)}
@@ -220,79 +225,87 @@ export function SourcePassageReview({
             ) : (
               <>
                 {passage.claim}{" "}
-                <span className="text-(--mint-muted)">{t("sources.unverified")}</span>
+                <span className="mint-badge mint-badge-warn align-middle">
+                  {t("sources.unverified")}
+                </span>
               </>
             )}
           </li>
         ))}
       </ul>
       {selected && (
-        <section
-          id={detailId}
-          aria-label={t("sources.excerpt")}
-          className="space-y-2 rounded border border-(--mint-border) p-2"
-        >
+        <section id={detailId} aria-label={t("sources.excerpt")} className="mint-panel space-y-3">
           {selected.excerpts.map((excerpt, index) => {
             const revised = comparisons.get(excerpt);
             const image = excerpt.imageId ? sentSource(excerpt, context) : undefined;
             if (image)
               return (
-                <figure key={excerpt.imageId} className="space-y-1 wrap-anywhere">
-                  <figcaption className="font-medium">{materialLabel(excerpt, t)}</figcaption>
+                <figure key={excerpt.imageId} className="space-y-1.5 wrap-anywhere">
+                  <figcaption className="text-[12.5px] font-medium">
+                    {materialLabel(excerpt, t)}
+                  </figcaption>
                   <MaterialPreview material={image} />
                 </figure>
               );
             return (
               // biome-ignore lint/suspicious/noArrayIndexKey: Excerpts stay in their original order.
-              <figure key={index} className="space-y-1 wrap-anywhere">
-                <figcaption>
-                  <strong>{materialLabel(excerpt, t)}</strong> ·{" "}
-                  {t("sources.line", { line: String(excerpt.line) })}
+              <figure key={index} className="space-y-1.5 wrap-anywhere">
+                <figcaption className="mint-hint">
+                  <strong className="font-medium text-(--mint-fg)">
+                    {materialLabel(excerpt, t)}
+                  </strong>{" "}
+                  · {t("sources.line", { line: String(excerpt.line) })}
                 </figcaption>
-                <blockquote className="max-h-24 overflow-auto whitespace-pre-wrap rounded bg-(--mint-hover) p-2">
-                  {excerpt.quote}
-                </blockquote>
-                {excerpt.sourceFile && (
+                <blockquote className={quote}>{excerpt.quote}</blockquote>
+                <div className="flex flex-wrap gap-1.5">
+                  {excerpt.sourceFile && (
+                    <button
+                      type="button"
+                      className="mint-btn mint-btn-sm"
+                      disabled={reading !== null || disk?.generation !== refresh}
+                      onClick={() => {
+                        setRevisions((previous) => {
+                          const next = new Map(previous);
+                          next.delete(sentSource(excerpt, context) ?? excerpt);
+                          return next;
+                        });
+                        setRefresh((count) => count + 1);
+                      }}
+                    >
+                      {t("sources.readCurrent")}
+                    </button>
+                  )}
                   <button
                     type="button"
-                    className={button}
-                    disabled={reading !== null || disk?.generation !== refresh}
-                    onClick={() => {
-                      setRevisions((previous) => {
-                        const next = new Map(previous);
-                        next.delete(sentSource(excerpt, context) ?? excerpt);
-                        return next;
-                      });
-                      setRefresh((count) => count + 1);
-                    }}
+                    className="mint-btn mint-btn-sm"
+                    disabled={reading !== null}
+                    onClick={() => void chooseRevision(excerpt)}
                   >
-                    {t("sources.readCurrent")}
+                    {t("sources.chooseRevision")}
                   </button>
+                </div>
+                {readError === excerpt && (
+                  <p role="alert" className="mint-notice mint-notice-error">
+                    {t("sources.unreadable")}
+                  </p>
                 )}
-                <button
-                  type="button"
-                  className={button}
-                  disabled={reading !== null}
-                  onClick={() => void chooseRevision(excerpt)}
-                >
-                  {t("sources.chooseRevision")}
-                </button>
-                {readError === excerpt && <p role="alert">{t("sources.unreadable")}</p>}
                 {excerpt.sourceFile &&
                   disk?.generation === refresh &&
                   disk.files.get(excerpt.sourceFile.path) === null &&
-                  revised === undefined && <p>{t("sources.currentUnavailable")}</p>}
+                  revised === undefined && (
+                    <p className="mint-notice mint-notice-warn">
+                      {t("sources.currentUnavailable")}
+                    </p>
+                  )}
                 {revised !== undefined && (
-                  <section aria-label={t("sources.comparison")}>
-                    <p className="font-medium">{t("sources.revisedExcerpt")}</p>
+                  <section aria-label={t("sources.comparison")} className="space-y-1">
+                    <p className="mint-label">{t("sources.revisedExcerpt")}</p>
                     {revised === excerpt.quote ? (
-                      <p>{t("sources.unchanged")}</p>
+                      <p className="mint-hint">{t("sources.unchanged")}</p>
                     ) : revised ? (
-                      <blockquote className="max-h-24 overflow-auto whitespace-pre-wrap rounded bg-(--mint-hover) p-2">
-                        {revised}
-                      </blockquote>
+                      <blockquote className={quote}>{revised}</blockquote>
                     ) : (
-                      <p>{t("sources.removed")}</p>
+                      <p className="mint-hint">{t("sources.removed")}</p>
                     )}
                   </section>
                 )}
@@ -300,7 +313,8 @@ export function SourcePassageReview({
             );
           })}
           {editor && (
-            <button type="button" className={button} onClick={() => cite(selected)}>
+            <button type="button" className="mint-btn mint-btn-sm" onClick={() => cite(selected)}>
+              <Icon name="plus" size={13} />
               {t(
                 selected.excerpts.some((excerpt) => {
                   const revised = comparisons.get(excerpt);
@@ -311,7 +325,11 @@ export function SourcePassageReview({
               )}
             </button>
           )}
-          {citationStatus && <p role="status">{t(citationStatus)}</p>}
+          {citationStatus && (
+            <p role="status" className="mint-hint">
+              {t(citationStatus)}
+            </p>
+          )}
         </section>
       )}
       {!!statements.length && (

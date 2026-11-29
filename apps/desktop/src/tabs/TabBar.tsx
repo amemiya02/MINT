@@ -1,4 +1,5 @@
 import { useT } from "../i18n/index.ts";
+import { Icon } from "../ui/Icon.tsx";
 import { useTabStore, useTabsState } from "./context.ts";
 import { tabName } from "./tab-name.ts";
 
@@ -20,18 +21,24 @@ export function TabBar({ pane }: { readonly pane: Pane }) {
     <div
       role="tablist"
       aria-label={t("tabs.label")}
-      className="flex min-h-9 overflow-x-auto border-b border-(--mint-border) text-sm"
+      className="flex min-h-9 overflow-x-auto bg-(--mint-surface) text-[13px] shadow-[inset_0_-1px_0_var(--mint-line)]"
     >
       {tabs
         .filter((tab) => tab.pane === pane)
         .map((tab) => {
           const name = tabName(t, tab);
           const active = tab.id === selected[pane];
+          // Always in the page and clickable; only faint until the tab is current or pointed at.
+          const action = `mint-icon-btn size-5 focus-visible:opacity-100 group-hover:opacity-100 ${
+            active ? "" : "opacity-70"
+          }`;
           return (
             <div
               key={tab.id}
-              className={`group flex shrink-0 items-center border-r border-(--mint-border) ${
-                active ? "bg-(--mint-bg) text-(--mint-fg)" : "bg-(--mint-hover) text-(--mint-muted)"
+              className={`group flex shrink-0 items-center border-r border-(--mint-line) pr-1.5 ${
+                active
+                  ? "bg-(--mint-bg) text-(--mint-fg)"
+                  : "text-(--mint-muted) hover:text-(--mint-fg)"
               }`}
             >
               <button
@@ -48,12 +55,17 @@ export function TabBar({ pane }: { readonly pane: Pane }) {
                 onAuxClick={(e) => {
                   if (e.button === 1) void close(tab.id);
                 }}
-                className="max-w-56 truncate py-1.5 pl-3 pr-1 focus-visible:outline-2 focus-visible:outline-(--mint-accent)"
+                className="max-w-56 truncate self-stretch pl-3 pr-1 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--mint-accent)"
               >
                 {name}
               </button>
-              <span className="w-3 text-center text-(--mint-accent)" aria-hidden={!tab.dirty}>
-                {tab.dirty && <span title={t("status.unsaved")}>●</span>}
+              <span className="flex w-3 items-center justify-center" aria-hidden={!tab.dirty}>
+                {tab.dirty && (
+                  <span
+                    title={t("status.unsaved")}
+                    className="size-1.5 rounded-full bg-(--mint-accent)"
+                  />
+                )}
               </span>
 
               <button
@@ -61,17 +73,17 @@ export function TabBar({ pane }: { readonly pane: Pane }) {
                 aria-label={t("tabs.otherPane", { name })}
                 title={t("tabs.otherPane", { name })}
                 onClick={() => store.openInOtherPane(tab.id)}
-                className="px-1 text-(--mint-muted) hover:bg-(--mint-border)"
+                className={action}
               >
-                ⇄
+                <Icon name="panelRight" size={13} />
               </button>
               <button
                 type="button"
                 aria-label={t("tabs.close", { name })}
                 onClick={() => void close(tab.id)}
-                className="mx-1 rounded px-1 leading-none text-(--mint-muted) hover:bg-(--mint-border) hover:text-(--mint-fg) focus-visible:outline-2 focus-visible:outline-(--mint-accent)"
+                className={action}
               >
-                ×
+                <Icon name="close" size={13} />
               </button>
             </div>
           );
@@ -82,9 +94,9 @@ export function TabBar({ pane }: { readonly pane: Pane }) {
           aria-label={t("command.view.closeReferencePane")}
           title={t("command.view.closeReferencePane")}
           onClick={() => store.closeReferencePane()}
-          className="ml-auto px-2"
+          className="mint-icon-btn mx-1 ml-auto size-6 self-center"
         >
-          ⊟
+          <Icon name="close" size={14} />
         </button>
       )}
     </div>

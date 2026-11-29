@@ -98,8 +98,8 @@ export function WritingSkillPlan({
 }) {
   const t = useT();
   return (
-    <fieldset className="space-y-2 rounded border border-(--mint-border) p-2 text-xs">
-      <legend className="px-1">{t("writing.skill.plan")}</legend>
+    <fieldset className="mint-fieldset space-y-1 text-[12.5px]">
+      <legend>{t("writing.skill.plan")}</legend>
       {custom ? (
         <>
           <WritingSkillDetails draft={custom} />
@@ -109,21 +109,23 @@ export function WritingSkillPlan({
         builtin && (
           <>
             <p className="font-medium">{t(`writing.skill.${builtin}`)}</p>
-            <ol className="list-decimal space-y-1 pl-5">
+            <ol className="list-decimal space-y-0.5 pl-5">
               {writingSkillSteps(t, builtin).map((step) => (
                 <li key={step}>{step}</li>
               ))}
             </ol>
-            <p>{t("writing.skill.preserve")}</p>
-            <p>{writingSkillResult(t, action)}</p>
-            <p>{t("writing.skill.noTools")}</p>
+            <p className="mint-hint">{t("writing.skill.preserve")}</p>
+            <p className="mint-hint">{writingSkillResult(t, action)}</p>
+            <p className="mint-hint">{t("writing.skill.noTools")}</p>
           </>
         )
       )}
       {folder && (
-        <div className="space-y-1 border-t border-(--mint-border) pt-2 wrap-anywhere">
+        <div className="space-y-1.5 border-t border-(--mint-line) pt-2 wrap-anywhere">
           {preference.loading ? (
-            <p role="status">{t("writing.skill.loading")}</p>
+            <p role="status">
+              <span className="mint-working">{t("writing.skill.loading")}</span>
+            </p>
           ) : (
             <>
               {preference.action ? (
@@ -134,12 +136,18 @@ export function WritingSkillPlan({
                   })}
                 </p>
               ) : (
-                !preference.failed && <p>{t("writing.skill.noRemembered", { folder })}</p>
+                !preference.failed && (
+                  <p className="mint-hint">{t("writing.skill.noRemembered", { folder })}</p>
+                )
               )}
-              {preference.failed && <p role="alert">{t("writing.skill.preferenceFailed")}</p>}
+              {preference.failed && (
+                <p role="alert" className="mint-notice mint-notice-error">
+                  {t("writing.skill.preferenceFailed")}
+                </p>
+              )}
               <button
                 type="button"
-                className="rounded border border-(--mint-border) px-2 py-1 hover:bg-(--mint-hover) disabled:opacity-50"
+                className="mint-btn mint-btn-sm mint-btn-wrap max-w-full shrink"
                 disabled={preference.saving || (action === preference.action && !preference.failed)}
                 onClick={() => void preference.remember(action)}
               >
@@ -158,7 +166,7 @@ export function WritingSkillDetails({ draft }: { readonly draft: WritingSkillDra
     <>
       <p className="font-medium wrap-anywhere">{draft.name}</p>
       <p className="whitespace-pre-wrap wrap-anywhere">{draft.steps}</p>
-      <p className="whitespace-pre-wrap wrap-anywhere">{draft.result}</p>
+      <p className="whitespace-pre-wrap text-(--mint-muted) wrap-anywhere">{draft.result}</p>
       <WritingSkillRequirements draft={draft} />
     </>
   );
@@ -168,17 +176,21 @@ export function WritingSkillRequirements({ draft }: { readonly draft: WritingSki
   const t = useT();
   return (
     <>
-      <p>{t("writing.skill.materialScope", { scope: t(`writing.scope.${draft.scope}`) })}</p>
-      <p>{t("writing.skill.defaultAction", { action: t(`writing.${draft.action}`) })}</p>
+      <p className="mint-hint">
+        {t("writing.skill.materialScope", { scope: t(`writing.scope.${draft.scope}`) })}
+      </p>
+      <p className="mint-hint">
+        {t("writing.skill.defaultAction", { action: t(`writing.${draft.action}`) })}
+      </p>
       {!!draft.materials?.length && (
-        <p>
+        <p className="mint-hint">
           {t("writing.skill.materialSlots", {
             kinds: draft.materials.map((kind) => t(`writing.skill.material.${kind}`)).join(" · "),
           })}
         </p>
       )}
-      {draft.includeDraft && <p>{t("writing.skill.draftSlot")}</p>}
-      {draft.folderSearch && <p>{t("writing.skill.folderSlot")}</p>}
+      {draft.includeDraft && <p className="mint-hint">{t("writing.skill.draftSlot")}</p>}
+      {draft.folderSearch && <p className="mint-hint">{t("writing.skill.folderSlot")}</p>}
       <WritingSkillTools tools={draft.tools} />
     </>
   );
@@ -187,9 +199,9 @@ export function WritingSkillRequirements({ draft }: { readonly draft: WritingSki
 export function WritingSkillTools({ tools }: { readonly tools: readonly WritingSkillTool[] }) {
   const t = useT();
   return tools.length ? (
-    <div className="space-y-1 wrap-anywhere">
+    <div className="mint-hint space-y-0.5">
       <p>{t("writing.skill.authorizeTools")}</p>
-      <ul className="list-disc pl-5">
+      <ul className="list-disc pl-5 text-(--mint-fg)">
         {tools.map((tool) =>
           tool.kind === "zotero" ? (
             <li key="zotero">{t("materials.zotero.tool")}</li>
@@ -205,6 +217,6 @@ export function WritingSkillTools({ tools }: { readonly tools: readonly WritingS
       </ul>
     </div>
   ) : (
-    <p>{t("writing.skill.noTools")}</p>
+    <p className="mint-hint">{t("writing.skill.noTools")}</p>
   );
 }

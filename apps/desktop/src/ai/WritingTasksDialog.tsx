@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { type MessageKey, useT } from "../i18n/index.ts";
 import { baseName } from "../paths.ts";
+import { Icon } from "../ui/Icon.tsx";
 import { useModalDialog } from "../window/useModalDialog.ts";
 import { type WritingTask, writingTaskDecisionLabel } from "./WritingTasks.tsx";
 import {
@@ -140,14 +141,14 @@ export function WritingTasksDialog({
         } else props.onCancel(event);
       }}
       aria-label={heading}
-      className="m-auto max-h-[80vh] w-[min(32rem,90vw)] overflow-auto rounded-lg border border-(--mint-border) bg-(--mint-bg) p-4 text-(--mint-fg) backdrop:bg-black/30"
+      className="mint-dialog mint-scroll m-auto max-h-[80vh] w-[min(34rem,90vw)] overflow-auto p-0 text-[13px]"
     >
-      <header className="mb-3 flex items-center gap-2">
-        <h2 className="mr-auto font-medium">{heading}</h2>
+      <header className="sticky top-0 z-10 flex items-center gap-1 bg-(--mint-raised) py-2.5 ps-5 pe-2.5">
+        <h2 className="mint-dialog-title me-auto">{heading}</h2>
         {!reviewing && (!all || currentTabIds.size > 0) && (
           <button
             type="button"
-            className="rounded px-2 py-1 hover:bg-(--mint-hover)"
+            className="mint-btn mint-btn-ghost mint-btn-sm"
             disabled={opening || deleting}
             onClick={() => onScopeChange(!all)}
           >
@@ -157,121 +158,141 @@ export function WritingTasksDialog({
         <button
           type="button"
           disabled={opening || deleting}
-          className="rounded px-2 py-1 hover:bg-(--mint-hover)"
+          className="mint-icon-btn"
           onClick={close}
         >
-          {t("settings.close")}
+          <Icon name="close" />
+          <span className="sr-only">{t("settings.close")}</span>
         </button>
       </header>
-      {openFailure && <p role="alert">{t(openFailure)}</p>}
-      {failed && <p role="alert">{t("writing.tasks.loadFailed")}</p>}
-      {!failed && !entries && <p role="status">{t("writing.tasks.loading")}</p>}
-      {!!entries && !rowIds.size && (
-        <p>
-          {t(
-            reviewing
-              ? "writing.review.noSaved"
-              : all
-                ? "writing.tasks.allEmpty"
-                : "writing.tasks.empty",
-          )}
-        </p>
-      )}
-      {rowIds.size > 0 && (
-        <ul className="space-y-2">
-          {[...rowIds].map((id) => {
-            const record = saved.get(id);
-            const running = liveTasks.get(id);
-            const item = running ?? record;
-            const task = reviewing ? record : item;
-            if (!item || !task) return null;
-            const location = item.folder
-              ? t("writing.tasks.folder", { folder: item.folder })
-              : (running?.name ??
-                (record?.path ? baseName(record.path) : t("writing.scope.untitled")));
-            const decisions =
-              running?.decisions ??
-              record?.turns.reduce(
-                (count, turn) =>
-                  count +
-                  ((turn.suggestions ?? turn.folderChanges)?.filter(
-                    ({ status }) => status === "preview",
-                  ).length ?? 0),
-                0,
-              ) ??
-              0;
-            const status =
-              running?.status ??
-              (record?.pending ? "interrupted" : (record?.turns.at(-1)?.status ?? "complete"));
-            return (
-              <li key={id} className="space-y-2 rounded border border-(--mint-border) p-2">
-                <div className="flex items-start justify-between gap-2">
-                  <button
-                    type="button"
-                    className="min-w-0 flex-1 rounded p-1 text-start wrap-anywhere hover:bg-(--mint-hover)"
-                    disabled={opening || deleting}
-                    onClick={() => void open(task)}
-                  >
-                    {item.title}
-                  </button>
-                  {record && !reviewing && (
+      <div className="space-y-2 px-5 pb-5">
+        {openFailure && (
+          <p role="alert" className="mint-notice mint-notice-error">
+            {t(openFailure)}
+          </p>
+        )}
+        {failed && (
+          <p role="alert" className="mint-notice mint-notice-error">
+            {t("writing.tasks.loadFailed")}
+          </p>
+        )}
+        {!failed && !entries && (
+          <p role="status" className="mint-working">
+            {t("writing.tasks.loading")}
+          </p>
+        )}
+        {!!entries && !rowIds.size && (
+          <p className="py-8 text-center text-(--mint-muted)">
+            {t(
+              reviewing
+                ? "writing.review.noSaved"
+                : all
+                  ? "writing.tasks.allEmpty"
+                  : "writing.tasks.empty",
+            )}
+          </p>
+        )}
+        {rowIds.size > 0 && (
+          <ul className="mint-group">
+            {[...rowIds].map((id) => {
+              const record = saved.get(id);
+              const running = liveTasks.get(id);
+              const item = running ?? record;
+              const task = reviewing ? record : item;
+              if (!item || !task) return null;
+              const location = item.folder
+                ? t("writing.tasks.folder", { folder: item.folder })
+                : (running?.name ??
+                  (record?.path ? baseName(record.path) : t("writing.scope.untitled")));
+              const decisions =
+                running?.decisions ??
+                record?.turns.reduce(
+                  (count, turn) =>
+                    count +
+                    ((turn.suggestions ?? turn.folderChanges)?.filter(
+                      ({ status }) => status === "preview",
+                    ).length ?? 0),
+                  0,
+                ) ??
+                0;
+              const status =
+                running?.status ??
+                (record?.pending ? "interrupted" : (record?.turns.at(-1)?.status ?? "complete"));
+              return (
+                <li key={id} className="space-y-1 py-2.5">
+                  <div className="flex items-start justify-between gap-2">
                     <button
                       type="button"
-                      className="rounded px-2 py-1 hover:bg-(--mint-hover) disabled:opacity-50"
-                      aria-label={t("writing.tasks.deleteNamed", { title: item.title })}
-                      disabled={opening || deleting || !!running?.stop || reviews.get(id)?.busy}
-                      onClick={() => {
-                        setConfirm(id);
-                        setDeleteFailed(false);
-                      }}
+                      className="mint-link min-w-0 flex-1 py-0.5 text-[13px] font-medium text-(--mint-fg) wrap-anywhere"
+                      disabled={opening || deleting}
+                      onClick={() => void open(task)}
                     >
-                      {t("writing.tasks.delete")}
+                      {item.title}
                     </button>
-                  )}
-                </div>
-                <p className="px-1 text-xs wrap-anywhere">
-                  {location} · {t(`writing.task.${status}`)}
-                  {decisions > 0 && <> · {writingTaskDecisionLabel(t, decisions)}</>}
-                </p>
-                {running && (
-                  <p className="px-1 text-xs wrap-anywhere">
-                    {running.recipient} · {running.material}
-                  </p>
-                )}
-                {record && (
-                  <time className="px-1 text-xs text-(--mint-muted)">
-                    {new Date(record.updatedAt).toLocaleString()}
-                  </time>
-                )}
-                {confirm === id && (
-                  <div className="space-y-2 border-t border-(--mint-border) pt-2 text-sm">
-                    <p>{t("writing.tasks.deletePrompt")}</p>
-                    {deleteFailed && <p role="alert">{t("writing.tasks.deleteFailed")}</p>}
-                    <div className="flex gap-2">
+                    {record && !reviewing && (
                       <button
                         type="button"
-                        className="rounded border border-(--mint-border) px-2 py-1"
-                        disabled={deleting}
-                        onClick={() => setConfirm(null)}
+                        className="mint-btn mint-btn-ghost mint-btn-danger mint-btn-sm"
+                        aria-label={t("writing.tasks.deleteNamed", { title: item.title })}
+                        disabled={opening || deleting || !!running?.stop || reviews.get(id)?.busy}
+                        onClick={() => {
+                          setConfirm(id);
+                          setDeleteFailed(false);
+                        }}
                       >
-                        {t("unsaved.cancel")}
+                        <Icon name="trash" size={13} />
+                        {t("writing.tasks.delete")}
                       </button>
-                      <button
-                        type="button"
-                        className="rounded border border-(--mint-border) px-2 py-1"
-                        disabled={deleting}
-                        onClick={() => void remove(id)}
-                      >
-                        {t("writing.tasks.deleteConfirm")}
-                      </button>
-                    </div>
+                    )}
                   </div>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      )}
+                  <p className="mint-hint text-(--mint-fg)">
+                    {location} · {t(`writing.task.${status}`)}
+                    {decisions > 0 && <> · {writingTaskDecisionLabel(t, decisions)}</>}
+                  </p>
+                  {running && (
+                    <p className="mint-hint">
+                      {running.recipient} · {running.material}
+                    </p>
+                  )}
+                  {record && (
+                    <time className="mint-hint block tabular-nums">
+                      {new Date(record.updatedAt).toLocaleString()}
+                    </time>
+                  )}
+                  {confirm === id && (
+                    <div className="mint-notice mint-notice-warn mt-1.5 space-y-2">
+                      <p>{t("writing.tasks.deletePrompt")}</p>
+                      {deleteFailed && (
+                        <p role="alert" className="mint-notice mint-notice-error">
+                          {t("writing.tasks.deleteFailed")}
+                        </p>
+                      )}
+                      <div className="flex gap-1.5">
+                        <button
+                          type="button"
+                          className="mint-btn mint-btn-sm text-(--mint-fg)"
+                          disabled={deleting}
+                          onClick={() => setConfirm(null)}
+                        >
+                          {t("unsaved.cancel")}
+                        </button>
+                        <button
+                          type="button"
+                          className="mint-btn mint-btn-sm mint-btn-danger-solid"
+                          disabled={deleting}
+                          onClick={() => void remove(id)}
+                        >
+                          {t("writing.tasks.deleteConfirm")}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
     </dialog>
   );
 }

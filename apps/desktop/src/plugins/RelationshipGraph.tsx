@@ -5,6 +5,7 @@ import type { FolderTree } from "../folder/file-tree.ts";
 import { useT } from "../i18n/index.ts";
 import { relativePath } from "../paths.ts";
 import type { DocumentLocation } from "../tabs/tab-store.ts";
+import { Icon } from "../ui/Icon.tsx";
 import type { FolderViewProps } from "./folder-documents.ts";
 import { canReadFolder } from "./host.ts";
 import { pluginName } from "./Plugins.tsx";
@@ -83,7 +84,7 @@ function DocumentNetwork({
         <button
           type="button"
           key={path}
-          className="ml-[64px] block h-[32px] max-w-[calc(100%-64px)] truncate rounded px-1 text-left hover:bg-(--mint-hover)"
+          className="ml-[64px] block h-[32px] max-w-[calc(100%-64px)] truncate rounded-(--mint-radius-s) px-1 text-left text-[13px] hover:bg-(--mint-hover) focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--mint-accent)"
           title={relativePath(folder, path)}
           onClick={() => onOpen(path)}
         >
@@ -116,32 +117,36 @@ export function RelationshipGraph({
     if (hasAccess()) onOpen(path, location);
   }
   const node =
-    "min-w-0 break-all rounded border border-(--mint-border) px-2 py-1 text-left hover:bg-(--mint-hover)";
+    "min-w-0 self-stretch break-all rounded-(--mint-radius-s) px-2 py-1 text-left text-[13px] hover:bg-(--mint-hover) focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--mint-accent)";
   return (
     <aside
       aria-label={pluginName(manifest, t)}
-      className="flex h-full w-72 shrink-0 flex-col gap-2 overflow-auto border-r border-(--mint-border) bg-(--mint-sidebar-bg) p-2 text-sm"
+      className="mint-scroll flex h-full w-72 shrink-0 flex-col gap-2 overflow-auto border-r border-(--mint-line) bg-(--mint-sidebar-bg) p-2 text-[13px]"
     >
-      <h2 className="font-semibold">{pluginName(manifest, t)}</h2>
+      <h2 className="mint-pane-title px-2 py-1">{pluginName(manifest, t)}</h2>
       {!granted ? (
-        <p role="alert">{t("plugin.folderDenied")}</p>
+        <p role="alert" className="mint-notice mint-notice-error">
+          {t("plugin.folderDenied")}
+        </p>
       ) : !folder ? (
-        <p>{t("graph.needFolder")}</p>
+        <p className="mint-hint px-2">{t("graph.needFolder")}</p>
       ) : links === "error" ? (
-        <p role="alert">{t("plugin.folderError")}</p>
+        <p role="alert" className="mint-notice mint-notice-error">
+          {t("plugin.folderError")}
+        </p>
       ) : !links ? (
-        <p>{t("search.searching")}</p>
+        <p className="mint-working px-2">{t("search.searching")}</p>
       ) : !links.length ? (
-        <p>{t("graph.empty")}</p>
+        <p className="mint-hint px-2">{t("graph.empty")}</p>
       ) : (
         <>
           <DocumentNetwork links={links} folder={folder} onOpen={openDocument} />
-          <h3 className="font-medium">{t("graph.references")}</h3>
-          <ul aria-label={t("graph.references")} className="space-y-2">
+          <h3 className="mint-group-title mt-1 px-2">{t("graph.references")}</h3>
+          <ul aria-label={t("graph.references")} className="divide-y divide-(--mint-line)">
             {links.map((link) => (
               <li
                 key={JSON.stringify([link.sourcePath, link.from])}
-                className="grid grid-cols-[1fr_auto_1fr] items-center gap-1"
+                className="grid grid-cols-[1fr_auto_1fr] items-center gap-1 py-1"
               >
                 <button
                   type="button"
@@ -150,11 +155,11 @@ export function RelationshipGraph({
                   onClick={() => openDocument(link.sourcePath, { citation: link })}
                 >
                   {relativePath(folder, link.sourcePath)}
-                  <small className="block">
+                  <small className="mint-hint block">
                     {link.line}:{link.column}
                   </small>
                 </button>
-                <span>→</span>
+                <Icon name="chevronRight" size={12} className="text-(--mint-muted)" />
                 <button
                   type="button"
                   className={node}
@@ -166,7 +171,9 @@ export function RelationshipGraph({
                   }
                 >
                   {relativePath(folder, link.targetPath)}
-                  {link.target.fragment && <small className="block">#{link.target.fragment}</small>}
+                  {link.target.fragment && (
+                    <small className="mint-hint block">#{link.target.fragment}</small>
+                  )}
                 </button>
               </li>
             ))}

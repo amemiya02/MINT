@@ -5,6 +5,7 @@ import type { Platform } from "../platform/platform.ts";
 import type { Settings } from "../settings/schema.ts";
 import { useSettings, useSettingsStore } from "../settings/useSettings.ts";
 import type { TabStore } from "../tabs/tab-store.ts";
+import { Icon } from "../ui/Icon.tsx";
 import { inlineCompletionFor } from "./inline-completion.ts";
 import { isLocalModelEndpoint, isLocalModelOffline } from "./model.ts";
 import {
@@ -113,18 +114,21 @@ export function InlineCompletionRecovery({
   return (
     <section
       aria-label={t("settings.inlineCompletion")}
-      className="space-y-1 border-b border-(--mint-border) px-4 py-2 text-sm"
+      className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-(--mint-line) bg-(--mint-surface) px-4 py-1 text-[13px]"
     >
-      <p role="status" className="wrap-anywhere">
-        {t("writing.localOffline")} {writingRecipientLabel(t, failure.recipient)}
+      <p role="status" className="flex min-w-0 flex-1 basis-64 items-start gap-1.5 wrap-anywhere">
+        <Icon name="alert" size={14} className="mt-0.5 shrink-0 text-(--mint-notice-fg)" />
+        <span>
+          {t("writing.localOffline")} {writingRecipientLabel(t, failure.recipient)}
+        </span>
       </p>
-      <div className="flex flex-wrap items-end gap-2">
+      <div className="flex flex-wrap items-center gap-1.5">
         {failure.alternatives.length > 0 && (
           <>
-            <label className="grid gap-1">
+            <label className="mint-label flex min-w-0 items-center gap-1.5">
               {t("writing.task.retryConnection")}
               <select
-                className="min-w-0 rounded border border-(--mint-border) bg-(--mint-bg) p-1"
+                className="mint-field min-h-6 border-(--mint-line) bg-(--mint-bg) py-0 text-xs"
                 value={selected}
                 onChange={(event) => setSelected(event.currentTarget.value)}
               >
@@ -138,7 +142,7 @@ export function InlineCompletionRecovery({
             </label>
             <button
               type="button"
-              className="rounded border border-(--mint-border) px-2 py-1 hover:bg-(--mint-hover) disabled:opacity-50"
+              className="mint-btn mint-btn-primary mint-btn-sm"
               disabled={!alternate}
               onClick={() => alternate && failure.retry(alternate)}
             >
@@ -146,16 +150,13 @@ export function InlineCompletionRecovery({
             </button>
           </>
         )}
-        <button
-          type="button"
-          className="rounded px-2 py-1 hover:bg-(--mint-hover)"
-          onClick={dismiss}
-        >
-          {t("settings.close")}
+        <button type="button" className="mint-icon-btn size-6" onClick={dismiss}>
+          <Icon name="close" size={14} />
+          <span className="sr-only">{t("settings.close")}</span>
         </button>
       </div>
       {alternate && (
-        <p className="wrap-anywhere text-xs text-(--mint-muted)">
+        <p className="mint-hint basis-full">
           {t("settings.modelRecipient", { address: writingRecipientLabel(t, alternate) })}
         </p>
       )}

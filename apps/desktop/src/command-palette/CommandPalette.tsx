@@ -6,6 +6,7 @@ import { dailyJournal } from "../plugins/host.ts";
 import { useInstallations } from "../plugins/Plugins.tsx";
 import { type FuzzyMatch, fuzzyMatch } from "../quick-open/fuzzy.ts";
 import { useSettings } from "../settings/useSettings.ts";
+import { Icon } from "../ui/Icon.tsx";
 import { useModalDialog } from "../window/useModalDialog.ts";
 
 export interface CommandPaletteProps {
@@ -114,27 +115,37 @@ export function CommandPalette({ onRun, onJournal, onTemplate, onClose }: Comman
         // A click on the backdrop dismisses the palette.
         if (event.target === event.currentTarget) close();
       }}
-      className="mx-auto mt-[12vh] w-[min(36rem,calc(100%-2rem))] rounded-lg border border-(--mint-border) bg-(--mint-bg) p-0 text-(--mint-fg) shadow-xl backdrop:bg-black/20"
+      className="mint-dialog mx-auto mt-[12vh] w-[min(36rem,calc(100%-2rem))] overflow-hidden p-0"
     >
-      <input
-        role="combobox"
-        aria-expanded={results.length > 0}
-        aria-controls={listId}
-        aria-autocomplete="list"
-        aria-activedescendant={results.length > 0 ? `${listId}-${current}` : undefined}
-        aria-label={t("commandPalette.title")}
-        placeholder={t("commandPalette.placeholder")}
-        value={query}
-        onChange={(event) => {
-          setQuery(event.target.value);
-          setSelected(0);
-        }}
-        onKeyDown={onKeyDown}
-        spellCheck={false}
-        autoComplete="off"
-        className="w-full border-b border-(--mint-border) bg-transparent px-4 py-2.5 text-sm outline-none"
-      />
-      <div id={listId} role="listbox" className="max-h-[50vh] overflow-y-auto py-1">
+      <div className="relative border-b border-(--mint-line)">
+        <Icon
+          name="search"
+          className="pointer-events-none absolute start-4 top-1/2 -translate-y-1/2 text-(--mint-muted)"
+        />
+        <input
+          role="combobox"
+          aria-expanded={results.length > 0}
+          aria-controls={listId}
+          aria-autocomplete="list"
+          aria-activedescendant={results.length > 0 ? `${listId}-${current}` : undefined}
+          aria-label={t("commandPalette.title")}
+          placeholder={t("commandPalette.placeholder")}
+          value={query}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            setSelected(0);
+          }}
+          onKeyDown={onKeyDown}
+          spellCheck={false}
+          autoComplete="off"
+          className="h-11 w-full bg-transparent ps-10 pe-4 text-[13px] outline-none placeholder:text-(--mint-muted)"
+        />
+      </div>
+      <div
+        id={listId}
+        role="listbox"
+        className="mint-scroll max-h-[50vh] overflow-y-auto py-1.5 empty:py-0"
+      >
         {results.map((result, index) => {
           const { accelerator } = result;
           return (
@@ -150,22 +161,18 @@ export function CommandPalette({ onRun, onJournal, onTemplate, onClose }: Comman
               tabIndex={-1}
               onClick={() => choose(result)}
               onKeyDown={(event) => event.key === "Enter" && choose(result)}
-              className={`flex cursor-default items-baseline gap-2 px-4 py-1 text-sm ${
-                index === current ? "bg-(--mint-hover)" : ""
-              }`}
+              className="mint-option"
             >
               <Title result={result} />
               {accelerator && (
-                <kbd className="ml-auto shrink-0 font-sans text-xs text-(--mint-muted)">
-                  {formatAccelerator(accelerator)}
-                </kbd>
+                <kbd className="mint-kbd ml-auto shrink-0">{formatAccelerator(accelerator)}</kbd>
               )}
             </div>
           );
         })}
       </div>
       {results.length === 0 && (
-        <p className="px-4 py-3 text-sm text-(--mint-muted)">{t("commandPalette.noMatches")}</p>
+        <p className="mint-hint px-4 py-3">{t("commandPalette.noMatches")}</p>
       )}
     </dialog>
   );

@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { type MessageKey, useT } from "../i18n/index.ts";
 import { relativePath } from "../paths.ts";
+import { Icon } from "../ui/Icon.tsx";
 import { useModalDialog } from "../window/useModalDialog.ts";
 import { ProposedSelectionEdit } from "./ProposedSelectionEdit.tsx";
 import type {
@@ -30,9 +31,8 @@ export interface ReviewEntry {
   readonly spansSections: boolean;
 }
 
-const buttonClass =
-  "rounded border border-(--mint-border) px-2 py-1 hover:bg-(--mint-hover) disabled:opacity-50";
-const selectClass = "min-w-0 rounded border border-(--mint-border) bg-(--mint-bg) px-2 py-1";
+const selectClass = "mint-field max-w-full";
+const fieldLabel = "mint-label grid min-w-0 gap-1";
 
 const filters = ["pending", "dismissed", "commented", "all"] as const;
 type Filter = (typeof filters)[number];
@@ -233,7 +233,7 @@ export function FocusedWritingReview({
     <dialog
       {...props}
       aria-label={t("writing.review.title")}
-      className="m-auto max-h-[85vh] w-[min(48rem,calc(100%-2rem))] rounded-lg border border-(--mint-border) bg-(--mint-bg) p-4 text-sm text-(--mint-fg) backdrop:bg-black/30"
+      className="mint-dialog m-auto max-h-[85vh] w-[min(48rem,calc(100%-2rem))] flex-col overflow-hidden p-0 text-[13px] open:flex"
       onKeyDown={(event) => {
         if (event.key === "Escape" && !event.nativeEvent.isComposing) event.stopPropagation();
       }}
@@ -242,16 +242,17 @@ export function FocusedWritingReview({
         else props.onCancel(event);
       }}
     >
-      <header className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <h2 className="font-medium">{t("writing.review.title")}</h2>
-        <button type="button" className={buttonClass} onClick={close} disabled={switching}>
-          {t("settings.close")}
+      <header className="flex items-center justify-between gap-2 py-2.5 ps-4 pe-2.5">
+        <h2 className="mint-dialog-title">{t("writing.review.title")}</h2>
+        <button type="button" className="mint-icon-btn" onClick={close} disabled={switching}>
+          <Icon name="close" />
+          <span className="sr-only">{t("settings.close")}</span>
         </button>
       </header>
-      <div className="mb-3 flex flex-wrap items-end gap-2">
+      <div className="flex flex-wrap items-end gap-2 border-b border-(--mint-line) px-4 pb-3">
         {files.length > 0 && folder ? (
           <>
-            <label className="grid min-w-0 gap-1">
+            <label className={fieldLabel}>
               {t("writing.review.file")}
               <select
                 className={selectClass}
@@ -274,7 +275,7 @@ export function FocusedWritingReview({
             </label>
             <button
               type="button"
-              className={buttonClass}
+              className="mint-btn"
               disabled={disabled || !selectedFile}
               onClick={() => void openFile()}
             >
@@ -282,9 +283,12 @@ export function FocusedWritingReview({
             </button>
           </>
         ) : (
-          <p className="w-full wrap-anywhere">{file}</p>
+          <p className="flex w-full items-center gap-1.5 font-medium wrap-anywhere">
+            <Icon name="file" size={14} className="shrink-0 text-(--mint-muted)" />
+            {file}
+          </p>
         )}
-        <label className="grid min-w-0 gap-1">
+        <label className={fieldLabel}>
           {t("writing.review.section")}
           <select
             className={selectClass}
@@ -308,7 +312,7 @@ export function FocusedWritingReview({
             ))}
           </select>
         </label>
-        <label className="grid gap-1">
+        <label className={fieldLabel}>
           {t("writing.review.status")}
           <select
             className={selectClass}
@@ -330,7 +334,7 @@ export function FocusedWritingReview({
         {locatedSection && (
           <button
             type="button"
-            className={buttonClass}
+            className="mint-btn"
             disabled={disabled || !canAcceptSection}
             onClick={() => void acceptRemaining()}
           >
@@ -338,134 +342,171 @@ export function FocusedWritingReview({
           </button>
         )}
       </div>
-      {switching && <p role="status">{t("writing.review.openingFile")}</p>}
-      {fileError && <p role="alert">{t(fileError)}</p>}
-      {batchCount !== undefined && (
-        <p role="status" className="mb-2">
-          {batchCount === 1
-            ? t("writing.review.acceptedOne")
-            : t("writing.review.accepted", { count: String(batchCount) })}
-        </p>
-      )}
-      <h3 ref={heading} tabIndex={-1} className="mb-2 font-medium">
-        {current
-          ? t("writing.review.position", {
-              type: block
-                ? t("writing.review.blockType", {
-                    block: t(`writing.review.${block.kind}`),
-                    type: changeType,
-                  })
-                : changeType,
-              index: String(entries.indexOf(current) + 1),
-              total: String(entries.length),
-            })
-          : t("writing.review.empty")}
-      </h3>
-      {current && (
-        <>
-          <div className="mb-2 flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              className={buttonClass}
-              onClick={() => move(visible[position - 1])}
-              disabled={position <= 0 || deciding || switching}
-            >
-              {t("writing.review.previous")}
-            </button>
-            <button
-              type="button"
-              className={buttonClass}
-              onClick={() => move(visible[position + 1])}
-              disabled={position >= visible.length - 1 || deciding || switching}
-            >
-              {t("writing.review.next")}
-            </button>
-            <label className="flex items-center gap-1">
-              <input
-                type="checkbox"
-                checked={source}
-                onChange={(event) => onSource(event.target.checked)}
-              />
-              {t("writing.edit.source")}
-            </label>
-          </div>
-          {current.status === "preview" && current.spansSections && (
-            <p className="mb-2">{t("writing.review.spansSections")}</p>
-          )}
-          <ProposedSelectionEdit
-            label={t("writing.edit.position", {
-              index: String(entries.indexOf(current) + 1),
-              total: String(entries.length),
-            })}
-            before={current.before}
-            after={current.after}
-            review={{
-              before:
-                (block?.prefix ?? "") +
-                (current.status === "preview" ? current.current : current.before) +
-                (block?.suffix ?? ""),
-              after: (block?.prefix ?? "") + current.after + (block?.suffix ?? ""),
-            }}
-            status={current.status}
-            current={
-              current.status === "preview" && current.current !== current.before
-                ? current.current
-                : undefined
-            }
-            blocked={current.status === "preview" ? current.blocked : undefined}
-            source={source}
-            busy={disabled}
-            onApply={
-              current.status === "preview" && !current.blocked ? () => void decide(true) : undefined
-            }
-            onDiscard={current.status === "preview" ? () => void decide(false) : undefined}
-            onRestore={
-              current.status === "discarded"
-                ? () => {
-                    onRestore(current);
-                    setFilter(current.note ? "commented" : "pending");
-                    move(current);
-                  }
-                : undefined
-            }
-          />
-          {current.note && <p className="mt-2 whitespace-pre-wrap wrap-anywhere">{current.note}</p>}
-          {current.status === "preview" && comment === null && (
-            <button
-              type="button"
-              className={`mt-2 ${buttonClass}`}
-              disabled={disabled}
-              onClick={() => setComment(current.note ?? "")}
-            >
-              {t("writing.review.comment")}
-            </button>
-          )}
-          {comment !== null && (
-            <form
-              className="mt-2 flex flex-wrap items-end gap-2"
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (!comment.trim()) return;
-                onComment(current, comment.trim());
-                advance();
-              }}
-            >
-              <label className="grid min-w-0 flex-1 gap-1">
-                {t("writing.review.commentText")}
-                <input
-                  ref={commentInput}
-                  className="min-w-0 rounded border border-(--mint-border) bg-(--mint-bg) px-2 py-1"
-                  value={comment}
-                  onChange={(event) => setComment(event.target.value)}
-                />
-              </label>
-              <button type="submit" className={buttonClass} disabled={!comment.trim()}>
-                {t("writing.review.saveComment")}
+      <div className="mint-scroll flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-4 py-3 *:shrink-0">
+        {switching && (
+          <p role="status" className="mint-working">
+            {t("writing.review.openingFile")}
+          </p>
+        )}
+        {fileError && (
+          <p role="alert" className="mint-notice mint-notice-error">
+            {t(fileError)}
+          </p>
+        )}
+        {batchCount !== undefined && (
+          <p role="status" className="mint-notice flex items-center gap-1.5">
+            <Icon name="check" size={14} className="shrink-0 text-(--mint-success-fg)" />
+            {batchCount === 1
+              ? t("writing.review.acceptedOne")
+              : t("writing.review.accepted", { count: String(batchCount) })}
+          </p>
+        )}
+        <h3
+          ref={heading}
+          tabIndex={-1}
+          className={
+            current
+              ? "rounded-sm font-medium"
+              : "flex flex-col items-center gap-2 rounded-sm py-10 font-normal text-(--mint-muted)"
+          }
+        >
+          {!current && <Icon name="check" size={22} />}
+          {current
+            ? t("writing.review.position", {
+                type: block
+                  ? t("writing.review.blockType", {
+                      block: t(`writing.review.${block.kind}`),
+                      type: changeType,
+                    })
+                  : changeType,
+                index: String(entries.indexOf(current) + 1),
+                total: String(entries.length),
+              })
+            : t("writing.review.empty")}
+        </h3>
+        {current && (
+          <>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                className="mint-btn"
+                onClick={() => move(visible[position - 1])}
+                disabled={position <= 0 || deciding || switching}
+              >
+                {t("writing.review.previous")}
               </button>
-            </form>
-          )}
-        </>
-      )}
+              <button
+                type="button"
+                className="mint-btn"
+                onClick={() => move(visible[position + 1])}
+                disabled={position >= visible.length - 1 || deciding || switching}
+              >
+                {t("writing.review.next")}
+              </button>
+              <label className="ms-auto flex items-center gap-1.5 text-[12.5px] text-(--mint-muted)">
+                <input
+                  type="checkbox"
+                  className="mint-check"
+                  checked={source}
+                  onChange={(event) => onSource(event.target.checked)}
+                />
+                {t("writing.edit.source")}
+              </label>
+            </div>
+            {current.status === "preview" && current.spansSections && (
+              <p className="mint-notice">{t("writing.review.spansSections")}</p>
+            )}
+            <ProposedSelectionEdit
+              label={t("writing.edit.position", {
+                index: String(entries.indexOf(current) + 1),
+                total: String(entries.length),
+              })}
+              before={current.before}
+              after={current.after}
+              review={{
+                before:
+                  (block?.prefix ?? "") +
+                  (current.status === "preview" ? current.current : current.before) +
+                  (block?.suffix ?? ""),
+                after: (block?.prefix ?? "") + current.after + (block?.suffix ?? ""),
+              }}
+              status={current.status}
+              current={
+                current.status === "preview" && current.current !== current.before
+                  ? current.current
+                  : undefined
+              }
+              blocked={current.status === "preview" ? current.blocked : undefined}
+              source={source}
+              busy={disabled}
+              onApply={
+                current.status === "preview" && !current.blocked
+                  ? () => void decide(true)
+                  : undefined
+              }
+              onDiscard={current.status === "preview" ? () => void decide(false) : undefined}
+              onRestore={
+                current.status === "discarded"
+                  ? () => {
+                      onRestore(current);
+                      setFilter(current.note ? "commented" : "pending");
+                      move(current);
+                    }
+                  : undefined
+              }
+            />
+            {current.note && (
+              <p className="flex gap-2 whitespace-pre-wrap wrap-anywhere">
+                <Icon name="comment" size={14} className="mt-0.5 shrink-0 text-(--mint-muted)" />
+                {current.note}
+              </p>
+            )}
+            {current.status === "preview" && comment === null && (
+              <button
+                type="button"
+                className="mint-btn mint-btn-ghost self-start"
+                disabled={disabled}
+                onClick={() => setComment(current.note ?? "")}
+              >
+                <Icon name="comment" size={14} />
+                {t("writing.review.comment")}
+              </button>
+            )}
+            {comment !== null && (
+              <form
+                className="mint-composer shrink-0"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (!comment.trim()) return;
+                  onComment(current, comment.trim());
+                  advance();
+                }}
+              >
+                <label className="block">
+                  <span className="mint-label block px-3 pt-2">
+                    {t("writing.review.commentText")}
+                  </span>
+                  <input
+                    ref={commentInput}
+                    className="mint-composer-input min-h-0 pt-1"
+                    value={comment}
+                    onChange={(event) => setComment(event.target.value)}
+                  />
+                </label>
+                <div className="mint-composer-bar justify-end">
+                  <button
+                    type="submit"
+                    className="mint-btn mint-btn-primary mint-btn-sm"
+                    disabled={!comment.trim()}
+                  >
+                    {t("writing.review.saveComment")}
+                  </button>
+                </div>
+              </form>
+            )}
+          </>
+        )}
+      </div>
     </dialog>
   );
 }

@@ -22,6 +22,7 @@ import { useT } from "../i18n/index.ts";
 import type { Platform } from "../platform/platform.ts";
 import { useSettings } from "../settings/useSettings.ts";
 import type { TabStore } from "../tabs/tab-store.ts";
+import { Icon } from "../ui/Icon.tsx";
 import {
   type AnnotationResult,
   applyAnnotationEdits,
@@ -32,8 +33,7 @@ import {
   documentReviewInstruction,
 } from "./annotation-review.ts";
 
-const buttonClass =
-  "rounded border border-(--mint-border) px-2 py-1 hover:bg-(--mint-hover) disabled:opacity-50";
+const fieldLabel = "mint-label grid gap-1";
 const actions = ["comment", "preview", "direct"] as const;
 type ReviewAction = (typeof actions)[number];
 type Block = "disk" | "boundaries";
@@ -307,7 +307,7 @@ export function AnnotationReview({
     results?.filter(({ outcome }) => outcome.kind === "edit" && outcome.status === "applied")
       .length ?? 0;
   return (
-    <div className="mt-3 space-y-3 border-t border-(--mint-border) pt-3">
+    <div className="mt-3 space-y-3 border-t border-(--mint-line) pt-3">
       <form
         className="space-y-2"
         onSubmit={(event) => {
@@ -315,16 +315,16 @@ export function AnnotationReview({
           void send();
         }}
       >
-        <p>
+        <p className="mint-hint">
           {isDocument
             ? t("annotationReview.documentContext", { name })
             : t("annotationReview.context", { scope })}
         </p>
         {!isDocument && (
-          <label className="grid gap-1">
+          <label className={fieldLabel}>
             {t("writing.action")}
             <select
-              className="min-w-0 rounded border border-(--mint-border) bg-(--mint-bg) p-1"
+              className="mint-field"
               value={action}
               disabled={busy}
               onChange={(event) => setAction(event.currentTarget.value as ReviewAction)}
@@ -337,10 +337,10 @@ export function AnnotationReview({
             </select>
           </label>
         )}
-        <label className="grid gap-1">
+        <label className={fieldLabel}>
           {t("writing.recipient")}
           <select
-            className="min-w-0 rounded border border-(--mint-border) bg-(--mint-bg) p-1"
+            className="mint-field"
             value={recipient?.id ?? ""}
             disabled={loading || busy}
             onChange={(event) => setRecipientId(event.currentTarget.value)}
@@ -364,17 +364,21 @@ export function AnnotationReview({
           </select>
         </label>
         {isDocument && !loading && !recipient && (
-          <p className="text-xs text-(--mint-muted)">{t("annotationReview.documentConnection")}</p>
+          <p className="mint-hint">{t("annotationReview.documentConnection")}</p>
         )}
         {recipient?.kind === "agent" && (
-          <p className="text-xs text-(--mint-muted)">
+          <p className="mint-hint">
             {t("agent.processAccess")}{" "}
             {t(recipient.access === "readOnly" ? "agent.readOnlyAccess" : "agent.configuredAccess")}{" "}
             {t("agent.tools")} {t("agent.usesLogin")}
           </p>
         )}
         <WritingPreferences preferences={preferences} disabled={busy} />
-        {loadFailed && <p role="alert">{t("writing.connectionsFailed")}</p>}
+        {loadFailed && (
+          <p role="alert" className="mint-notice mint-notice-error">
+            {t("writing.connectionsFailed")}
+          </p>
+        )}
         {recipient && (isDocument || items.length > 0) && (
           <WritingCallPlan
             recipient={label(recipient)}
@@ -395,10 +399,10 @@ export function AnnotationReview({
             disabled={busy}
           />
         )}
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-1.5">
           <button
             type="submit"
-            className={buttonClass}
+            className="mint-btn mint-btn-primary mint-btn-wrap max-w-full shrink"
             disabled={
               !recipient ||
               !preferences.available ||
@@ -416,16 +420,24 @@ export function AnnotationReview({
                 })
               : t("writing.send")}
           </button>
-          <button type="button" className={buttonClass} onClick={onSettings}>
+          <button type="button" className="mint-btn mint-btn-ghost" onClick={onSettings}>
             {t("writing.manage")}
           </button>
         </div>
-        {busy && <p role="status">{t("annotationReview.working")}</p>}
+        {busy && (
+          <p role="status" className="mint-working">
+            {t("annotationReview.working")}
+          </p>
+        )}
         {!busy && <WritingReportedUsage usage={usage} />}
-        {error && <p role="alert">{t(error)}</p>}
+        {error && (
+          <p role="alert" className="mint-notice mint-notice-error">
+            {t(error)}
+          </p>
+        )}
       </form>
       {isDocument && findingCount !== null && (
-        <p role="status">
+        <p role="status" className="mint-notice">
           {findingCount === 0
             ? t("annotationReview.noFindings")
             : t("annotationReview.findings", { count: String(findingCount) })}
@@ -435,51 +447,55 @@ export function AnnotationReview({
         <section aria-label={t("annotationReview.results")} className="space-y-2">
           <h3 className="font-medium">{t("annotationReview.results")}</h3>
           {sentAction === "direct" && (
-            <p role="status">
+            <p role="status" className="mint-badge mint-badge-success w-fit">
               {appliedCount === 1
                 ? t("annotationReview.appliedOne")
                 : t("annotationReview.applied", { count: String(appliedCount) })}
             </p>
           )}
           {results.some(({ outcome }) => outcome.kind === "edit") && (
-            <label className="flex gap-2">
+            <label className="mint-hint flex items-center gap-1.5">
               <input
                 type="checkbox"
+                className="mint-check"
                 checked={source}
                 onChange={(event) => setSource(event.currentTarget.checked)}
               />
               {t("writing.edit.source")}
             </label>
           )}
-          <ol className="space-y-2">
+          <ol>
             {results.map((item, index) => {
               const { sent, outcome } = item;
               return (
-                <li key={sent.id} className="space-y-1 border-t border-(--mint-border) py-2">
-                  <blockquote className="whitespace-pre-wrap wrap-anywhere text-(--mint-muted)">
+                <li key={sent.id} className="space-y-1.5 border-t border-(--mint-line) py-2.5">
+                  <blockquote className="border-s-2 border-(--mint-accent) ps-2.5 wrap-anywhere whitespace-pre-wrap text-(--mint-muted)">
                     {sent.excerpt || t("annotations.emptyCell")}
                   </blockquote>
                   <p className="whitespace-pre-wrap wrap-anywhere">{sent.note}</p>
                   {outcome.kind === "reply" && (
                     <>
-                      <p className="whitespace-pre-wrap wrap-anywhere">{outcome.text}</p>
+                      <p className="mint-panel mint-prose">{outcome.text}</p>
                       {unresolved.some(({ id }) => id === sent.id) && (
                         <button
                           type="button"
-                          className={buttonClass}
+                          className="mint-btn mint-btn-sm"
                           onClick={() => onResolve(sent.id)}
                         >
+                          <Icon name="check" size={13} />
                           {t("annotations.resolve")}
                         </button>
                       )}
                     </>
                   )}
                   {outcome.kind === "missing" && (
-                    <p className="whitespace-pre-wrap wrap-anywhere">
+                    <p className="mint-notice mint-notice-warn whitespace-pre-wrap">
                       {t("annotationReview.missing", { material: outcome.text })}
                     </p>
                   )}
-                  {outcome.kind === "unanswered" && <p>{t("annotationReview.unanswered")}</p>}
+                  {outcome.kind === "unanswered" && (
+                    <p className="mint-hint">{t("annotationReview.unanswered")}</p>
+                  )}
                   {outcome.kind === "edit" && (
                     <ProposedSelectionEdit
                       before={sent.excerpt}

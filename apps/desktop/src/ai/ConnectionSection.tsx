@@ -1,10 +1,13 @@
 import { type ReactNode, useId, useState } from "react";
+import { Icon, type IconName } from "../ui/Icon.tsx";
 
 export function ConnectionSection({
   title,
   children,
   preserveContent = false,
+  icon,
 }: {
+  readonly icon?: IconName;
   readonly title: string;
   readonly children: ReactNode;
   readonly preserveContent?: boolean;
@@ -13,17 +16,27 @@ export function ConnectionSection({
   const open = disclosure === "open";
   const sectionId = useId();
   return (
-    <section className="rounded-md border border-(--mint-border)">
+    <section className="mint-card p-0">
       <button
         type="button"
         aria-expanded={open}
         aria-controls={sectionId}
         onClick={() => setDisclosure(open ? "closed" : "open")}
-        className="w-full rounded-md px-3 py-2 text-start text-sm font-medium hover:bg-(--mint-hover) focus-visible:outline-2 focus-visible:outline-(--mint-accent)"
+        className="flex min-h-11 w-full items-center gap-2.5 rounded-(--mint-radius-m) px-3 text-start text-[13px] font-medium hover:bg-(--mint-hover) focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--mint-accent)"
       >
-        {title}
+        {icon && <Icon name={icon} className="text-(--mint-muted)" />}
+        <span className="min-w-0 flex-1">{title}</span>
+        <Icon
+          name="chevronRight"
+          size={14}
+          className={`text-(--mint-muted) transition-transform ${open ? "rotate-90" : ""}`}
+        />
       </button>
-      <div id={sectionId} hidden={!open}>
+      <div
+        id={sectionId}
+        hidden={!open}
+        className="border-t border-(--mint-line) px-3.5 pt-3 pb-3.5"
+      >
         {(open || (preserveContent && disclosure === "closed")) && children}
       </div>
     </section>

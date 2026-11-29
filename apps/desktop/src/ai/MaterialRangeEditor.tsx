@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useT } from "../i18n/index.ts";
+import { Icon } from "../ui/Icon.tsx";
 import {
   loadMaterialSource,
   type MaterialSource,
@@ -8,9 +9,7 @@ import {
 } from "./material-source.ts";
 import type { ImageRegion, MaterialRange, NamedMaterial } from "./writing-sender.ts";
 
-const button =
-  "rounded border border-(--mint-border) px-2 py-1 hover:bg-(--mint-hover) focus-visible:outline-2 disabled:opacity-50";
-const field = "rounded border border-(--mint-border) bg-(--mint-bg) p-1";
+const labelled = "grid min-w-0 gap-1";
 type Coordinate = keyof ImageRegion;
 const coordinates = ["x", "y", "width", "height"] as const;
 
@@ -123,35 +122,47 @@ export function MaterialRangeEditor({
   }
 
   return (
-    <fieldset disabled={busy} className="space-y-2 rounded border border-(--mint-border) p-2">
-      <legend className="px-1 wrap-anywhere">{source.file.name}</legend>
-      {!loaded && !error && <p role="status">{t("materials.reading")}</p>}
+    <fieldset
+      disabled={busy}
+      className="min-w-0 space-y-2 border-t border-(--mint-line) pt-2 text-[12.5px]"
+    >
+      <legend className="mint-legend mint-legend-sub">
+        <Icon name="file" size={14} className="shrink-0 text-(--mint-muted)" />
+        {source.file.name}
+      </legend>
+      {!loaded && !error && (
+        <p role="status">
+          <span className="mint-working">{t("materials.reading")}</span>
+        </p>
+      )}
       {loaded?.kind === "pdf" && (
-        <label className="flex flex-wrap items-center gap-2">
+        <label className="mint-label flex flex-wrap items-center gap-2">
           {t("materials.pdfPage")}
           <input
-            className={`w-20 ${field}`}
+            className="mint-field w-20 font-normal tabular-nums"
             type="number"
             min={1}
             max={loaded.pdf.numPages}
             value={page}
             onChange={(event) => setPage(event.target.value)}
           />
-          <span aria-hidden="true">/ {loaded.pdf.numPages}</span>
+          <span aria-hidden="true" className="mint-hint tabular-nums">
+            / {loaded.pdf.numPages}
+          </span>
         </label>
       )}
       {loaded?.kind === "image" && bitmap && (
         <>
           <div className="relative mx-auto w-fit max-w-full">
             <img
-              className="block h-auto max-w-full"
+              className="block h-auto max-w-full rounded-(--mint-radius-s)"
               src={loaded.preview}
               alt={t("materials.sourcePreview")}
             />
             {validRect && (
               <span
                 aria-hidden="true"
-                className="pointer-events-none absolute border-2 border-white shadow-[0_0_0_1px_black]"
+                className="pointer-events-none absolute border-2 border-(--mint-accent) shadow-[0_0_0_1px_var(--mint-bg),inset_0_0_0_1px_var(--mint-bg)]"
                 style={{
                   left: `${(rect.x / bitmap.width) * 100}%`,
                   top: `${(rect.y / bitmap.height) * 100}%`,
@@ -161,32 +172,36 @@ export function MaterialRangeEditor({
               />
             )}
           </div>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            {coordinates.map((key) => (
-              <label key={key} className="grid gap-1">
-                {t(`materials.coordinate.${key}`)}
-                <input
-                  className={`w-full ${field}`}
-                  type="number"
-                  min={key === "x" || key === "y" ? 0 : 1}
-                  value={value[key]}
-                  onChange={(event) => {
-                    const number = event.target.value;
-                    setRegion((previous) => ({ ...previous, [key]: number }));
-                  }}
-                />
-              </label>
-            ))}
+          <div className="@container">
+            <div className="grid grid-cols-2 gap-2 @sm:grid-cols-4">
+              {coordinates.map((key) => (
+                <label key={key} className={`${labelled} mint-label`}>
+                  {t(`materials.coordinate.${key}`)}
+                  <input
+                    className="mint-field w-full font-normal tabular-nums"
+                    type="number"
+                    min={key === "x" || key === "y" ? 0 : 1}
+                    value={value[key]}
+                    onChange={(event) => {
+                      const number = event.target.value;
+                      setRegion((previous) => ({ ...previous, [key]: number }));
+                    }}
+                  />
+                </label>
+              ))}
+            </div>
           </div>
-          {!validRect && <p>{t("materials.regionBounds")}</p>}
+          {!validRect && (
+            <p className="mint-notice mint-notice-warn">{t("materials.regionBounds")}</p>
+          )}
         </>
       )}
       {loaded && (
         <>
           <label className="flex flex-wrap items-center gap-2">
-            {t("materials.sendAs")}
+            <span className="mint-label">{t("materials.sendAs")}</span>
             <select
-              className={field}
+              className="mint-field"
               value={format}
               onChange={(event) => {
                 const next = event.target.value as typeof format;
@@ -204,10 +219,10 @@ export function MaterialRangeEditor({
             </select>
           </label>
           {format === "caption" && (
-            <label className="grid gap-1">
-              {t("materials.format.caption")}
+            <label className={labelled}>
+              <span className="mint-label">{t("materials.format.caption")}</span>
               <textarea
-                className={field}
+                className="mint-field w-full"
                 rows={2}
                 value={caption}
                 onChange={(event) => setCaption(event.target.value)}
@@ -216,17 +231,26 @@ export function MaterialRangeEditor({
           )}
         </>
       )}
-      {error && <p role="alert">{t(`materials.${error}`)}</p>}
+      {error && (
+        <p role="alert" className="mint-notice mint-notice-error">
+          {t(`materials.${error}`)}
+        </p>
+      )}
       <div className="flex flex-wrap gap-2">
         <button
-          className={button}
+          className="mint-btn mint-btn-sm"
           type="button"
           disabled={!canAccept || busy}
           onClick={() => void accept()}
         >
+          <Icon name="check" size={14} />
           {t("materials.useRange")}
         </button>
-        <button className={button} type="button" onClick={onRemove}>
+        <button
+          className="mint-btn mint-btn-ghost mint-btn-sm mint-btn-wrap max-w-full shrink"
+          type="button"
+          onClick={onRemove}
+        >
           {t("materials.remove", { name: source.file.name })}
         </button>
       </div>

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useT } from "../i18n/index.ts";
+import { Icon } from "../ui/Icon.tsx";
 import { ExternalAgentAccessNotice } from "./ExternalAgentPanel.tsx";
 import type { AgentAccess } from "./external-agent.ts";
 import { replyStatus } from "./writing-attempt.ts";
@@ -101,40 +102,42 @@ export function SourceVerification({
   }
 
   return (
-    <section
-      aria-label={t("sources.affected")}
-      className="space-y-2 rounded border border-(--mint-border) p-2"
-    >
-      <h3 className="font-medium">{t("sources.affected")}</h3>
-      <ul className="max-h-48 space-y-2 overflow-auto wrap-anywhere">
+    <section aria-label={t("sources.affected")} className="mint-card space-y-2.5">
+      <h3 className="flex items-center gap-1.5 font-medium">
+        <Icon name="alert" size={14} className="shrink-0 text-(--mint-notice-fg)" />
+        {t("sources.affected")}
+      </h3>
+      <ul className="mint-scroll max-h-48 space-y-2.5 overflow-auto wrap-anywhere">
         {statements.map(({ id, claim, evidence }) => (
-          <li key={id}>
+          <li key={id} className="space-y-1">
             <p>{claim}</p>
-            <details>
-              <summary className="cursor-pointer">{t("sources.verificationEvidence")}</summary>
+            <details className="mint-disclosure">
+              <summary>{t("sources.verificationEvidence")}</summary>
               {evidence.map(({ source, original, revised }, index) => (
                 // biome-ignore lint/suspicious/noArrayIndexKey: The request's evidence stays in order.
-                <figure key={index}>
-                  <figcaption>{source}</figcaption>
-                  <blockquote className="whitespace-pre-wrap">{original}</blockquote>
-                  <blockquote className="whitespace-pre-wrap">
+                <figure key={index} className="mb-2 space-y-1">
+                  <figcaption className="mint-hint">{source}</figcaption>
+                  <blockquote className="mint-diff-side mint-diff-removed whitespace-pre-wrap">
+                    {original}
+                  </blockquote>
+                  <blockquote className="mint-diff-side mint-diff-added whitespace-pre-wrap">
                     {revised || t("sources.removed")}
                   </blockquote>
                 </figure>
               ))}
             </details>
             {assessments && (
-              <p className="whitespace-pre-wrap">
+              <p className="mint-prose border-s-2 border-(--mint-accent) ps-2.5">
                 {assessments.get(id) ?? t("sources.noAssessment")}
               </p>
             )}
           </li>
         ))}
       </ul>
-      <label className="grid gap-1">
+      <label className="mint-label grid gap-1">
         {t("sources.verificationRecipient")}
         <select
-          className="w-full rounded border border-(--mint-border) bg-(--mint-bg) p-1"
+          className="mint-field w-full"
           value={recipient?.id ?? ""}
           disabled={busy}
           onChange={(event) => {
@@ -151,32 +154,46 @@ export function SourceVerification({
           ))}
         </select>
       </label>
-      {recipient?.agentAccess && <ExternalAgentAccessNotice access={recipient.agentAccess} />}
-      {recipients.length === 0 && <p>{t("sources.noRecipients")}</p>}
+      {recipient?.agentAccess && (
+        <div className="mint-hint">
+          <ExternalAgentAccessNotice access={recipient.agentAccess} />
+        </div>
+      )}
+      {recipients.length === 0 && <p className="mint-hint">{t("sources.noRecipients")}</p>}
       {busy ? (
         <button
           type="button"
-          className="text-(--mint-accent) underline focus-visible:outline-2"
+          className="mint-btn mint-btn-sm"
           onClick={() => {
             running.current?.abort();
             running.current = null;
             setBusy(false);
           }}
         >
+          <span className="mint-spinner" />
           {t("writing.task.stop")}
         </button>
       ) : (
         <button
           type="button"
-          className="text-(--mint-accent) underline focus-visible:outline-2 disabled:opacity-50"
+          className="mint-btn mint-btn-primary mint-btn-sm"
           disabled={!recipient}
           onClick={() => void verify()}
         >
           {t("sources.verify")}
         </button>
       )}
-      {failed && <p role="alert">{t("sources.verificationFailed")}</p>}
-      {assessments && <p role="status">{t("sources.verificationComplete")}</p>}
+      {failed && (
+        <p role="alert" className="mint-notice mint-notice-error">
+          {t("sources.verificationFailed")}
+        </p>
+      )}
+      {assessments && (
+        <p role="status" className="mint-hint flex items-center gap-1.5">
+          <Icon name="check" size={13} className="shrink-0 text-(--mint-success-fg)" />
+          {t("sources.verificationComplete")}
+        </p>
+      )}
     </section>
   );
 }

@@ -3,10 +3,11 @@ import { useT } from "../i18n/index.ts";
 import { baseName, joinPath, parentPath } from "../paths.ts";
 import type { Platform } from "../platform/platform.ts";
 import { useTabStore } from "../tabs/context.ts";
+import { Icon } from "../ui/Icon.tsx";
 import { applyFolderChange, type FolderChange } from "./folder-changes.ts";
 import { ProposedSelectionEdit } from "./ProposedSelectionEdit.tsx";
 
-const button = "rounded border border-(--mint-border) px-2 py-1";
+const failureClass = "mint-notice mint-notice-error";
 
 export function FolderWritingReview({
   root,
@@ -66,18 +67,33 @@ export function FolderWritingReview({
   }
 
   return (
-    <section aria-label={t("writing.folder.changes")} className="space-y-2">
-      <h3 className="font-medium">{t("writing.folder.changes")}</h3>
-      {!changes.length && <p>{t("writing.edit.unchanged")}</p>}
+    <section aria-label={t("writing.folder.changes")} className="space-y-2 text-[13px]">
+      <h3 className="flex items-center gap-1.5 font-medium">
+        <Icon name="folder" size={14} className="shrink-0 text-(--mint-muted)" />
+        {t("writing.folder.changes")}
+      </h3>
+      {!changes.length && <p className="mint-hint">{t("writing.edit.unchanged")}</p>}
       {batch && (
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-1.5 empty:hidden">
           {changes.some(({ status }) => status === "preview") && (
-            <button type="button" className={button} disabled={busy} onClick={() => void retry()}>
+            <button
+              type="button"
+              className="mint-btn mint-btn-sm"
+              disabled={busy}
+              onClick={() => void retry()}
+            >
+              <Icon name="history" size={13} />
               {t("writing.folder.retry")}
             </button>
           )}
           {applied.size > 0 && (
-            <button type="button" className={button} disabled={busy} onClick={() => void revert()}>
+            <button
+              type="button"
+              className="mint-btn mint-btn-sm"
+              disabled={busy}
+              onClick={() => void revert()}
+            >
+              <Icon name="undo" size={13} />
               {t("writing.edit.revertAll")}
             </button>
           )}
@@ -99,13 +115,16 @@ export function FolderWritingReview({
         if (status === "outside")
           return (
             // biome-ignore lint/suspicious/noArrayIndexKey: Rejected duplicate paths stay in reply order.
-            <p key={position}>{t("writing.folder.outside", { path })}</p>
+            <p key={position} className="mint-notice mint-notice-warn">
+              {t("writing.folder.outside", { path })}
+            </p>
           );
         return (
           <ProposedSelectionEdit
             // biome-ignore lint/suspicious/noArrayIndexKey: Positions identify proposals within one fixed reply.
             key={position}
             label={t(`writing.folder.${kind}`, { path, from: from ?? "" })}
+            icon="file"
             before={before ?? ""}
             after={text}
             status={status}
@@ -121,30 +140,41 @@ export function FolderWritingReview({
             onDiscard={status === "preview" ? () => decide(position, "discarded") : undefined}
             conversation={
               <>
-                {change.result && <p role="alert">{t(`writing.folder.${change.result}`)}</p>}
+                {change.result && (
+                  <p role="alert" className={failureClass}>
+                    {t(`writing.folder.${change.result}`)}
+                  </p>
+                )}
                 {change.undoResult && (
-                  <p role="alert">{t(`writing.folder.undo.${change.undoResult}`)}</p>
+                  <p role="alert" className={failureClass}>
+                    {t(`writing.folder.undo.${change.undoResult}`)}
+                  </p>
                 )}
                 {requires.length > 0 && (
-                  <p>{t("writing.folder.requires", { paths: requires.join(", ") })}</p>
+                  <p className="mint-hint">
+                    {t("writing.folder.requires", { paths: requires.join(", ") })}
+                  </p>
                 )}
                 {failure?.position === position && (
-                  <p role="alert">{t(`writing.folder.${failure.kind}`)}</p>
+                  <p role="alert" className={failureClass}>
+                    {t(`writing.folder.${failure.kind}`)}
+                  </p>
                 )}
                 {batch && status === "applied" && (
-                  <div className="flex flex-wrap gap-2">
+                  <div className="flex flex-wrap gap-1.5">
                     <button
                       type="button"
-                      className={button}
+                      className="mint-btn mint-btn-sm"
                       disabled={busy}
                       onClick={() => void revert(position)}
                     >
+                      <Icon name="undo" size={13} />
                       {t("writing.folder.revert")}
                     </button>
                     {change.undoResult === "conflict" && (
                       <button
                         type="button"
-                        className={button}
+                        className="mint-btn mint-btn-sm"
                         disabled={busy}
                         onClick={() => decide(position, "kept")}
                       >

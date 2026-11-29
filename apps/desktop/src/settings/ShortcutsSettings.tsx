@@ -22,9 +22,6 @@ interface Conflict {
   readonly with: readonly Command[];
 }
 
-const buttonClass =
-  "rounded-md border border-(--mint-border) px-2 py-0.5 text-xs hover:bg-(--mint-hover) focus-visible:outline-2 focus-visible:outline-(--mint-accent)";
-
 /**
  * The `shortcuts` setting: every command with its shortcut, which can be recorded
  * anew, removed or reset to the default. Changes are written to settings.json as
@@ -60,11 +57,11 @@ export function ShortcutsSettings({ onRecording }: ShortcutsSettingsProps) {
   }
 
   return (
-    <section aria-labelledby={headingId} className="flex flex-col gap-2">
-      <h3 id={headingId} className="text-sm">
+    <section aria-labelledby={headingId} className="flex flex-col gap-4">
+      <h3 id={headingId} className="mint-section-title">
         {t("settings.shortcuts")}
       </h3>
-      <div className="flex flex-col divide-y divide-(--mint-border) rounded-md border border-(--mint-border)">
+      <div className="mint-group">
         {(commands as readonly Command[]).map((command) => (
           <ShortcutRow
             key={command.id}
@@ -133,22 +130,26 @@ function ShortcutRow({
 
   return (
     // biome-ignore lint/a11y/useSemanticElements: a fieldset would bring a legend and borders that do not fit a list row.
-    <div role="group" aria-label={title} className="flex flex-col gap-1 px-3 py-1.5">
-      <div className="flex items-center gap-2">
-        <span className="min-w-0 flex-1 truncate text-sm">{title}</span>
+    <div
+      role="group"
+      aria-label={title}
+      className="flex min-h-10 flex-col justify-center gap-1 py-1"
+    >
+      <div className="flex items-center gap-1">
+        <span className="min-w-0 flex-1 truncate text-[13px]">{title}</span>
         {recording ? (
           <button
             ref={recorder}
             type="button"
             onKeyDown={onRecorderKeyDown}
             onBlur={onStopRecording}
-            className={`${buttonClass} border-(--mint-accent) text-(--mint-accent)`}
+            className="mint-btn mint-btn-sm border-(--mint-accent) text-(--mint-accent)"
           >
             {t("settings.shortcuts.recording")}
           </button>
         ) : (
           <>
-            <kbd className="font-sans text-xs text-(--mint-muted)">
+            <kbd className={shortcut ? "mint-kbd me-1" : "mint-hint me-1"}>
               {shortcut ? formatAccelerator(shortcut) : t("settings.shortcuts.none")}
             </kbd>
             <button
@@ -157,17 +158,25 @@ function ShortcutRow({
                 setConflict(null);
                 onRecord();
               }}
-              className={buttonClass}
+              className="mint-btn mint-btn-sm mint-btn-ghost"
             >
               {t("settings.shortcuts.record")}
             </button>
             {shortcut && (
-              <button type="button" onClick={() => onAssign(null)} className={buttonClass}>
+              <button
+                type="button"
+                onClick={() => onAssign(null)}
+                className="mint-btn mint-btn-sm mint-btn-ghost"
+              >
                 {t("settings.shortcuts.remove")}
               </button>
             )}
             {overridden && (
-              <button type="button" onClick={onReset} className={buttonClass}>
+              <button
+                type="button"
+                onClick={onReset}
+                className="mint-btn mint-btn-sm mint-btn-ghost"
+              >
                 {t("settings.shortcuts.reset")}
               </button>
             )}
@@ -175,10 +184,7 @@ function ShortcutRow({
         )}
       </div>
       {conflict && (
-        <div
-          role="alert"
-          className="flex items-center gap-2 rounded-md bg-(--mint-error-bg) px-2 py-1 text-xs text-(--mint-error-fg)"
-        >
+        <div role="alert" className="mint-notice mint-notice-error flex items-center gap-2">
           <span className="flex-1">
             {t("settings.shortcuts.conflict", {
               shortcut: formatAccelerator(conflict.accelerator),
@@ -191,11 +197,15 @@ function ShortcutRow({
               onAssign(conflict.accelerator, conflict.with);
               setConflict(null);
             }}
-            className={buttonClass}
+            className="mint-btn mint-btn-sm mint-btn-ghost"
           >
             {t("settings.shortcuts.useAnyway")}
           </button>
-          <button type="button" onClick={() => setConflict(null)} className={buttonClass}>
+          <button
+            type="button"
+            onClick={() => setConflict(null)}
+            className="mint-btn mint-btn-sm mint-btn-ghost"
+          >
             {t("settings.shortcuts.cancel")}
           </button>
         </div>

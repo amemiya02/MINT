@@ -3,6 +3,11 @@ import { useSyncExternalStore } from "react";
 import { useT } from "../i18n/index.ts";
 import { useTabStore } from "../tabs/context.ts";
 import type { Tab } from "../tabs/tab-store.ts";
+import { Icon } from "../ui/Icon.tsx";
+
+const statusButton =
+  "rounded-(--mint-radius-s) px-1.5 py-0.5 hover:bg-(--mint-hover) hover:text-(--mint-fg) focus-visible:outline-2 focus-visible:outline-(--mint-accent) aria-expanded:bg-(--mint-accent-soft) aria-expanded:text-(--mint-fg)";
+const readout = "px-1.5 py-0.5 tabular-nums";
 
 /** The line under the editor: the active document's name, word count, mode and save state. */
 export function StatusBar(props: {
@@ -25,15 +30,15 @@ export function StatusBar(props: {
       {changes && (
         <section
           aria-label={t("review.heading")}
-          className="max-h-48 overflow-auto border-t border-(--mint-border) px-4 py-2 text-sm"
+          className="mint-scroll max-h-48 overflow-auto border-t border-(--mint-border) bg-(--mint-surface) px-4 py-2 text-[13px]"
         >
-          <h2 className="font-medium">{t("review.heading")}</h2>
-          {changes.length === 0 && <p className="text-(--mint-muted)">{t("review.empty")}</p>}
+          <h2 className="mint-group-title ps-0">{t("review.heading")}</h2>
+          {changes.length === 0 && <p className="mint-hint">{t("review.empty")}</p>}
           {changes.map((change) => (
-            <div key={change.from} className="flex items-baseline gap-2 py-1">
+            <div key={change.from} className="flex items-baseline gap-1.5 py-0.5">
               <button
                 type="button"
-                className="shrink-0 text-(--mint-muted) hover:underline"
+                className="mint-link me-1 shrink-0 text-xs text-(--mint-muted) tabular-nums"
                 onClick={() => {
                   const editor = store.editor(tab.id);
                   editor?.setSelection({
@@ -48,37 +53,45 @@ export function StatusBar(props: {
               </button>
               <div className="min-w-0 flex-1 whitespace-pre-wrap break-words">
                 {change.before && (
-                  <del className="bg-(--mint-diff-removed-bg)">{change.before}</del>
+                  <del className="rounded-xs bg-(--mint-diff-removed-bg)">{change.before}</del>
                 )}
-                {change.after && <ins className="bg-(--mint-diff-added-bg)">{change.after}</ins>}
+                {change.after && (
+                  <ins className="rounded-xs bg-(--mint-diff-added-bg) no-underline">
+                    {change.after}
+                  </ins>
+                )}
               </div>
               <button
                 type="button"
-                className="rounded border px-2"
+                className="mint-btn mint-btn-ghost mint-btn-accept mint-btn-sm"
                 onClick={() => review.accept(change)}
               >
+                <Icon name="check" size={13} />
                 {t("review.accept")}
               </button>
               <button
                 type="button"
-                className="rounded border px-2"
+                className="mint-btn mint-btn-ghost mint-btn-danger mint-btn-sm"
                 onClick={() => {
                   const editor = store.editor(tab.id);
                   if (editor) review.reject(change, editor);
                 }}
               >
+                <Icon name="close" size={13} />
                 {t("review.reject")}
               </button>
             </div>
           ))}
         </section>
       )}
-      <footer className="flex flex-wrap items-center justify-between gap-x-4 border-t border-(--mint-border) px-4 py-1 text-xs text-(--mint-muted)">
-        <span title={tab.path ?? undefined}>{name}</span>
-        <span className="flex flex-wrap gap-x-4">
+      <footer className="flex flex-wrap items-center justify-between gap-x-4 border-t border-(--mint-border) px-2.5 py-0.5 text-xs text-(--mint-muted)">
+        <span title={tab.path ?? undefined} className="px-1.5 py-0.5">
+          {name}
+        </span>
+        <span className="flex flex-wrap items-center gap-x-1">
           <button
             type="button"
-            className="hover:underline"
+            className={statusButton}
             onMouseDown={(event) => event.preventDefault()}
             onClick={props.addAnnotation}
           >
@@ -86,7 +99,7 @@ export function StatusBar(props: {
           </button>
           <button
             type="button"
-            className="hover:underline"
+            className={statusButton}
             aria-expanded={props.annotationsOpen}
             onClick={props.toggleAnnotations}
           >
@@ -94,7 +107,7 @@ export function StatusBar(props: {
           </button>
           <button
             type="button"
-            className="hover:underline"
+            className={statusButton}
             onClick={() => {
               if (changes) review.stop();
               else review.start();
@@ -104,19 +117,21 @@ export function StatusBar(props: {
             {t(changes ? (changes.length ? "review.keepAndStop" : "review.stop") : "review.start")}
           </button>
           {wordCount && <WordCountStatus count={wordCount} />}
-          <span>{t(mode === "source" ? "status.mode.source" : "status.mode.livePreview")}</span>
+          <span className={readout}>
+            {t(mode === "source" ? "status.mode.source" : "status.mode.livePreview")}
+          </span>
           {tab.path ? (
             <button
               type="button"
               title={t("command.file.history")}
               aria-label={t("command.file.history")}
-              className="hover:underline"
+              className={statusButton}
               onClick={props.openHistory}
             >
               {t(tab.dirty ? "status.unsaved" : "status.saved")}
             </button>
           ) : (
-            <span>{t(tab.dirty ? "status.unsaved" : "status.saved")}</span>
+            <span className={readout}>{t(tab.dirty ? "status.unsaved" : "status.saved")}</span>
           )}
         </span>
       </footer>
@@ -131,9 +146,11 @@ function WordCountStatus({ count }: { readonly count: WordCount }) {
     n === 1 ? t(`${key}.one`) : t(`${key}.other`, { count: String(n) });
   return (
     <>
-      <span>{plural("status.words", count.words)}</span>
-      <span>{plural("status.characters", count.characters)}</span>
-      <span>{t("status.readingTime", { minutes: String(count.readingMinutes) })}</span>
+      <span className={readout}>{plural("status.words", count.words)}</span>
+      <span className={readout}>{plural("status.characters", count.characters)}</span>
+      <span className={readout}>
+        {t("status.readingTime", { minutes: String(count.readingMinutes) })}
+      </span>
     </>
   );
 }

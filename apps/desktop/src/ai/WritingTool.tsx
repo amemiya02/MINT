@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useT } from "../i18n/index.ts";
+import { Icon } from "../ui/Icon.tsx";
 import {
   callMcpTool,
   jsonObject,
@@ -260,9 +261,7 @@ export function useWritingToolPicker(transport?: McpTransport) {
   };
 }
 
-const field = "w-full rounded border border-(--mint-border) bg-(--mint-bg) p-1";
-const button =
-  "rounded border border-(--mint-border) px-2 py-1 hover:bg-(--mint-hover) disabled:opacity-50";
+const labelled = "grid min-w-0 gap-1";
 
 export function WritingToolPicker({
   picker,
@@ -271,36 +270,47 @@ export function WritingToolPicker({
 }) {
   const t = useT();
   return (
-    <div className="space-y-2 rounded border border-(--mint-border) p-2 text-xs">
-      <details className="space-y-2">
-        <summary className="cursor-pointer">
+    <div className="mint-panel space-y-2 text-[12.5px]">
+      <details className="mint-disclosure space-y-2">
+        <summary>
           {picker.plan ? t("mcp.selected", { name: picker.plan.tool.name }) : t("mcp.tools")}
         </summary>
-        <label className="grid gap-1">
-          {t("mcp.endpoint")}
-          <input
-            className={field}
-            autoComplete="off"
-            spellCheck={false}
-            value={picker.address}
-            onChange={(event) => picker.changeAddress(event.target.value)}
-          />
-        </label>
-        <button
-          type="button"
-          className={button}
-          disabled={!picker.endpoint || picker.status === "loading"}
-          onClick={() => void picker.discover()}
-        >
-          {t("mcp.find")}
-        </button>
-        {picker.status === "loading" && <p role="status">{t("mcp.loading")}</p>}
-        {picker.status === "failed" && <p role="alert">{t("mcp.discoveryFailed")}</p>}
+        <div className="flex flex-wrap items-end gap-2">
+          <label className={`${labelled} flex-1 basis-44`}>
+            <span className="mint-label">{t("mcp.endpoint")}</span>
+            <input
+              className="mint-field w-full"
+              autoComplete="off"
+              spellCheck={false}
+              value={picker.address}
+              onChange={(event) => picker.changeAddress(event.target.value)}
+            />
+          </label>
+          <button
+            type="button"
+            className="mint-btn"
+            disabled={!picker.endpoint || picker.status === "loading"}
+            onClick={() => void picker.discover()}
+          >
+            <Icon name="search" size={14} />
+            {t("mcp.find")}
+          </button>
+        </div>
+        {picker.status === "loading" && (
+          <p role="status">
+            <span className="mint-working">{t("mcp.loading")}</span>
+          </p>
+        )}
+        {picker.status === "failed" && (
+          <p role="alert" className="mint-notice mint-notice-error">
+            {t("mcp.discoveryFailed")}
+          </p>
+        )}
         {picker.catalog && (
-          <label className="grid gap-1">
-            {t("mcp.tool")}
+          <label className={labelled}>
+            <span className="mint-label">{t("mcp.tool")}</span>
             <select
-              className={field}
+              className="mint-field w-full"
               value={picker.name}
               onChange={(event) => picker.changeTool(event.target.value)}
             >
@@ -313,17 +323,19 @@ export function WritingToolPicker({
         )}
         {picker.tool && (
           <>
-            {picker.tool.description && <p className="wrap-anywhere">{picker.tool.description}</p>}
-            <details>
-              <summary className="cursor-pointer">{t("mcp.schema")}</summary>
-              <pre className="max-h-32 overflow-auto whitespace-pre-wrap wrap-anywhere">
+            {picker.tool.description && (
+              <p className="mint-hint wrap-anywhere">{picker.tool.description}</p>
+            )}
+            <details className="mint-disclosure">
+              <summary>{t("mcp.schema")}</summary>
+              <pre className={`${argumentsClass} max-h-32`}>
                 {JSON.stringify(picker.tool.inputSchema, null, 2)}
               </pre>
             </details>
-            <label className="grid gap-1">
-              {t("mcp.effect")}
+            <label className={labelled}>
+              <span className="mint-label">{t("mcp.effect")}</span>
               <select
-                className={field}
+                className="mint-field w-full"
                 value={picker.effect}
                 onChange={(event) => picker.setEffect(event.target.value as Effect | "")}
               >
@@ -335,25 +347,29 @@ export function WritingToolPicker({
                 ))}
               </select>
             </label>
-            <label className="grid gap-1">
-              {t("mcp.arguments")}
+            <label className={labelled}>
+              <span className="mint-label">{t("mcp.arguments")}</span>
               <textarea
-                className={field}
+                className="mint-field w-full font-(family-name:--mint-font-code) text-xs"
                 rows={2}
                 value={picker.argumentsText}
                 onChange={(event) => picker.setArguments(event.target.value)}
               />
             </label>
-            {picker.invalidArgs && <p role="alert">{t("mcp.invalidArguments")}</p>}
-            <p>{t("mcp.scope")}</p>
-            <p>{t("mcp.data")}</p>
+            {picker.invalidArgs && (
+              <p role="alert" className="mint-notice mint-notice-error">
+                {t("mcp.invalidArguments")}
+              </p>
+            )}
+            <p className="mint-hint">{t("mcp.scope")}</p>
+            <p className="mint-hint">{t("mcp.data")}</p>
           </>
         )}
       </details>
       {picker.plan && (
-        <div className="space-y-1 wrap-anywhere">
-          <p>{t(`mcp.effect.${picker.plan.effect}`)}</p>
-          <p>{picker.plan.endpoint}</p>
+        <div className="space-y-1 border-t border-(--mint-line) pt-2 wrap-anywhere">
+          <p className="font-medium">{t(`mcp.effect.${picker.plan.effect}`)}</p>
+          <p className="mint-hint">{picker.plan.endpoint}</p>
           {picker.plan.exact && (
             <ToolArguments value={JSON.stringify(picker.plan.exact, null, 2)} />
           )}
@@ -363,12 +379,11 @@ export function WritingToolPicker({
   );
 }
 
+// A translucent well, so arguments read the same on a tinted panel and on a white card.
+const argumentsClass = "mint-pre mint-scroll";
+
 function ToolArguments({ value }: { readonly value: string }) {
-  return (
-    <pre className="max-h-36 overflow-auto whitespace-pre-wrap wrap-anywhere bg-(--mint-hover) p-2">
-      {value}
-    </pre>
-  );
+  return <pre className={`${argumentsClass} max-h-36`}>{value}</pre>;
 }
 
 export function WritingToolNotice({
@@ -380,20 +395,31 @@ export function WritingToolNotice({
 }) {
   const t = useT();
   return (
-    <fieldset className="space-y-2 rounded border border-(--mint-border) p-2 text-xs wrap-anywhere">
-      <legend>{t("mcp.approval")}</legend>
-      <p className="font-medium">{t(`mcp.effect.${pending.effect}`)}</p>
-      <p>{pending.name}</p>
-      {pending.tool.description && <p>{pending.tool.description}</p>}
-      <p>{pending.endpoint}</p>
+    <fieldset className="mint-card space-y-1.5 text-[12.5px] wrap-anywhere">
+      <legend className="mint-legend">
+        <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-(--mint-notice-bg) text-(--mint-notice-fg)">
+          <Icon name="shield" size={13} />
+        </span>
+        {t("mcp.approval")}
+      </legend>
+      <p className="text-[13px] font-medium">{t(`mcp.effect.${pending.effect}`)}</p>
+      <p className="font-(family-name:--mint-font-code) text-xs">{pending.name}</p>
+      {pending.tool.description && <p className="mint-hint">{pending.tool.description}</p>}
+      <p className="mint-hint">{pending.endpoint}</p>
       <ToolArguments value={JSON.stringify(pending.args, null, 2)} />
       <p>{t("mcp.resultRecipient", { recipient: pending.recipient })}</p>
-      <button type="button" className={button} onClick={() => onDecision(false)}>
-        {t("mcp.deny")}
-      </button>
-      <button type="button" className={button} onClick={() => onDecision(true)}>
-        {t("mcp.allow")}
-      </button>
+      <div className="flex flex-wrap gap-2 pt-1.5">
+        <button type="button" className="mint-btn" onClick={() => onDecision(false)}>
+          {t("mcp.deny")}
+        </button>
+        <button
+          type="button"
+          className="mint-btn mint-btn-primary"
+          onClick={() => onDecision(true)}
+        >
+          {t("mcp.allow")}
+        </button>
+      </div>
     </fieldset>
   );
 }
@@ -402,13 +428,13 @@ export function WritingToolOutcome({ outcome }: { readonly outcome?: WritingTool
   const t = useT();
   return (
     outcome && (
-      <details className="wrap-anywhere text-xs">
-        <summary className="cursor-pointer">
+      <details className="mint-disclosure text-[12.5px] wrap-anywhere">
+        <summary>
           <span role="status">
             {t(`mcp.status.${outcome.status}`, { name: outcome.name, endpoint: outcome.endpoint })}
           </span>
         </summary>
-        <p>{t(`mcp.effect.${outcome.effect}`)}</p>
+        <p className="mint-hint">{t(`mcp.effect.${outcome.effect}`)}</p>
         {outcome.arguments && <ToolArguments value={outcome.arguments} />}
       </details>
     )

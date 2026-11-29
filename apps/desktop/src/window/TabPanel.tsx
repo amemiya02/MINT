@@ -236,7 +236,7 @@ function ImageSaveNotice(props: {
   return (
     <div
       role="alert"
-      className="flex items-start justify-between gap-3 border-b border-(--mint-border) bg-(--mint-error-bg) px-4 py-2 text-sm text-(--mint-error-fg)"
+      className="mint-notice mint-notice-error mint-notice-bar flex items-start justify-between gap-3"
     >
       <span>
         {props.failure.folder === null
@@ -246,7 +246,7 @@ function ImageSaveNotice(props: {
       <button
         type="button"
         onClick={props.onDismiss}
-        className="shrink-0 rounded px-2 hover:bg-(--mint-hover) focus-visible:outline-2 focus-visible:outline-(--mint-accent)"
+        className="mint-btn mint-btn-sm -my-0.5 border-current/25 text-current"
       >
         {t("error.dismiss")}
       </button>

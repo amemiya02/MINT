@@ -9,8 +9,8 @@ import type { MessageKey } from "../i18n/index.ts";
  *   1. Add an entry below with `choice(…)`, `toggle(…)`, `number(…)`, `text(…)` or `shortcuts(…)`; its key
  *      is the key in settings.json and `default` is used when the key is absent.
  *   2. Add its `label` (and option labels) to `i18n/en.ts` and `i18n/zh-CN.ts`.
- *   3. Read it where it takes effect with `useSettings().settings.<key>`.
- * The settings window shows it automatically, in table order.
+ *   3. Place it in a group of the settings window in `sections.ts` (the typecheck fails until it is).
+ *   4. Read it where it takes effect with `useSettings().settings.<key>`.
  */
 export const settingsSchema = {
   language: choice({

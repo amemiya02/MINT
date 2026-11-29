@@ -97,6 +97,16 @@ MINT 会在 `<html>` 上设置 `data-appearance="light"` 或 `data-appearance="d
 | `--mint-notice-fg` | 提示条的文字 | `#6f4e00` |
 | `--mint-diff-removed-bg` | 冲突对比中被删除内容的背景 | `#fbe4e2` |
 | `--mint-diff-added-bg` | 冲突对比中新增内容的背景 | `#ddf4e4` |
+| `--mint-success-fg` | 成功状态（已连接、已应用、已启用）的文字和图标 | `#1a7f4b` |
+| `--mint-surface` | 设置分组、卡片、输入框等内嵌面的底色 | 由 `--mint-fg` 和 `--mint-bg` 混合得出 |
+| `--mint-raised` | 对话框、菜单、浮层的底色 | 同 `--mint-bg`（暗色下略亮） |
+| `--mint-line` | 卡片内部的细分隔线 | 由 `--mint-fg` 淡化得出 |
+| `--mint-accent-soft` | 当前导航项、已选条目的强调色淡底 | 由 `--mint-accent` 淡化得出 |
+| `--mint-primary` | 主要按钮和已打开开关的底色 | 同 `--mint-fg` |
+| `--mint-on-primary` | 主要按钮上的文字颜色 | 同 `--mint-bg` |
+| `--mint-radius-s`、`--mint-radius-m`、`--mint-radius-l` | 输入框和按钮、卡片、对话框的圆角 | `6px`、`10px`、`14px` |
+| `--mint-shadow-pop` | 菜单和浮动面板的阴影 | 细描边加柔和投影 |
+| `--mint-shadow-dialog` | 对话框的阴影 | 细描边加较深投影 |
 
 ### 文档
 

@@ -65,29 +65,37 @@ export function KanbanBoard(props: FolderViewProps) {
   return (
     <aside
       aria-label={pluginName(manifest, t)}
-      className="h-full w-[32rem] max-w-[60%] shrink-0 overflow-auto border-r border-(--mint-border) bg-(--mint-sidebar-bg) p-2 text-sm"
+      className="mint-scroll flex h-full w-[32rem] max-w-[60%] shrink-0 flex-col gap-2 overflow-auto border-r border-(--mint-line) bg-(--mint-sidebar-bg) p-2 text-[13px]"
     >
-      <h2 className="mb-2 font-semibold">{pluginName(manifest, t)}</h2>
-      {granted && error && <p role="alert">{error}</p>}
+      <h2 className="mint-pane-title px-2 py-1">{pluginName(manifest, t)}</h2>
+      {granted && error && (
+        <p role="alert" className="mint-notice mint-notice-error">
+          {error}
+        </p>
+      )}
       {!granted ? (
-        <p role="alert">{t("plugin.folderDenied")}</p>
+        <p role="alert" className="mint-notice mint-notice-error">
+          {t("plugin.folderDenied")}
+        </p>
       ) : !folder ? (
-        <p>{t("plugin.propertyFolder")}</p>
+        <p className="mint-hint px-2">{t("plugin.propertyFolder")}</p>
       ) : failed ? (
-        <p role="alert">{t("plugin.folderError")}</p>
+        <p role="alert" className="mint-notice mint-notice-error">
+          {t("plugin.folderError")}
+        </p>
       ) : !documents ? (
-        <p>{t("plugin.loadingProperties")}</p>
+        <p className="mint-working px-2">{t("plugin.loadingProperties")}</p>
       ) : !documents.length ? (
-        <p>{t("plugin.noDocuments")}</p>
+        <p className="mint-hint px-2">{t("plugin.noDocuments")}</p>
       ) : (
         <>
-          {!canWrite && <p>{t("kanban.readOnly")}</p>}
+          {!canWrite && <p className="mint-notice">{t("kanban.readOnly")}</p>}
           <div className="flex min-h-36 gap-2">
             {statuses.map((status) => (
               <section
                 key={status}
                 aria-label={status || t("kanban.unassigned")}
-                className="w-36 shrink-0 rounded border border-(--mint-border) p-2"
+                className="mint-panel w-36 shrink-0 p-2"
                 onDragOver={(e) => {
                   if (dragged.current && canWrite && status) e.preventDefault();
                 }}
@@ -97,7 +105,14 @@ export function KanbanBoard(props: FolderViewProps) {
                   dragged.current = null;
                 }}
               >
-                <h3 className="mb-2 font-semibold">{status || t("kanban.unassigned")}</h3>
+                <div className="mb-2 flex min-h-5 items-center justify-between gap-2">
+                  <h3 className="mint-group-title min-w-0 break-words">
+                    {status || t("kanban.unassigned")}
+                  </h3>
+                  <span className="mint-badge">
+                    {documents.filter((card) => statusOf(card) === status).length}
+                  </span>
+                </div>
                 {documents
                   .filter((card) => statusOf(card) === status)
                   .map((card) => {
@@ -114,11 +129,11 @@ export function KanbanBoard(props: FolderViewProps) {
                         onDragEnd={() => {
                           dragged.current = null;
                         }}
-                        className="mb-2 rounded border border-(--mint-border) p-2"
+                        className={`mint-card mb-1.5 p-2 last:mb-0 ${canWrite && !moving ? "cursor-grab" : ""}`}
                       >
                         <button
                           type="button"
-                          className="break-all text-left underline"
+                          className="block w-full break-all rounded-[3px] text-left text-[13px] leading-5 font-medium hover:underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-(--mint-accent)"
                           onClick={() => {
                             if (canReadFolder(manifest.id)) onOpen(card.path);
                           }}
@@ -126,7 +141,7 @@ export function KanbanBoard(props: FolderViewProps) {
                           {name}
                         </button>
                         <select
-                          className="mt-1 w-full"
+                          className="mint-field mt-2 min-h-6 w-full py-0 text-[12px]"
                           aria-label={t("kanban.move", { name })}
                           disabled={!canWrite || moving}
                           value={status}

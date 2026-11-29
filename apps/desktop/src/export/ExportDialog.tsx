@@ -27,10 +27,8 @@ interface ExportDialogProps {
   readonly onClose: () => void;
 }
 
-const fieldClass =
-  "rounded-md border border-(--mint-border) bg-(--mint-bg) px-2 py-1 text-sm focus-visible:outline-2 focus-visible:outline-(--mint-accent)";
-const buttonClass =
-  "rounded-md border border-(--mint-border) px-3 py-1 text-sm hover:bg-(--mint-hover) focus-visible:outline-2 focus-visible:outline-(--mint-accent) disabled:opacity-50";
+/** One setting in the grouped list: its name on the left, its control on the right. */
+const rowClass = "mint-row-main min-h-11 py-1.5";
 
 /** The document's name without its Markdown extension. */
 function stem(path: string): string {
@@ -231,7 +229,7 @@ export function ExportDialog({
         else dialogProps.onCancel(e);
       }}
       style={format === "pdf" ? { width: "min(46rem, calc(100% - 2rem))" } : undefined}
-      className="m-auto w-[min(26rem,calc(100%-2rem))] rounded-lg border border-(--mint-border) bg-(--mint-bg) p-0 text-(--mint-fg) shadow-xl backdrop:bg-black/30"
+      className="mint-dialog m-auto w-[min(26rem,calc(100%-2rem))] p-0 text-[13px]"
     >
       <form
         method="dialog"
@@ -240,10 +238,7 @@ export function ExportDialog({
           void exportFile();
         }}
       >
-        <h2
-          id={titleId}
-          className="border-b border-(--mint-border) px-5 py-3 text-base font-medium"
-        >
+        <h2 id={titleId} className="mint-dialog-title px-5 pt-4 pb-1">
           {t(
             initialFormat === undefined
               ? "export.title"
@@ -252,44 +247,123 @@ export function ExportDialog({
                 : "export.html.title",
           )}
         </h2>
-        <div className="flex flex-col gap-4 px-5 py-4 text-sm">
-          {initialFormat === undefined && (
-            <div className="flex items-center justify-between gap-4">
-              <label htmlFor={formatId}>{t("export.format")}</label>
-              <select
-                id={formatId}
-                value={format}
-                disabled={busy}
-                className={fieldClass}
-                onChange={(event) => setFormat(event.target.value)}
-              >
-                <option disabled={!path} value="html">
-                  HTML
-                </option>
-                <option disabled={!path} value="pdf">
-                  PDF
-                </option>
-                <option disabled={!path} value="docx">
-                  DOCX
-                </option>
-                {unavailable && (
-                  <option value={format} disabled>
-                    {t("export.plugin.unavailable")}
+        <div className="flex flex-col gap-3 px-5 py-3">
+          <div className="mint-group empty:hidden">
+            {initialFormat === undefined && (
+              <div className={rowClass}>
+                <label htmlFor={formatId}>{t("export.format")}</label>
+                <select
+                  id={formatId}
+                  value={format}
+                  disabled={busy}
+                  className="mint-field min-w-36"
+                  onChange={(event) => setFormat(event.target.value)}
+                >
+                  <option disabled={!path} value="html">
+                    HTML
                   </option>
-                )}
-                {[...formats].map(([key, codec]) => (
-                  <option disabled={!path} key={key} value={key}>
-                    {codec.label}
+                  <option disabled={!path} value="pdf">
+                    PDF
                   </option>
+                  <option disabled={!path} value="docx">
+                    DOCX
+                  </option>
+                  {unavailable && (
+                    <option value={format} disabled>
+                      {t("export.plugin.unavailable")}
+                    </option>
+                  )}
+                  {[...formats].map(([key, codec]) => (
+                    <option disabled={!path} key={key} value={key}>
+                      {codec.label}
+                    </option>
+                  ))}
+                  {importers.map(({ manifest }) => (
+                    <option key={manifest.id} value={`import:${manifest.id}`}>
+                      {pluginName(manifest, t)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            {(format === "html" || format === "pdf") && (
+              <>
+                <div className={rowClass}>
+                  <label htmlFor={themeId}>{t("settings.theme")}</label>
+                  <select
+                    id={themeId}
+                    value={choice.theme}
+                    onChange={(e) => setOptions({ ...options, theme: e.target.value })}
+                    className="mint-field min-w-36"
+                  >
+                    <ThemeOptions customThemes={themes} />
+                  </select>
+                </div>
+                <div className={rowClass}>
+                  <label htmlFor={appearanceId}>{t("settings.appearance")}</label>
+                  <select
+                    id={appearanceId}
+                    value={choice.appearance}
+                    onChange={(e) =>
+                      setAppearances({
+                        ...appearances,
+                        [format]: e.target.value === "dark" ? "dark" : "light",
+                      })
+                    }
+                    className="mint-field min-w-36"
+                  >
+                    <option value="light">{t("settings.appearance.light")}</option>
+                    <option value="dark">{t("settings.appearance.dark")}</option>
+                  </select>
+                </div>
+              </>
+            )}
+            {format === "html" && (
+              <div className={rowClass}>
+                <label htmlFor={imagesId}>{t("export.html.embedImages")}</label>
+                <input
+                  id={imagesId}
+                  type="checkbox"
+                  checked={choice.embedImages}
+                  onChange={(e) => setOptions({ ...options, embedImages: e.target.checked })}
+                  className="mint-switch"
+                />
+              </div>
+            )}
+            {format === "pdf" && (
+              <div className="flex min-h-11 flex-wrap items-center gap-x-4 gap-y-2 py-2">
+                <label className="flex items-center gap-2">
+                  {t("export.pdf.paper")}{" "}
+                  <select
+                    className="mint-field"
+                    value={layout.paper}
+                    onChange={(event) =>
+                      setLayout({ ...layout, paper: event.target.value as PageLayout["paper"] })
+                    }
+                  >
+                    {["A4", "A5", "Letter"].map((size) => (
+                      <option key={size}>{size}</option>
+                    ))}
+                  </select>
+                </label>
+                {(["margin", "font"] as const).map((key) => (
+                  <label key={key} className="flex items-center gap-2">
+                    {t(key === "margin" ? "export.pdf.margins" : "export.pdf.font")}{" "}
+                    <input
+                      type="number"
+                      className="mint-field w-16"
+                      value={Number.isFinite(layout[key]) ? layout[key] : ""}
+                      min={key === "margin" ? 0 : 6}
+                      max={key === "margin" ? 50 : 48}
+                      onChange={(event) =>
+                        setLayout({ ...layout, [key]: event.target.valueAsNumber })
+                      }
+                    />
+                  </label>
                 ))}
-                {importers.map(({ manifest }) => (
-                  <option key={manifest.id} value={`import:${manifest.id}`}>
-                    {pluginName(manifest, t)}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
+              </div>
+            )}
+          </div>
           {importing && (
             <NotionImport
               key={format}
@@ -303,83 +377,8 @@ export function ExportDialog({
               }}
             />
           )}
-          {(format === "html" || format === "pdf") && (
-            <>
-              <div className="flex items-center justify-between gap-4">
-                <label htmlFor={themeId}>{t("settings.theme")}</label>
-                <select
-                  id={themeId}
-                  value={choice.theme}
-                  onChange={(e) => setOptions({ ...options, theme: e.target.value })}
-                  className={fieldClass}
-                >
-                  <ThemeOptions customThemes={themes} />
-                </select>
-              </div>
-              <div className="flex items-center justify-between gap-4">
-                <label htmlFor={appearanceId}>{t("settings.appearance")}</label>
-                <select
-                  id={appearanceId}
-                  value={choice.appearance}
-                  onChange={(e) =>
-                    setAppearances({
-                      ...appearances,
-                      [format]: e.target.value === "dark" ? "dark" : "light",
-                    })
-                  }
-                  className={fieldClass}
-                >
-                  <option value="light">{t("settings.appearance.light")}</option>
-                  <option value="dark">{t("settings.appearance.dark")}</option>
-                </select>
-              </div>
-            </>
-          )}
-          {format === "html" && (
-            <div className="flex items-center justify-between gap-4">
-              <label htmlFor={imagesId}>{t("export.html.embedImages")}</label>
-              <input
-                id={imagesId}
-                type="checkbox"
-                checked={choice.embedImages}
-                onChange={(e) => setOptions({ ...options, embedImages: e.target.checked })}
-                className="size-4 accent-(--mint-accent)"
-              />
-            </div>
-          )}
           {format === "pdf" && (
             <>
-              <div className="flex flex-wrap gap-3">
-                <label>
-                  {t("export.pdf.paper")}{" "}
-                  <select
-                    className={fieldClass}
-                    value={layout.paper}
-                    onChange={(event) =>
-                      setLayout({ ...layout, paper: event.target.value as PageLayout["paper"] })
-                    }
-                  >
-                    {["A4", "A5", "Letter"].map((size) => (
-                      <option key={size}>{size}</option>
-                    ))}
-                  </select>
-                </label>
-                {(["margin", "font"] as const).map((key) => (
-                  <label key={key}>
-                    {t(key === "margin" ? "export.pdf.margins" : "export.pdf.font")}{" "}
-                    <input
-                      type="number"
-                      className={`${fieldClass} w-16`}
-                      value={Number.isFinite(layout[key]) ? layout[key] : ""}
-                      min={key === "margin" ? 0 : 6}
-                      max={key === "margin" ? 50 : 48}
-                      onChange={(event) =>
-                        setLayout({ ...layout, [key]: event.target.valueAsNumber })
-                      }
-                    />
-                  </label>
-                ))}
-              </div>
               {source &&
                 source.request === request &&
                 Number.isFinite(layout.margin) &&
@@ -391,7 +390,7 @@ export function ExportDialog({
                     key={layoutKey}
                     title={t("export.pdf.preview")}
                     src="/pdf-preview.html"
-                    className="h-[36vh] w-full rounded-md border border-(--mint-border)"
+                    className="h-[36vh] w-full rounded-(--mint-radius-m) border border-(--mint-line)"
                     onLoad={async (event) => {
                       const frame = event.currentTarget;
                       try {
@@ -406,31 +405,31 @@ export function ExportDialog({
                     }}
                   />
                 )}
-              {ready && <output>{t("export.pdf.pages", { count: String(preview.count) })}</output>}
-              {!platform.savesPdfDirectly && (
-                <p className="text-(--mint-muted)">{t("export.pdf.hint")}</p>
+              {ready && (
+                <output className="mint-hint">
+                  {t("export.pdf.pages", { count: String(preview.count) })}
+                </output>
               )}
+              {!platform.savesPdfDirectly && <p className="mint-hint">{t("export.pdf.hint")}</p>}
             </>
           )}
           {error && !importing && (
-            <p
-              role="alert"
-              className="rounded-md bg-(--mint-error-bg) px-3 py-2 text-(--mint-error-fg)"
-            >
+            <p role="alert" className="mint-notice mint-notice-error">
               {error}
             </p>
           )}
         </div>
-        <div className="flex justify-end gap-2 border-t border-(--mint-border) px-5 py-3">
-          <button type="button" disabled={busy} onClick={close} className={buttonClass}>
+        <div className="flex justify-end gap-2 px-5 pt-1 pb-4">
+          <button type="button" disabled={busy} onClick={close} className="mint-btn">
             {t("export.html.cancel")}
           </button>
           {!importing && (
             <button
               type="submit"
               disabled={busy || unavailable || (format === "pdf" && !ready)}
-              className={`${buttonClass} border-(--mint-accent) font-medium`}
+              className="mint-btn mint-btn-primary"
             >
+              {busy && <span className="mint-spinner" />}
               {t(
                 busy
                   ? "export.html.exporting"

@@ -79,6 +79,7 @@ import { TabBar } from "./tabs/TabBar.tsx";
 import { tabName } from "./tabs/tab-name.ts";
 import { createTabStore, type Pane, type TabError, type TabStore } from "./tabs/tab-store.ts";
 import { ThemeIssue } from "./theme/ThemeIssue.tsx";
+import { Icon } from "./ui/Icon.tsx";
 import { UpdateNotice, useUpdates } from "./updates/updates.tsx";
 import type { ToolbarPosition } from "./window/FormattingToolbar.tsx";
 import { askRestore, askSavePath, askUnsaved } from "./window/questions.ts";
@@ -701,16 +702,13 @@ function Window({ platform, store, recovery, onEdited }: WindowProps) {
       <SettingsIssues />
       <ThemeIssue />
       {annotationError && (
-        <div
-          role="alert"
-          className="border-b border-(--mint-border) bg-(--mint-error-bg) px-4 py-2 text-sm text-(--mint-error-fg)"
-        >
+        <div role="alert" className="mint-notice mint-notice-error mint-notice-bar">
           {t("annotations.storageError", annotationError)}
         </div>
       )}
       {undoMove && (
         <button
-          className="self-end px-3 py-1 text-sm underline"
+          className="mint-btn mint-btn-sm mx-3 my-1 self-end"
           type="button"
           onClick={() => void performMove(undoMove, true)}
         >
@@ -728,10 +726,7 @@ function Window({ platform, store, recovery, onEdited }: WindowProps) {
         />
       )}
       {(shellError || error) && (
-        <div
-          role="alert"
-          className="border-b border-(--mint-border) bg-(--mint-error-bg) px-4 py-2 text-sm text-(--mint-error-fg)"
-        >
+        <div role="alert" className="mint-notice mint-notice-error mint-notice-bar">
           {shellError ?? (error && errorMessage(t, error))}
         </div>
       )}
@@ -814,7 +809,7 @@ function Window({ platform, store, recovery, onEdited }: WindowProps) {
                 className={
                   selected.reference === null
                     ? "grid"
-                    : "grid grid-cols-2 divide-x divide-(--mint-border)"
+                    : "grid grid-cols-2 divide-x divide-(--mint-line)"
                 }
               >
                 <div className="flex min-w-0">
@@ -904,9 +899,10 @@ function Window({ platform, store, recovery, onEdited }: WindowProps) {
                     ) : activeId === tab.id && tab.path === null && !tab.dirty ? (
                       <button
                         type="button"
-                        className="self-start px-4 py-2 text-sm text-(--mint-accent) underline focus-visible:outline-2"
+                        className="mint-btn mint-btn-sm mint-btn-ghost mx-3 my-1.5 self-start"
                         onClick={() => run.current("file.draftWithAi")}
                       >
+                        <Icon name="sparkle" size={14} />
                         {t("command.file.draftWithAi")}
                       </button>
                     ) : null

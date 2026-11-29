@@ -1,6 +1,7 @@
 import { type FormEvent, useEffect, useId, useState } from "react";
 import { type MessageKey, useT } from "../i18n/index.ts";
 import type { Platform } from "../platform/platform.ts";
+import { Icon } from "../ui/Icon.tsx";
 import { ConnectionSection } from "./ConnectionSection.tsx";
 import { modelEndpoint, modelWritingSender, type SavedModelConnection } from "./model.ts";
 import { replacementFromReply } from "./writing-sender.ts";
@@ -30,11 +31,7 @@ const retentionPolicies: Readonly<
   },
 };
 
-const fieldClass =
-  "w-full rounded-md border border-(--mint-border) bg-(--mint-bg) px-2 py-1 focus-visible:outline-2 focus-visible:outline-(--mint-accent)";
-const buttonClass =
-  "rounded-md border border-(--mint-border) px-3 py-1 hover:bg-(--mint-hover) focus-visible:outline-2 focus-visible:outline-(--mint-accent) disabled:opacity-50";
-
+const labelClass = "flex min-w-0 flex-col gap-1";
 export function useModelConnections(platform: Platform) {
   const [connections, setConnections] = useState<readonly SavedModelConnection[] | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -74,9 +71,9 @@ export function ModelConnections({
 }) {
   const t = useT();
   return (
-    <ConnectionSection title={t("models.title")}>
+    <ConnectionSection title={t("models.title")} icon="plug">
       {loadFailed && (
-        <p role="alert" className="px-3">
+        <p role="alert" className="mint-notice mint-notice-error mb-3">
           {t("models.error.connections")}
         </p>
       )}
@@ -85,15 +82,21 @@ export function ModelConnections({
         <section
           key={connection.id}
           aria-label={connection.name}
-          className="space-y-2 border-t border-(--mint-border) pt-3"
+          className="mt-3.5 flex flex-col gap-2.5 border-t border-(--mint-line) pt-3.5"
         >
-          <div className="px-3 text-sm wrap-anywhere">
-            <h3 className="font-medium">{connection.name}</h3>
-            <p>{connection.address}</p>
-            {connection.keySuffix !== null && <p>••••{connection.keySuffix}</p>}
-            <p className="text-xs text-(--mint-muted)">
+          <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 wrap-anywhere">
+            <h3 className="text-[13px] font-medium">{connection.name}</h3>
+            <p className="mint-badge self-center">
               {t(connection.lifetime === "session" ? "models.session" : "models.remembered")}
             </p>
+            <p className="mint-hint w-full font-(family-name:--mint-font-code) text-[11.5px]">
+              {connection.address}
+            </p>
+            {connection.keySuffix !== null && (
+              <p className="mint-hint font-(family-name:--mint-font-code) text-[11.5px]">
+                ••••{connection.keySuffix}
+              </p>
+            )}
           </div>
           <ModelTrial
             platform={platform}
@@ -222,14 +225,14 @@ function ModelTrial({
   }
 
   return (
-    <form onSubmit={submit} className="space-y-3 px-3 pb-3 text-sm">
-      <fieldset disabled={activity !== null} className="space-y-3">
+    <form onSubmit={submit} className="flex min-w-0 flex-col gap-3 text-[13px]">
+      <fieldset disabled={activity !== null} className="flex min-w-0 flex-col gap-3">
         {!connection && (
           <>
-            <label className="block">
-              {t("models.service")}
+            <label className={labelClass}>
+              <span className="mint-label">{t("models.service")}</span>
               <select
-                className={fieldClass}
+                className="mint-field w-full"
                 value={preset}
                 onChange={(event) => {
                   const selected = event.target.value as Preset;
@@ -248,73 +251,84 @@ function ModelTrial({
                 ))}
               </select>
             </label>
-            <label className="block">
-              {t("models.address")}
-              <input
-                type="url"
-                aria-describedby={addressHintId}
-                aria-invalid={Boolean(address && !endpoint)}
-                className={fieldClass}
-                autoComplete="off"
-                spellCheck={false}
-                value={address}
-                onChange={(event) => {
-                  setAddress(event.target.value);
-                  setApiKey("");
-                  setTrialClearedKey(false);
-                  clearResult();
-                }}
-              />
-            </label>
-            <p id={addressHintId} className="text-xs text-(--mint-muted)">
-              {t(address && !endpoint ? "models.error.address" : "models.addressHint")}
-            </p>
-            <label className="block">
-              {t("models.model")}
-              <input
-                className={fieldClass}
-                autoComplete="off"
-                spellCheck={false}
-                value={model}
-                onChange={(event) => {
-                  setModel(event.target.value);
-                  clearResult();
-                }}
-              />
-            </label>
-            <label className="block">
-              {t("models.key")}
-              <input
-                type="password"
-                className={fieldClass}
-                autoComplete="off"
-                aria-describedby={keyHintId}
-                value={apiKey}
-                onChange={(event) => setApiKey(event.target.value)}
-              />
-            </label>
-            <p id={keyHintId} className="text-xs text-(--mint-muted)">
-              {t(needsKeyToSave ? "models.reenterKey" : "models.keyHint")}
-            </p>
-            <label className="block">
-              {t("models.name")}
-              <input
-                className={fieldClass}
-                autoComplete="off"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-              />
-            </label>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="flex min-w-0 flex-col gap-1">
+                <label className={labelClass}>
+                  <span className="mint-label">{t("models.address")}</span>
+                  <input
+                    type="url"
+                    aria-describedby={addressHintId}
+                    aria-invalid={Boolean(address && !endpoint)}
+                    className="mint-field w-full"
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={address}
+                    onChange={(event) => {
+                      setAddress(event.target.value);
+                      setApiKey("");
+                      setTrialClearedKey(false);
+                      clearResult();
+                    }}
+                  />
+                </label>
+                <p id={addressHintId} className="mint-hint">
+                  {t(address && !endpoint ? "models.error.address" : "models.addressHint")}
+                </p>
+              </div>
+              <label className={labelClass}>
+                <span className="mint-label">{t("models.model")}</span>
+                <input
+                  className="mint-field w-full"
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={model}
+                  onChange={(event) => {
+                    setModel(event.target.value);
+                    clearResult();
+                  }}
+                />
+              </label>
+              <div className="flex min-w-0 flex-col gap-1">
+                <label className={labelClass}>
+                  <span className="mint-label">{t("models.key")}</span>
+                  <input
+                    type="password"
+                    className="mint-field w-full"
+                    autoComplete="off"
+                    aria-describedby={keyHintId}
+                    value={apiKey}
+                    onChange={(event) => setApiKey(event.target.value)}
+                  />
+                </label>
+                <p id={keyHintId} className="mint-hint">
+                  {t(needsKeyToSave ? "models.reenterKey" : "models.keyHint")}
+                </p>
+              </div>
+              <label className={labelClass}>
+                <span className="mint-label">{t("models.name")}</span>
+                <input
+                  className="mint-field w-full"
+                  autoComplete="off"
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                />
+              </label>
+            </div>
           </>
         )}
-        <label className="block">
-          {t("models.prompt")}
-          <textarea readOnly rows={3} className={fieldClass} value={sample} />
+        <label className={labelClass}>
+          <span className="mint-label">{t("models.prompt")}</span>
+          <textarea
+            readOnly
+            rows={connection ? 2 : 3}
+            className={`mint-field w-full mint-scroll`}
+            value={sample}
+          />
         </label>
-        <label className="flex items-center gap-2">
+        <label className="flex items-center gap-2 self-start">
           <input
             type="checkbox"
-            className="accent-(--mint-accent)"
+            className="mint-check"
             checked={stream}
             onChange={(event) => {
               setStream(event.target.checked);
@@ -325,30 +339,36 @@ function ModelTrial({
         </label>
         {endpoint && (
           <>
-            <p className="wrap-anywhere text-xs text-(--mint-muted)">
-              {t("models.recipient", { endpoint })}
-            </p>
-            <details className="space-y-1 text-xs text-(--mint-muted)">
+            <p className="mint-hint">{t("models.recipient", { endpoint })}</p>
+            <details className="mint-disclosure">
               <summary>{t("models.retention")}</summary>
-              <p>{t(retention?.message ?? "models.retention.custom")}</p>
-              {retention && (
-                <button
-                  type="button"
-                  className="underline"
-                  onClick={() => void platform.openExternal(retention.url)}
-                >
-                  {t("models.retention.policy")}
-                </button>
-              )}
+              <div className="flex flex-col items-start gap-1 ps-4.5">
+                <p className="mint-hint">{t(retention?.message ?? "models.retention.custom")}</p>
+                {retention && (
+                  <button
+                    type="button"
+                    className="mint-link inline-flex items-center gap-1"
+                    onClick={() => void platform.openExternal(retention.url)}
+                  >
+                    {t("models.retention.policy")}
+                    <Icon name="external" size={12} />
+                  </button>
+                )}
+              </div>
             </details>
           </>
         )}
-        <div className="flex flex-wrap gap-2">
-          <button type="submit" disabled={!canRun} className={buttonClass}>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="submit"
+            disabled={!canRun}
+            className={connection ? "mint-btn" : "mint-btn mint-btn-primary"}
+          >
+            {activity === "sample" && <span className="mint-spinner" />}
             {t(activity === "sample" ? "models.running" : "models.run")}
           </button>
           {connection ? (
-            <button type="button" onClick={disconnect} className={buttonClass}>
+            <button type="button" onClick={disconnect} className="mint-btn mint-btn-danger ms-auto">
               {t("models.disconnect")}
             </button>
           ) : (
@@ -357,7 +377,7 @@ function ModelTrial({
                 type="button"
                 disabled={!canSave}
                 onClick={() => save("persistent")}
-                className={buttonClass}
+                className="mint-btn"
               >
                 {t("models.remember")}
               </button>
@@ -365,7 +385,7 @@ function ModelTrial({
                 type="button"
                 disabled={!canSave}
                 onClick={() => save("session")}
-                className={buttonClass}
+                className="mint-btn"
               >
                 {t("models.session")}
               </button>
@@ -373,31 +393,44 @@ function ModelTrial({
           )}
         </div>
       </fieldset>
-      {error && <p role="alert">{error}</p>}
-      <div aria-live="polite" aria-busy={activity === "sample"} hidden={!result && !partial}>
-        <p>{t(error ? "models.partial" : "models.reply")}</p>
-        <p className="whitespace-pre-wrap wrap-anywhere rounded-md bg-(--mint-hover) p-2">
-          {result?.text ?? partial}
+      {error && (
+        <p role="alert" className="mint-notice mint-notice-error">
+          {error}
         </p>
+      )}
+      <div
+        aria-live="polite"
+        aria-busy={activity === "sample"}
+        hidden={!result && !partial}
+        className="mint-panel"
+      >
+        <p className="mint-label mb-1">{t(error ? "models.partial" : "models.reply")}</p>
+        <p className="mint-prose mint-scroll max-h-48 overflow-auto">{result?.text ?? partial}</p>
       </div>
-      <ul aria-label={t("models.capabilities")} className="space-y-1 text-xs text-(--mint-muted)">
-        <li>
+      <ul aria-label={t("models.capabilities")} className="flex flex-wrap gap-1.5">
+        <li className={badge(!!result)}>
           {t("models.conversation", { state: t(result ? "models.verified" : "models.unverified") })}
         </li>
-        <li>
+        <li className={badge(!!result?.streamed)}>
           {t("models.streaming", {
             state: t(result?.streamed ? "models.verified" : "models.unverified"),
           })}
         </li>
-        <li>
+        <li className={badge(!!result?.proposedEdit)}>
           {t("models.proposedEdit", {
             state: t(result?.proposedEdit ? "models.verified" : "models.unverified"),
           })}
         </li>
-        <li>{t("models.multiFile", { state: t("models.unavailable") })}</li>
+        <li className={badge(false)}>
+          {t("models.multiFile", { state: t("models.unavailable") })}
+        </li>
       </ul>
     </form>
   );
+}
+
+function badge(verified: boolean) {
+  return verified ? "mint-badge mint-badge-success" : "mint-badge";
 }
 
 function failureMessage(error: unknown): MessageKey {

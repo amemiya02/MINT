@@ -82,25 +82,21 @@ export function LinkPreview({
     <dialog
       {...props}
       aria-label={t("preview.title")}
-      className="m-auto w-[min(38rem,calc(100%-2rem))] rounded-lg border border-(--mint-border) bg-(--mint-bg) text-(--mint-fg) shadow-xl backdrop:bg-black/20"
+      className="mint-dialog m-auto w-[min(38rem,calc(100%-2rem))] overflow-hidden p-0"
     >
-      <header className="flex items-center justify-between gap-4 border-b border-(--mint-border) px-4 py-2">
+      <header className="flex items-center justify-between gap-4 border-b border-(--mint-line) py-2 ps-4 pe-2.5 text-[13px] font-medium">
         <span className="truncate" title={name}>
           {label}
           {link.fragment && `#${link.fragment}`}
         </span>
         <div className="flex shrink-0 gap-1">
-          <button
-            type="button"
-            className="rounded px-2 py-1 hover:bg-(--mint-hover) focus-visible:outline-2 focus-visible:outline-(--mint-accent)"
-            onClick={close}
-          >
+          <button type="button" className="mint-btn mint-btn-ghost mint-btn-sm" onClick={close}>
             {t("preview.close")}
           </button>
           <button
             type="button"
             disabled={!ready}
-            className="rounded px-2 py-1 hover:bg-(--mint-hover) focus-visible:outline-2 focus-visible:outline-(--mint-accent) disabled:opacity-50"
+            className="mint-btn mint-btn-sm"
             onClick={() => {
               if (!ready) return;
               close();
@@ -117,8 +113,16 @@ export function LinkPreview({
         tabIndex={0}
         className="max-h-[60vh] overflow-auto px-5 py-4 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--mint-accent)"
       >
-        {!status && <p role="status">{t("preview.loading")}</p>}
-        {status && "error" in status && <p role="alert">{status.error}</p>}
+        {!status && (
+          <p role="status" className="mint-working">
+            {t("preview.loading")}
+          </p>
+        )}
+        {status && "error" in status && (
+          <p role="alert" className="mint-notice mint-notice-error">
+            {status.error}
+          </p>
+        )}
         <article hidden={!ready} ref={article} className="mint-document mint-link-preview" />
       </section>
     </dialog>

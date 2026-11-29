@@ -38,23 +38,23 @@ export function DocumentDiff({
     return { lines, ranges: restoreRanges(lines) };
   }, [before, after, editable]);
   return (
-    <pre className="min-h-0 flex-1 overflow-auto px-5 py-3 font-(family-name:--mint-font-editor) text-sm leading-relaxed">
+    <pre className="mint-scroll min-h-0 flex-1 overflow-auto px-5 py-3 font-(family-name:--mint-font-editor)">
       {lines.map((line, i) => {
         const text = line.text.replace(/[\r\n]+$/, "");
         const range = ranges?.get(i);
         return (
           <Fragment key={String(i)}>
             {line.kind === "removed" ? (
-              <del className="block bg-(--mint-diff-removed-bg) no-underline">{`- ${text}`}</del>
+              <del className="mint-diff-side mint-diff-removed block rounded-none py-0 no-underline">{`- ${text}`}</del>
             ) : line.kind === "added" ? (
-              <ins className="block bg-(--mint-diff-added-bg) no-underline">{`+ ${text}`}</ins>
+              <ins className="mint-diff-side mint-diff-added block rounded-none py-0 no-underline">{`+ ${text}`}</ins>
             ) : (
-              <span className="block">{`  ${text}`}</span>
+              <span className="mint-diff-side block py-0">{`  ${text}`}</span>
             )}
             {range && (
               <button
                 type="button"
-                className="my-1 block rounded border px-2"
+                className="mint-btn mint-btn-sm my-1 flex w-fit font-(family-name:--mint-font-ui)"
                 onClick={() =>
                   onRestore?.(after.slice(0, range.from) + range.original + after.slice(range.to))
                 }

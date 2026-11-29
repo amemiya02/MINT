@@ -29,10 +29,10 @@ export function MoveDialog({
     <dialog
       {...props}
       aria-label={t("move.preview")}
-      className="m-auto w-[min(42rem,95vw)] max-h-[85vh] overflow-auto rounded-lg border border-(--mint-border) bg-(--mint-bg) p-5 text-(--mint-fg) shadow-xl backdrop:bg-black/30"
+      className="mint-dialog mint-scroll m-auto max-h-[85vh] w-[min(42rem,95vw)] overflow-auto p-5"
     >
-      <h2 className="text-lg font-medium">{t("move.preview")}</h2>
-      <ul className="my-4 space-y-2 text-sm">
+      <h2 className="mint-dialog-title">{t("move.preview")}</h2>
+      <ul className="my-4 space-y-3 text-[13px]">
         {preview.documents.flatMap(({ path, references }) =>
           references.map((reference) => {
             const { ref, options } = reference;
@@ -40,14 +40,14 @@ export function MoveDialog({
             const option = selectedOption(reference, choices);
             return (
               <li key={JSON.stringify([path, ref.from])}>
-                <strong>{location}</strong>
-                <div>{ref.context}</div>
+                <strong className="font-medium">{location}</strong>
+                <div className="mint-hint">{ref.context}</div>
                 {options.length > 1 && (
-                  <label className="flex gap-2 items-center">
+                  <label className="mint-label mt-1 flex items-center gap-2">
                     {t("move.target")}
                     <select
                       aria-label={`${t("move.target")} · ${location}`}
-                      className="border border-(--mint-border) bg-(--mint-bg)"
+                      className="mint-field min-w-0 flex-1"
                       value={option?.path ?? ""}
                       onChange={(event) => {
                         const path = event.currentTarget.value;
@@ -65,27 +65,31 @@ export function MoveDialog({
                 )}
                 {option &&
                   (option.unavailable ? (
-                    <p>{t("move.unavailable")}</p>
+                    <p className="mint-hint text-(--mint-error-fg)">{t("move.unavailable")}</p>
                   ) : option.replacement === null ? (
-                    <p>{t("move.keep")}</p>
+                    <p className="mint-hint">{t("move.keep")}</p>
                   ) : (
-                    <code>→ {option.replacement}</code>
+                    <code className="text-xs break-all">→ {option.replacement}</code>
                   ))}
               </li>
             );
           }),
         )}
       </ul>
-      <div className="flex flex-wrap justify-end gap-4">
-        <button type="button" onClick={close}>
+      <div className="flex flex-wrap justify-end gap-2">
+        <button type="button" className="mint-btn mint-btn-ghost" onClick={close}>
           {t("unsaved.cancel")}
         </button>
-        <button type="button" onClick={() => onChoose([preview.moveOnly], false)}>
+        <button
+          type="button"
+          className="mint-btn"
+          onClick={() => onChoose([preview.moveOnly], false)}
+        >
           {t("move.only")}
         </button>
         <button
           type="button"
-          className="disabled:opacity-50"
+          className="mint-btn mint-btn-primary"
           disabled={!ready}
           onClick={() => onChoose(moveEdits(preview, choices), true)}
         >

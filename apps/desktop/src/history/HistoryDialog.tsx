@@ -92,20 +92,20 @@ export function HistoryDialog({ path, platform, editor, onClose }: Props) {
     <dialog
       {...props}
       aria-label={t("command.file.history")}
-      className="m-auto w-[min(42rem,95vw)] max-h-[85vh] overflow-auto rounded-lg border border-(--mint-border) bg-(--mint-bg) p-5 text-(--mint-fg) shadow-xl backdrop:bg-black/30"
+      className="mint-dialog mint-scroll m-auto max-h-[85vh] w-[min(42rem,95vw)] overflow-auto p-5"
     >
-      <h2 className="text-lg font-medium">
+      <h2 className="mint-dialog-title">
         {t("command.file.history")} · {baseName(path)}
       </h2>
-      {versions?.length === 0 && <p>{t("history.empty")}</p>}
+      {versions?.length === 0 && <p className="mint-hint mt-3">{t("history.empty")}</p>}
       {!!versions?.length && (
         <div className="my-4 flex flex-wrap gap-4">
           {(["from", "to"] as const).map((side) => (
-            <label key={side} className="flex flex-col gap-1 text-sm">
+            <label key={side} className="mint-label flex flex-col gap-1">
               {t(side === "from" ? "history.from" : "history.to")}
               <select
                 disabled={saving}
-                className="rounded border border-(--mint-border) bg-(--mint-bg) p-1"
+                className="mint-field"
                 value={side === "from" ? from : to}
                 onChange={(e) => (side === "from" ? setFrom : setTo)(Number(e.target.value))}
               >
@@ -123,25 +123,27 @@ export function HistoryDialog({ path, platform, editor, onClose }: Props) {
           ))}
         </div>
       )}
-      {error && <p role="alert">{error}</p>}
-      {result && <DocumentDiff {...result} onRestore={to || saving ? undefined : applyRestore} />}
-      {result && !to && result.before !== result.after && (
-        <button
-          type="button"
-          className="mt-4 mr-2 rounded border border-(--mint-border) px-3 py-1"
-          disabled={saving}
-          onClick={() => void restoreVersion()}
-        >
-          {t("history.restoreVersion")}
-        </button>
+      {error && (
+        <p role="alert" className="mint-notice mint-notice-error my-3">
+          {error}
+        </p>
       )}
-      <button
-        type="button"
-        className="mt-4 rounded border border-(--mint-border) px-3 py-1"
-        onClick={close}
-      >
-        {t("history.close")}
-      </button>
+      {result && <DocumentDiff {...result} onRestore={to || saving ? undefined : applyRestore} />}
+      <div className="mt-4 flex flex-wrap gap-2">
+        {result && !to && result.before !== result.after && (
+          <button
+            type="button"
+            className="mint-btn mint-btn-primary"
+            disabled={saving}
+            onClick={() => void restoreVersion()}
+          >
+            {t("history.restoreVersion")}
+          </button>
+        )}
+        <button type="button" className="mint-btn" onClick={close}>
+          {t("history.close")}
+        </button>
+      </div>
     </dialog>
   );
 }

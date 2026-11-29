@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useT } from "../i18n/index.ts";
+import { Icon } from "../ui/Icon.tsx";
 import type { ModelTarget, SendModelMessage } from "./model.ts";
 
 export interface VisionTarget {
@@ -92,19 +93,34 @@ async function checkSample(
 
 export function VisionControl({ check }: { readonly check: VisionCheck }) {
   const t = useT();
-  if (check.status === "verified") return <p role="status">{t("materials.visionVerified")}</p>;
+  if (check.status === "verified")
+    return (
+      <p role="status" className="mint-badge mint-badge-success self-start">
+        <Icon name="check" size={11} />
+        {t("materials.visionVerified")}
+      </p>
+    );
   return (
-    <div className="space-y-1">
-      <button
-        type="button"
-        className="rounded border border-(--mint-border) px-2 py-1 hover:bg-(--mint-hover) disabled:opacity-50"
-        disabled={check.status === "checking"}
-        onClick={check.run}
-      >
-        {t("materials.checkVision")}
-      </button>
-      <p className="text-(--mint-muted)">{t("materials.visionSample")}</p>
-      {check.status && <p role="status">{t(`materials.vision.${check.status}`)}</p>}
+    <div className="flex min-w-0 flex-col items-start gap-1">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+        <button
+          type="button"
+          className="mint-btn mint-btn-sm"
+          disabled={check.status === "checking"}
+          onClick={check.run}
+        >
+          {t("materials.checkVision")}
+        </button>
+        <p className="mint-hint">{t("materials.visionSample")}</p>
+      </div>
+      {check.status && (
+        <p
+          role="status"
+          className={check.status === "checking" ? "mint-working" : "mint-notice mint-notice-warn"}
+        >
+          {t(`materials.vision.${check.status}`)}
+        </p>
+      )}
     </div>
   );
 }

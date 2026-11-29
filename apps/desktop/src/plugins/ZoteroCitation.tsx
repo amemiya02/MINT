@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useT } from "../i18n/index.ts";
 import type { Platform, ZoteroPage } from "../platform/platform.ts";
+import { Icon } from "../ui/Icon.tsx";
 import { useModalDialog } from "../window/useModalDialog.ts";
 import { canCite } from "./host.ts";
 
@@ -11,16 +12,21 @@ interface Props {
   insert(text: string): boolean;
 }
 
-const button = "rounded border border-(--mint-border) px-2 py-1 text-sm hover:bg-(--mint-hover)";
-
 export function ZoteroCitation(props: Props) {
   const t = useT();
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button className={button} type="button" onClick={() => setOpen(true)}>
-        {t("zotero.insert")}
-      </button>
+      <div className="flex border-t border-(--mint-line) px-3 py-1">
+        <button
+          className="mint-btn mint-btn-sm mint-btn-ghost"
+          type="button"
+          onClick={() => setOpen(true)}
+        >
+          <Icon name="book" size={14} />
+          {t("zotero.insert")}
+        </button>
+      </div>
       {open && <Picker {...props} onClose={() => setOpen(false)} />}
     </>
   );
@@ -57,22 +63,24 @@ function Picker({ id, platform, granted, insert, onClose }: Props & { onClose():
     <dialog
       {...props}
       aria-label={t("zotero.insert")}
-      className="m-auto max-h-[75vh] max-w-lg rounded border border-(--mint-border) bg-(--mint-bg) p-4 text-(--mint-fg) backdrop:bg-black/30"
+      className="mint-dialog mint-scroll m-auto max-h-[75vh] w-[min(32rem,calc(100%-2rem))] overflow-auto p-5"
     >
-      <h2 className="mb-2 font-medium">{t("zotero.insert")}</h2>
+      <h2 className="mint-dialog-title mb-3">{t("zotero.insert")}</h2>
       {failure ? (
-        <p role="alert">{t(failure)}</p>
+        <p role="alert" className="mint-notice mint-notice-error">
+          {t(failure)}
+        </p>
       ) : !page ? (
-        <p>{t("zotero.loading")}</p>
+        <p className="mint-working">{t("zotero.loading")}</p>
       ) : (
         <>
-          {page.items.length === 0 && <p>{t("zotero.empty")}</p>}
-          <ul>
+          {page.items.length === 0 && <p className="mint-hint">{t("zotero.empty")}</p>}
+          <ul className="-mx-2 flex flex-col gap-0.5">
             {page.items.map((item) => (
               <li key={item.key}>
                 <button
                   type="button"
-                  className={button}
+                  className="mint-list-item"
                   onClick={() => {
                     if (!canCite(id)) {
                       setError("zotero.denied");
@@ -83,26 +91,37 @@ function Picker({ id, platform, granted, insert, onClose }: Props & { onClose():
                     else setError("zotero.noDraft");
                   }}
                 >
-                  {item.title}
+                  <Icon name="book" size={14} className="shrink-0 text-(--mint-muted)" />
+                  <span className="min-w-0 break-words">{item.title}</span>
                 </button>
               </li>
             ))}
           </ul>
           {start > 0 && (
-            <button className={button} type="button" onClick={() => setStart(start - 50)}>
+            <button
+              className="mint-btn mint-btn-sm mt-3 me-2"
+              type="button"
+              onClick={() => setStart(start - 50)}
+            >
               {t("zotero.previous")}
             </button>
           )}
           {page.next && (
-            <button className={button} type="button" onClick={() => setStart(start + 50)}>
+            <button
+              className="mint-btn mint-btn-sm mt-3"
+              type="button"
+              onClick={() => setStart(start + 50)}
+            >
               {t("zotero.more")}
             </button>
           )}
         </>
       )}
-      <button className={button} type="button" onClick={close}>
-        {t("settings.close")}
-      </button>
+      <div className="mt-4 flex justify-end">
+        <button className="mint-btn" type="button" onClick={close}>
+          {t("settings.close")}
+        </button>
+      </div>
     </dialog>
   );
 }

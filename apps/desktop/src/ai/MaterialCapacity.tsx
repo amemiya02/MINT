@@ -44,7 +44,10 @@ export interface MaterialPlan {
 
 const initialRange: LineRange = { first: "1", last: "" };
 const maxBatches = 100;
-const fieldClass = "rounded border border-(--mint-border) bg-(--mint-bg) p-1";
+const labelled = "grid min-w-0 gap-1";
+// A per-source group inside the panel: a rule above, never a second box.
+const subBlock = "min-w-0 border-t border-(--mint-line) pt-2";
+const warning = "mint-notice mint-notice-warn";
 
 function passageLabel(
   t: ReturnType<typeof useT>,
@@ -295,32 +298,32 @@ export function useMaterialCapacity({
           contexts,
         };
   const controls = (hasMaterial || folderSearch || exceeded) && (
-    <div className="space-y-2">
+    <div className="mint-panel space-y-2 text-[12.5px]">
       {exceeded && (
-        <p role="alert" className="text-xs">
+        <p role="alert" className="mint-notice mint-notice-error">
           {t("materials.capacity.rejected")}
         </p>
       )}
       <details
-        className="space-y-2 rounded border border-(--mint-border) p-2 text-xs"
+        className="mint-disclosure space-y-2"
         open={entries.length > 0 || !!draft || exceeded || undefined}
       >
-        <summary className="cursor-pointer">{t("materials.capacity.title")}</summary>
-        <div className="flex flex-wrap gap-2">
-          <label className="grid gap-1">
-            {t("materials.capacity.limit")}
+        <summary>{t("materials.capacity.title")}</summary>
+        <div className="flex flex-wrap items-end gap-2">
+          <label className={labelled}>
+            <span className="mint-label">{t("materials.capacity.limit")}</span>
             <input
               type="number"
               min={1}
-              className={fieldClass}
+              className="mint-field w-28 tabular-nums"
               value={limitInput}
               onChange={(event) => setLimit(event.target.value)}
             />
           </label>
-          <label className="grid gap-1">
-            {t("materials.capacity.method")}
+          <label className={`${labelled} flex-1 basis-36`}>
+            <span className="mint-label">{t("materials.capacity.method")}</span>
             <select
-              className={fieldClass}
+              className="mint-field w-full"
               value={method}
               onChange={(event) => setMethod(event.target.value as MaterialHandling)}
             >
@@ -337,7 +340,7 @@ export function useMaterialCapacity({
             </select>
           </label>
         </div>
-        <p>{t("materials.capacity.limitHelp")}</p>
+        <p className="mint-hint">{t("materials.capacity.limitHelp")}</p>
         {method === "excerpt" &&
           textSources.map(({ id, revision, material }) => {
             const range = ranges.get(revision ?? id) ?? initialRange;
@@ -345,52 +348,54 @@ export function useMaterialCapacity({
             const updateRange = (next: LineRange) =>
               setRanges((ranges) => new Map(ranges).set(revision ?? id, next));
             return (
-              <fieldset key={id} className="flex flex-wrap gap-2">
-                <legend>
+              <fieldset key={id} className={subBlock}>
+                <legend className="mint-legend mint-legend-sub">
                   {materialLabel(material, t)} ·{" "}
                   {t("materials.capacity.lineCount", { count: String(lineCount) })}
                 </legend>
-                <label className="grid gap-1">
-                  {t("materials.capacity.first")}
-                  <input
-                    type="number"
-                    min={1}
-                    max={lineCount}
-                    className={fieldClass}
-                    value={range.first}
-                    onChange={(event) => updateRange({ ...range, first: event.target.value })}
-                  />
-                </label>
-                <label className="grid gap-1">
-                  {t("materials.capacity.last")}
-                  <input
-                    type="number"
-                    min={1}
-                    max={lineCount}
-                    className={fieldClass}
-                    value={range.last}
-                    onChange={(event) => updateRange({ ...range, last: event.target.value })}
-                  />
-                </label>
+                <div className="flex flex-wrap gap-2">
+                  <label className={labelled}>
+                    <span className="mint-label">{t("materials.capacity.first")}</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={lineCount}
+                      className="mint-field w-20 tabular-nums"
+                      value={range.first}
+                      onChange={(event) => updateRange({ ...range, first: event.target.value })}
+                    />
+                  </label>
+                  <label className={labelled}>
+                    <span className="mint-label">{t("materials.capacity.last")}</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={lineCount}
+                      className="mint-field w-20 tabular-nums"
+                      value={range.last}
+                      onChange={(event) => updateRange({ ...range, last: event.target.value })}
+                    />
+                  </label>
+                </div>
               </fieldset>
             );
           })}
         {method === "summary" && (
           <>
-            <p>{t("materials.capacity.summaryHelp")}</p>
+            <p className="mint-hint">{t("materials.capacity.summaryHelp")}</p>
             {textSources.map(({ id, revision, material }) => (
-              <fieldset key={id}>
-                <legend>
+              <fieldset key={id} className={subBlock}>
+                <legend className="mint-legend mint-legend-sub">
                   {materialLabel(material, t)} ·{" "}
                   {t("materials.capacity.lineCount", {
                     count: String(sourceLines(material.text).length),
                   })}
                 </legend>
-                <label className="grid gap-1">
-                  {t("materials.capacity.summaryInput")}
+                <label className={labelled}>
+                  <span className="mint-label">{t("materials.capacity.summaryInput")}</span>
                   <textarea
                     rows={2}
-                    className={fieldClass}
+                    className="mint-field w-full"
                     value={summaries.get(revision ?? id) ?? ""}
                     onChange={(event) => {
                       const value = event.target.value;
@@ -403,15 +408,25 @@ export function useMaterialCapacity({
           </>
         )}
         {(exceeded || tooLarge) && editing && !sources.length && (
-          <p>{t("materials.capacity.selectionLimit")}</p>
+          <p className={warning}>{t("materials.capacity.selectionLimit")}</p>
         )}
-        {invalidLimit && <p role="status">{t("materials.capacity.invalidLimit")}</p>}
-        {tooLarge && <p role="status">{t("materials.capacity.tooLarge")}</p>}
+        {invalidLimit && (
+          <p role="status" className={warning}>
+            {t("materials.capacity.invalidLimit")}
+          </p>
+        )}
+        {tooLarge && (
+          <p role="status" className={warning}>
+            {t("materials.capacity.tooLarge")}
+          </p>
+        )}
         {!contexts && method === "excerpt" && (
-          <p role="status">{t("materials.capacity.missingExcerpt")}</p>
+          <p role="status" className={warning}>
+            {t("materials.capacity.missingExcerpt")}
+          </p>
         )}
         {method === "batch" && !contexts && (
-          <p role="status">
+          <p role="status" className={warning}>
             {t(editing ? "materials.capacity.batchComment" : "materials.capacity.batchLimit")}
           </p>
         )}
@@ -441,26 +456,29 @@ export function MaterialPlanPreview({
 }) {
   const t = useT();
   return (
-    <section aria-label={t("materials.capacity.plan")} className="space-y-1 wrap-anywhere text-xs">
-      <p>
+    <section
+      aria-label={t("materials.capacity.plan")}
+      className="space-y-1 border-t border-(--mint-line) pt-2 text-[12.5px] wrap-anywhere"
+    >
+      <p className="font-medium">
         {t(`materials.capacity.${plan.method}`)} · {recipient}
       </p>
       {plan.selectedText !== undefined && (
-        <details>
+        <details className="mint-disclosure">
           <summary>
             {t("writing.scope.selection")} ·{" "}
             {t("materials.capacity.lineCount", {
               count: String(sourceLines(plan.selectedText).length),
             })}
           </summary>
-          <pre className="max-h-24 overflow-auto whitespace-pre-wrap">{plan.selectedText}</pre>
+          <pre className="mint-pre mint-scroll max-h-24">{plan.selectedText}</pre>
         </details>
       )}
       {plan.contexts.map((context, batch) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: These entries are in send order.
         <div key={batch}>
           {plan.method === "batch" && (
-            <p className="font-medium">
+            <p className="mint-label pt-1">
               {t("materials.capacity.batchNumber", {
                 number: String(batch + 1),
                 count: String(plan.contexts.length),
@@ -469,7 +487,7 @@ export function MaterialPlanPreview({
           )}
           {contextMaterials(context).map((material, position) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: Named sources may repeat.
-            <details key={position}>
+            <details key={position} className="mint-disclosure">
               <summary>{materialLabel(material, t)}</summary>
               <MaterialPreview material={material} />
             </details>

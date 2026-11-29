@@ -15,7 +15,7 @@ export function SettingsIssues() {
   return (
     <div
       role="alert"
-      className="flex items-start justify-between gap-3 border-b border-(--mint-border) bg-(--mint-error-bg) px-4 py-2 text-sm text-(--mint-error-fg)"
+      className="mint-notice mint-notice-error mint-notice-bar flex items-start justify-between gap-3"
     >
       <ul className="flex flex-col gap-0.5">
         {issues.map((issue) => (
@@ -27,7 +27,7 @@ export function SettingsIssues() {
       <button
         type="button"
         onClick={() => setDismissed(issues)}
-        className="shrink-0 rounded px-2 hover:bg-(--mint-hover) focus-visible:outline-2 focus-visible:outline-(--mint-accent)"
+        className="mint-btn mint-btn-sm -my-0.5 border-current/25 text-current"
       >
         {t("settings.dismiss")}
       </button>

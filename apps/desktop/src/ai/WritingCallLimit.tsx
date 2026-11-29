@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useT } from "../i18n/index.ts";
+import { Icon } from "../ui/Icon.tsx";
 import { materialBytes } from "./MaterialCapacity.tsx";
 import type { WritingRequest } from "./writing-sender.ts";
 
@@ -35,12 +36,9 @@ export function WritingCallPlan({
   const t = useT();
   const bytes = requests.reduce((total, request) => total + materialBytes(request), 0);
   return (
-    <fieldset
-      disabled={disabled}
-      className="space-y-1 rounded border border-(--mint-border) p-2 text-xs"
-    >
+    <fieldset disabled={disabled} className="mint-fieldset space-y-1 text-[12.5px]">
       <legend>{t("writing.calls.plan")}</legend>
-      <p className="wrap-anywhere">{recipient}</p>
+      <p className="font-medium wrap-anywhere">{recipient}</p>
       {folderFileCount !== undefined && (
         <p>
           {t(folderFileCount === 1 ? "writing.calls.folderOne" : "writing.calls.folderFiles", {
@@ -57,26 +55,30 @@ export function WritingCallPlan({
         })}
       </p>
       {toolEndpoint && (
-        <p className="wrap-anywhere">{t("writing.calls.tool", { endpoint: toolEndpoint })}</p>
+        <p className="mint-hint">{t("writing.calls.tool", { endpoint: toolEndpoint })}</p>
       )}
       {!fixed && requests.some(({ taskContext }) => !!taskContext) && (
-        <p>{t("writing.calls.materialFollowup")}</p>
+        <p className="mint-hint">{t("writing.calls.materialFollowup")}</p>
       )}
-      <label className="flex flex-wrap items-center gap-2">
-        {t("writing.calls.limit")}
+      <label className="flex flex-wrap items-center justify-between gap-2 border-t border-(--mint-line) pt-2">
+        <span className="mint-label">{t("writing.calls.limit")}</span>
         <input
           type="number"
           min={1}
           step={1}
-          className="w-24 rounded border border-(--mint-border) bg-(--mint-bg) p-1"
+          className="mint-field w-24 tabular-nums"
           value={limit.value}
           placeholder={t("writing.calls.unlimited")}
           aria-invalid={limit.invalid || undefined}
           onChange={(event) => limit.setValue(event.target.value)}
         />
       </label>
-      {limit.invalid && <p role="status">{t("writing.calls.invalid")}</p>}
-      {!fixed && <p>{t("writing.calls.scope")}</p>}
+      {limit.invalid && (
+        <p role="status" className="mint-notice mint-notice-warn">
+          {t("writing.calls.invalid")}
+        </p>
+      )}
+      {!fixed && <p className="mint-hint">{t("writing.calls.scope")}</p>}
     </fieldset>
   );
 }
@@ -99,7 +101,7 @@ export function WritingReportedUsage({ usage }: { readonly usage?: WritingCallUs
   const t = useT();
   if (!usage) return null;
   return (
-    <p className="text-xs">
+    <p className="mint-hint">
       {t(usage.reportedCalls === 1 ? "writing.calls.usageOne" : "writing.calls.usage", {
         tokens: usage.totalTokens.toLocaleString(),
         count: String(usage.reportedCalls),
@@ -112,7 +114,7 @@ export function WritingRetryEstimate({ usage }: { readonly usage: WritingCallUsa
   const t = useT();
   if (!usage?.repeatedCalls) return null;
   return (
-    <p className="text-xs">
+    <p className="mint-hint">
       {t(
         usage.repeatedCalls === 1
           ? "writing.calls.retryEstimateOne"
@@ -170,23 +172,29 @@ export function WritingCallPause({
   readonly usage?: WritingCallUsage | null;
 }) {
   const t = useT();
-  const button = "rounded border border-(--mint-border) px-2 py-1 hover:bg-(--mint-hover)";
   return (
-    <fieldset className="space-y-2 rounded border border-(--mint-border) p-2 text-sm">
-      <legend>{t("writing.calls.paused")}</legend>
-      <p role="status">{t("writing.calls.used", { count: String(pause.calls) })}</p>
+    <fieldset className="mint-card space-y-1.5 text-[12.5px]">
+      <legend className="mint-legend">
+        <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-(--mint-notice-bg) text-(--mint-notice-fg)">
+          <Icon name="alert" size={13} />
+        </span>
+        {t("writing.calls.paused")}
+      </legend>
+      <p role="status" className="text-[13px] font-medium">
+        {t("writing.calls.used", { count: String(pause.calls) })}
+      </p>
       <WritingReportedUsage usage={usage} />
       <p className="wrap-anywhere">{t("writing.calls.next", { recipient: pause.recipient })}</p>
-      {pause.completed && (
-        <pre className="max-h-40 overflow-auto whitespace-pre-wrap wrap-anywhere">
-          {pause.completed}
-        </pre>
-      )}
-      <div className="flex flex-wrap gap-2">
-        <button type="button" className={button} onClick={() => pause.decide(true)}>
+      {pause.completed && <pre className="mint-pre mint-scroll max-h-40">{pause.completed}</pre>}
+      <div className="flex flex-wrap gap-2 pt-1.5">
+        <button
+          type="button"
+          className="mint-btn mint-btn-primary"
+          onClick={() => pause.decide(true)}
+        >
           {t("writing.calls.allow")}
         </button>
-        <button type="button" className={button} onClick={() => pause.decide(false)}>
+        <button type="button" className="mint-btn" onClick={() => pause.decide(false)}>
           {t("writing.calls.finish")}
         </button>
       </div>

@@ -5,6 +5,7 @@ import { type Translate, useT } from "../i18n/index.ts";
 import { documentExtensions, lastSeparator } from "../paths.ts";
 import type { FileMatches, FolderSearchQuery, LineMatch, Platform } from "../platform/platform.ts";
 import type { LineRange } from "../tabs/tab-store.ts";
+import { Icon } from "../ui/Icon.tsx";
 
 export interface FolderSearchProps {
   readonly platform: Platform;
@@ -182,13 +183,13 @@ export function FolderSearch(props: FolderSearchProps) {
     <search
       aria-label={t("search.label")}
       onKeyDown={onKeyDown}
-      className="flex h-full w-72 shrink-0 flex-col border-r border-(--mint-border) bg-(--mint-sidebar-bg) text-sm"
+      className="flex h-full w-72 shrink-0 flex-col border-r border-(--mint-line) bg-(--mint-sidebar-bg) text-[13px]"
     >
-      <header className="flex flex-col gap-1.5 border-b border-(--mint-border) px-2 py-1.5">
-        <div className="flex items-center gap-1">
-          <span className="flex-1 truncate text-xs font-semibold">{t("search.label")}</span>
+      <header className="flex flex-col gap-1.5 border-b border-(--mint-line) px-2 pt-1 pb-2">
+        <div className="flex h-6 items-center gap-1 pl-1">
+          <span className="mint-pane-title flex-1 truncate">{t("search.label")}</span>
           <IconButton label={t("search.close")} onClick={onClose}>
-            ×
+            <Icon name="close" size={14} />
           </IconButton>
         </div>
         <input
@@ -201,7 +202,7 @@ export function FolderSearch(props: FolderSearchProps) {
           onChange={(e) => setPattern(e.target.value)}
           spellCheck={false}
           autoComplete="off"
-          className="w-full rounded border border-(--mint-border) bg-(--mint-bg) px-2 py-0.5 text-(--mint-fg) outline-none focus:border-(--mint-accent) aria-invalid:border-(--mint-error-fg)"
+          className="mint-field w-full aria-invalid:border-(--mint-error-fg)"
         />
         <div className="flex items-center gap-1">
           <Toggle
@@ -218,11 +219,14 @@ export function FolderSearch(props: FolderSearchProps) {
             .*
           </Toggle>
         </div>
-        <output aria-live="polite" className="text-xs text-(--mint-muted)">
+        <output
+          aria-live="polite"
+          className={`mint-hint px-1 ${invalid ? "text-(--mint-error-fg)" : ""}`}
+        >
           {notice}
         </output>
       </header>
-      <div ref={results} className="min-h-0 flex-1 overflow-auto py-1">
+      <div ref={results} className="mint-scroll min-h-0 flex-1 overflow-auto py-1.5">
         {names.length > 0 && (
           <ResultGroup label={t("search.names")}>
             {names.map(({ path }) => (
@@ -252,7 +256,7 @@ export function FolderSearch(props: FolderSearchProps) {
                     editor.focus();
                   }}
                 >
-                  <span className="mr-2 text-(--mint-muted)">H{heading.level}</span>
+                  <span className="mr-2 text-xs text-(--mint-muted)">H{heading.level}</span>
                   {heading.text}
                 </button>
               </li>
@@ -275,7 +279,7 @@ export function FolderSearch(props: FolderSearchProps) {
         )}
       </div>
       {status.kind === "done" && status.truncated && (
-        <p className="border-t border-(--mint-border) px-2 py-1.5 text-xs text-(--mint-muted)">
+        <p className="mint-hint border-t border-(--mint-line) px-3 py-1.5">
           {t("search.truncated", { count: maxLines.toLocaleString() })}
         </p>
       )}
@@ -296,8 +300,7 @@ function bodySummary(t: Translate, files: readonly FileMatches[]): string {
   });
 }
 
-const resultClass =
-  "block w-full truncate px-2 py-0.5 text-left text-xs hover:bg-(--mint-hover) focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--mint-accent)";
+const resultClass = "mint-list-item block truncate text-[12.5px] leading-[22px]";
 
 function ResultGroup({
   label,
@@ -310,9 +313,9 @@ function ResultGroup({
 }) {
   return (
     <section aria-label={label} className="pb-2">
-      <h2 className="px-2 text-xs font-semibold text-(--mint-muted)">{label}</h2>
-      {detail && <p className="px-2 text-xs text-(--mint-muted)">{detail}</p>}
-      <ul>{children}</ul>
+      <h2 className="mint-pane-title px-3">{label}</h2>
+      {detail && <p className="mint-hint px-3">{detail}</p>}
+      <ul className="px-1 pt-0.5">{children}</ul>
     </section>
   );
 }
@@ -326,9 +329,14 @@ function FileResults(props: {
   const slash = lastSeparator(label);
   return (
     <li data-file={label.replaceAll("\\", "/")}>
-      <div className="flex items-baseline gap-1.5 px-2 pt-1 text-xs" title={file.path}>
-        <span className="font-semibold">{label.slice(slash + 1)}</span>
-        {slash > 0 && <span className="truncate text-(--mint-muted)">{label.slice(0, slash)}</span>}
+      <div
+        className="flex items-baseline gap-1.5 px-2 pt-1.5 pb-0.5 text-[12.5px]"
+        title={file.path}
+      >
+        <span className="shrink-0 font-medium">{label.slice(slash + 1)}</span>
+        {slash > 0 && (
+          <span className="truncate text-xs text-(--mint-muted)">{label.slice(0, slash)}</span>
+        )}
       </div>
       <ul>
         {file.lines.map((line) => (
@@ -338,7 +346,7 @@ function FileResults(props: {
               onClick={() => line.ranges[0] && onChoose(line, line.ranges[0])}
               className={resultClass}
             >
-              <span className="mr-2 text-(--mint-muted)">{line.line}</span>
+              <span className="mr-2 text-xs text-(--mint-muted) tabular-nums">{line.line}</span>
               <Snippet line={line} />
             </button>
           </li>
@@ -367,7 +375,7 @@ function Snippet({ line }: { readonly line: LineMatch }) {
     const begin = Math.max(from, at);
     if (begin > at) parts.push(text.slice(at, begin));
     parts.push(
-      <mark key={begin} className="rounded-sm bg-(--mint-accent)/25 text-(--mint-fg)">
+      <mark key={begin} className="rounded-sm bg-(--mint-accent-soft) font-medium text-(--mint-fg)">
         {text.slice(begin, to)}
       </mark>,
     );

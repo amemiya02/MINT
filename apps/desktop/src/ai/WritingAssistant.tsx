@@ -15,6 +15,7 @@ import type { Platform } from "../platform/platform.ts";
 import { useDialect } from "../settings/useDialect.ts";
 import { useSettings } from "../settings/useSettings.ts";
 import { useTabStore } from "../tabs/context.ts";
+import { Icon } from "../ui/Icon.tsx";
 import { useModalDialog } from "../window/useModalDialog.ts";
 import { FocusedWritingReview, type ReviewEntry } from "./FocusedWritingReview.tsx";
 import { FolderWritingReview } from "./FolderWritingReview.tsx";
@@ -131,10 +132,11 @@ import {
   writingTaskWrites,
 } from "./writing-tasks.ts";
 
-const buttonClass =
-  "rounded-md border border-(--mint-border) bg-(--mint-bg) px-2 py-1 hover:bg-(--mint-hover) focus-visible:outline-2 focus-visible:outline-(--mint-accent) disabled:opacity-50";
-const fieldClass =
-  "min-w-0 rounded-md border border-(--mint-border) bg-(--mint-bg) px-2 py-1 focus-visible:outline-2 focus-visible:outline-(--mint-accent)";
+const quietButton = "mint-btn mint-btn-ghost mint-btn-sm";
+const quotedText =
+  "mint-scroll overflow-auto whitespace-pre-wrap wrap-anywhere [font-family:inherit]";
+const authorBubble =
+  "ms-auto w-fit max-w-[92%] rounded-(--mint-radius-m) bg-(--mint-accent-soft) px-2.5 wrap-anywhere";
 
 const scopes = ["selection", "document", "instruction"] as const;
 type Scope = (typeof scopes)[number] | "folder";
@@ -443,23 +445,25 @@ export function WritingAssistant({
     >
       <div className="min-h-0 min-w-0">{children}</div>
       {!placement && active && (hasSelection || origin || hasSavedTasks) && (
-        <div className="absolute right-4 bottom-4 z-10 flex max-w-[calc(100%-2rem)] flex-wrap justify-end gap-2">
+        <div className="mint-popover absolute right-4 bottom-4 z-10 flex max-w-[calc(100%-2rem)] flex-wrap items-center justify-end gap-1 border border-(--mint-line) p-1">
           {hasSavedTasks && (
-            <button type="button" className={buttonClass} onClick={onTasks}>
+            <button type="button" className="mint-btn mint-btn-ghost" onClick={onTasks}>
+              <Icon name="history" size={14} />
               {t("writing.tasks")}
             </button>
           )}
           {origin && (
             <button
               type="button"
-              className={buttonClass}
+              className="mint-btn mint-btn-ghost"
               onClick={() => setPlacement(restored ? "sidebar" : "inline")}
             >
               {t("writing.resume")}
             </button>
           )}
           {hasSelection && (
-            <button type="button" className={buttonClass} onClick={onAsk}>
+            <button type="button" className="mint-btn mint-btn-primary" onClick={onAsk}>
+              <Icon name="sparkle" size={14} />
               {t("writing.ask")}
             </button>
           )}
@@ -2211,6 +2215,17 @@ function Composer({
   const latest = turns.at(-1);
   const correction = instruction.trim() || latest?.instruction || "";
   const closeLabel = t(temporary ? "writing.temporary.close" : "settings.close");
+  const closeButton = temporary ? (
+    <button type="button" className={quietButton} onClick={close}>
+      <Icon name="close" size={14} />
+      {closeLabel}
+    </button>
+  ) : (
+    <button type="button" className="mint-icon-btn" onClick={close}>
+      <Icon name="close" />
+      <span className="sr-only">{closeLabel}</span>
+    </button>
+  );
   const closeConfirmation = confirmTemporaryClose && (
     <TemporarySessionClose
       busy={busy}
@@ -2335,31 +2350,35 @@ function Composer({
     return (
       <section
         aria-label={t("writing.ask")}
-        className="absolute right-3 bottom-3 z-10 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-2 rounded-lg border border-(--mint-border) bg-(--mint-bg) p-2 text-sm shadow-lg"
+        className="mint-popover absolute right-3 bottom-3 z-10 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-1.5 border border-(--mint-line) p-1.5 ps-3 text-[13px]"
       >
-        <span role="status">{summary}</span>
+        <Icon name="check" className="shrink-0 text-(--mint-success-fg)" />
+        <span role="status" className="me-1.5 font-medium">
+          {summary}
+        </span>
         <WritingToolOutcome outcome={latest.toolOutcome} />
-        <button type="button" className={buttonClass} onClick={viewChanges}>
+        <button type="button" className="mint-btn mint-btn-sm" onClick={viewChanges}>
           {t("writing.viewChanges")}
         </button>
         {pending > 0 && (
-          <button type="button" className={buttonClass} onClick={() => openFocusedReview()}>
+          <button type="button" className={quietButton} onClick={() => openFocusedReview()}>
             {t("writing.review.title")}
           </button>
         )}
         {applied > 0 && (
           <button
             type="button"
-            className={buttonClass}
+            className={quietButton}
             onClick={() => void revertEdits(suggestions)}
           >
+            <Icon name="undo" size={14} />
             {t("writing.edit.undoDirect")}
           </button>
         )}
         {latest.baseline && latest.id && recipients.some(({ id }) => id !== latest.recipientId) && (
           <button
             type="button"
-            className={buttonClass}
+            className={quietButton}
             onClick={() => {
               if (latest.id) openBaseline(latest.id);
             }}
@@ -2367,9 +2386,7 @@ function Composer({
             {t("writing.compare.retry")}
           </button>
         )}
-        <button type="button" className={buttonClass} onClick={close}>
-          {closeLabel}
-        </button>
+        {closeButton}
         {closeConfirmation}
       </section>
     );
@@ -2384,8 +2401,8 @@ function Composer({
       // Selecting and using a reply preserves the current pane as the cursor target.
       <fieldset className="min-w-0" onFocus={(event) => event.stopPropagation()}>
         {collapsed ? (
-          <details className="space-y-2">
-            <summary className="cursor-pointer">{t("writing.reply.useExcerpt")}</summary>
+          <details className="mint-disclosure">
+            <summary>{t("writing.reply.useExcerpt")}</summary>
             {actions}
           </details>
         ) : (
@@ -2406,8 +2423,8 @@ function Composer({
       ...contextMaterials(context),
     ];
     return (
-      <fieldset className="space-y-1 rounded border border-(--mint-border) p-2 text-xs">
-        <legend className="px-1">{t("writing.tasks.sentContext")}</legend>
+      <fieldset className="mint-hint min-w-0">
+        <legend className="mint-label p-0">{t("writing.tasks.sentContext")}</legend>
         {context?.folderSearch && (
           <p className="wrap-anywhere">
             {t("writing.tasks.searchedFolder", { folder: searchFolder ?? "" })}
@@ -2415,7 +2432,7 @@ function Composer({
         )}
         {materials.map((material, index) => (
           // biome-ignore lint/suspicious/noArrayIndexKey: A turn keeps its original material order, including duplicates.
-          <details key={`${index}:${material.name}`} className="wrap-anywhere">
+          <details key={`${index}:${material.name}`} className="mint-disclosure wrap-anywhere">
             <summary>{materialLabel(material, t)}</summary>
             <MaterialPreview material={material} />
           </details>
@@ -2432,11 +2449,11 @@ function Composer({
   function renderSentHistory(history: WritingRequest["history"]) {
     if (!history?.length) return null;
     return (
-      <details className="text-xs">
+      <details className="mint-disclosure mint-hint">
         <summary>{t("writing.compare.history")}</summary>
         {history.map(({ instruction, reply }, position) => (
           // biome-ignore lint/suspicious/noArrayIndexKey: The outgoing messages are in send order.
-          <div key={position} className="whitespace-pre-wrap wrap-anywhere">
+          <div key={position} className="whitespace-pre-wrap wrap-anywhere ps-3.5 pb-1">
             <p className="font-medium">{instruction}</p>
             <p>{reply}</p>
           </div>
@@ -2448,7 +2465,7 @@ function Composer({
   function renderWriteTargets(targets: readonly string[]) {
     if (!targets.length) return null;
     return (
-      <ul aria-label={t("writing.folder.authorizedFiles")} className="list-disc pl-5 text-xs">
+      <ul aria-label={t("writing.folder.authorizedFiles")} className="mint-hint list-disc ps-5">
         {targets.map((path) => (
           <li key={path} className="wrap-anywhere">
             {path}
@@ -2569,7 +2586,7 @@ function Composer({
                       <p className="whitespace-pre-wrap wrap-anywhere">{suggestion.note}</p>
                     )}
                     {suggestion.comments?.map(({ id, instruction, reply }) => (
-                      <div key={id} className="rounded bg-(--mint-hover) p-2">
+                      <div key={id} className="space-y-1 border-s-2 border-(--mint-line) ps-2.5">
                         <p className="font-medium">{instruction}</p>
                         {renderReplyExcerpt(reply)}
                       </div>
@@ -2602,12 +2619,12 @@ function Composer({
             );
           })
         ) : suggestions ? (
-          <p>{t("writing.edit.unchanged")}</p>
+          <p className="mint-hint">{t("writing.edit.unchanged")}</p>
         ) : null}
         {turn.partial && (
-          <div>
-            <p>{t("writing.task.partial")}</p>
-            <pre className="whitespace-pre-wrap wrap-anywhere">{turn.partial}</pre>
+          <div className="space-y-1">
+            <p className="mint-label">{t("writing.task.partial")}</p>
+            <pre className={`mint-prose max-h-60 ${quotedText}`}>{turn.partial}</pre>
           </div>
         )}
         {!!turn.sourcePassages?.length && (
@@ -2625,10 +2642,14 @@ function Composer({
             originalRecipient={turn.recipientId}
           />
         )}
-        {turn.ignoredChanges && <p role="status">{t("agent.taskCopyIgnored")}</p>}
+        {turn.ignoredChanges && (
+          <p role="status" className="mint-notice">
+            {t("agent.taskCopyIgnored")}
+          </p>
+        )}
         {!!turn.reply &&
           (turn.folderChanges ? (
-            <p className="whitespace-pre-wrap wrap-anywhere">{turn.reply}</p>
+            <p className="mint-prose">{turn.reply}</p>
           ) : (
             renderReplyExcerpt(turn.reply, suggestions !== undefined)
           ))}
@@ -2660,7 +2681,7 @@ function Composer({
       <>
         <button
           type="button"
-          className={buttonClass}
+          className={quietButton}
           disabled={busy || loading}
           aria-expanded={baselineId === id}
           onClick={() => openBaseline(id)}
@@ -2668,14 +2689,14 @@ function Composer({
           {t("writing.compare.retry")}
         </button>
         {baselineId === id && sidebar && first && (
-          <fieldset className="min-w-0 space-y-2 rounded border border-(--mint-border) p-2">
+          <fieldset className="mint-fieldset space-y-2">
             <legend>{t("writing.compare.retry")}</legend>
             <p className="whitespace-pre-wrap wrap-anywhere">{turn.instruction}</p>
             {turn.preferences && <AppliedWritingPreferences preferences={turn.preferences} />}
-            <label className="grid gap-1">
+            <label className="mint-label grid gap-1">
               {t("writing.task.retryConnection")}
               <select
-                className={fieldClass}
+                className="mint-field"
                 value={retryId}
                 onChange={(event) => setRetryId(event.target.value)}
               >
@@ -2697,7 +2718,7 @@ function Composer({
                   fixed
                 />
                 {renderAgentAccess(connection)}
-                <p className="text-xs">
+                <p className="mint-hint">
                   {t(
                     first.responseFormat === "replacement" || folderCopy
                       ? "writing.preview"
@@ -2708,11 +2729,9 @@ function Composer({
                 </p>
                 {renderWriteTargets(first.folderWriteTargets ?? [])}
                 {first.selectedText !== undefined && (
-                  <details className="text-xs">
+                  <details className="mint-disclosure mint-hint">
                     <summary>{t("writing.scope.selection")}</summary>
-                    <pre className="max-h-24 overflow-auto whitespace-pre-wrap wrap-anywhere">
-                      {first.selectedText}
-                    </pre>
+                    <pre className={`max-h-24 ps-3.5 ${quotedText}`}>{first.selectedText}</pre>
                   </details>
                 )}
                 {baseline.requests.map(
@@ -2720,7 +2739,7 @@ function Composer({
                     // biome-ignore lint/suspicious/noArrayIndexKey: The saved requests are in fixed send order.
                     <div key={index} className="space-y-1">
                       {baseline.requests.length > 1 && (
-                        <p className="text-xs">
+                        <p className="mint-label">
                           {t("materials.capacity.batchNumber", {
                             number: String(index + 1),
                             count: String(baseline.requests.length),
@@ -2729,11 +2748,9 @@ function Composer({
                       )}
                       {renderSentContext(taskContext, turn.searchFolder, folderDocuments)}
                       {instruction !== turn.instruction && (
-                        <details className="text-xs">
+                        <details className="mint-disclosure mint-hint">
                           <summary>{t("writing.compare.instructions")}</summary>
-                          <pre className="max-h-32 overflow-auto whitespace-pre-wrap wrap-anywhere">
-                            {instruction}
-                          </pre>
+                          <pre className={`max-h-32 ps-3.5 ${quotedText}`}>{instruction}</pre>
                         </details>
                       )}
                       {renderSentHistory(history)}
@@ -2741,10 +2758,14 @@ function Composer({
                   ),
                 )}
                 {hasImages && check && <VisionControl check={check} />}
-                {hasImages && !check && <p role="alert">{t("materials.visionRequired")}</p>}
+                {hasImages && !check && (
+                  <p role="alert" className="mint-notice mint-notice-error">
+                    {t("materials.visionRequired")}
+                  </p>
+                )}
                 <button
                   type="button"
-                  className={buttonClass}
+                  className="mint-btn mint-btn-primary mint-btn-wrap min-w-0 shrink"
                   disabled={
                     busy ||
                     loading ||
@@ -2790,7 +2811,7 @@ function Composer({
   function renderAgentAccess(candidate: WritingRecipient) {
     if (candidate.kind !== "agent") return null;
     return (
-      <p className="text-xs text-(--mint-muted)">
+      <p className="mint-notice mint-notice-warn text-xs">
         {t("agent.processAccess")} {t(`agent.${candidate.access}Access`)}{" "}
         {t(candidate.access === "taskCopy" ? "agent.taskCopyTools" : "agent.tools")}{" "}
         {t(candidate.access === "taskCopy" ? "agent.taskCopyLogin" : "agent.usesLogin")}
@@ -2807,10 +2828,10 @@ function Composer({
       ref={review}
       tabIndex={-1}
       aria-label={t(sidebar ? "writing.title" : "writing.ask")}
-      className={`z-10 flex flex-col gap-3 overflow-auto border border-(--mint-border) bg-(--mint-bg) p-3 text-sm ${
+      className={`mint-scroll z-10 flex flex-col gap-3 overflow-auto p-3 text-[13px] ${
         sidebar
-          ? "min-h-0 min-w-0 border-r-0 border-b-0"
-          : "absolute right-3 bottom-3 max-h-[70%] w-[min(36rem,calc(100%-1.5rem))] rounded-lg shadow-lg"
+          ? "min-h-0 min-w-0 border-t border-(--mint-line) bg-(--mint-bg) md:border-s md:border-t-0"
+          : "mint-popover absolute right-3 bottom-3 max-h-[70%] w-[min(36rem,calc(100%-1.5rem))] border border-(--mint-line)"
       }`}
       onKeyDown={(event) => {
         if (event.key === "Escape" && !confirmTemporaryClose && !event.nativeEvent.isComposing) {
@@ -2824,46 +2845,53 @@ function Composer({
         queueReadingSave();
       }}
     >
-      <header className="flex flex-wrap items-center justify-between gap-2">
-        <span ref={heading} tabIndex={-1} className="font-medium">
+      <header className="-my-0.5 flex flex-wrap items-center justify-between gap-2">
+        <span ref={heading} tabIndex={-1} className="flex items-center gap-1.5 font-medium">
+          <Icon name="sparkle" size={14} className="text-(--mint-accent)" />
           {t(sidebar ? "writing.title" : "writing.ask")}
         </span>
-        <div className="flex gap-2">
-          {temporary && <span className="self-center text-xs">{t("writing.temporary.label")}</span>}
+        <div className="flex items-center gap-1">
+          {temporary && (
+            <span className="mint-badge mint-badge-accent">{t("writing.temporary.label")}</span>
+          )}
           {title && !temporary && (
-            <button type="button" className={buttonClass} onClick={onTasks}>
+            <button type="button" className={quietButton} onClick={onTasks}>
+              <Icon name="history" size={14} />
               {t("writing.tasks")}
             </button>
           )}
-          <button type="button" className={buttonClass} onClick={close}>
-            {closeLabel}
-          </button>
+          {closeButton}
         </div>
       </header>
       {sidebar && (
-        <>
-          <span className="wrap-anywhere">
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+          <span className="mint-hint flex min-w-0 items-center gap-1.5">
+            <Icon name={origin.folder ? "folder" : "file"} size={14} className="shrink-0" />
             {origin.folder ? t("writing.tasks.folder", { folder: origin.folder }) : name}
           </span>
           {!origin.folder && origin.text && (
             <>
-              <button type="button" className={buttonClass} onClick={locate}>
+              <button type="button" className={quietButton} onClick={locate}>
+                <Icon name="locate" size={14} />
                 {t("writing.locate")}
               </button>
-              <pre className="max-h-24 overflow-auto whitespace-pre-wrap wrap-anywhere rounded bg-(--mint-hover) p-2">
+              <pre
+                className={`max-h-24 basis-full border-s-2 border-(--mint-accent) ps-3 text-[12.5px] text-(--mint-muted) ${quotedText}`}
+              >
                 {origin.text}
               </pre>
             </>
           )}
-        </>
+        </div>
       )}
       {taskEdits.some((suggestion) => isApplied(suggestion, draft)) && (
         <button
           type="button"
-          className={`${buttonClass} self-start`}
+          className="mint-btn self-start"
           disabled={busy}
           onClick={() => void revertEdits(taskEdits)}
         >
+          <Icon name="undo" size={14} />
           {t("writing.edit.revertAll")}
         </button>
       )}
@@ -2877,13 +2905,14 @@ function Composer({
       {messages.some((turn) => turn.suggestions?.length || turn.folderChanges?.length) && (
         <div className="flex flex-wrap items-center gap-2">
           {messages.some((turn) => turn.suggestions?.length) && (
-            <button type="button" className={buttonClass} onClick={() => openFocusedReview()}>
+            <button type="button" className="mint-btn" onClick={() => openFocusedReview()}>
               {t("writing.review.title")}
             </button>
           )}
-          <label className="flex items-center gap-1">
+          <label className="mint-hint flex items-center gap-1.5">
             <input
               type="checkbox"
+              className="mint-check"
               checked={showSource}
               onChange={(event) => setShowSource(event.target.checked)}
             />
@@ -2891,25 +2920,25 @@ function Composer({
           </label>
         </div>
       )}
-      <div aria-live="polite" className="space-y-2">
+      <div aria-live="polite" className="space-y-4">
         {messages.map((turn, position) => {
           const index = sidebar ? position : turns.length - 1;
           return (
-            <article key={index} className="space-y-1">
+            <article key={index} className="space-y-1.5">
               {sidebar && (
-                <details className="wrap-anywhere">
+                <details
+                  className={`mint-disclosure py-0.5 [&>summary]:font-normal [&>summary]:text-(--mint-fg) [&>summary]:text-[13px] ${authorBubble}`}
+                >
                   <summary>{turn.instruction}</summary>
-                  <p>{turn.recipient}</p>
+                  <p className="mint-hint">{turn.recipient}</p>
                   {turn.material !== undefined && (
-                    <pre className="max-h-24 overflow-auto whitespace-pre-wrap wrap-anywhere">
-                      {turn.material}
-                    </pre>
+                    <pre className={`mint-hint max-h-24 pb-1 ${quotedText}`}>{turn.material}</pre>
                   )}
                 </details>
               )}
               {sidebar && renderSentContext(turn.context, turn.searchFolder)}
               {!!turn.preferences?.length && (
-                <details className="text-xs">
+                <details className="mint-disclosure mint-hint">
                   <summary>{t("writing.preference.used")}</summary>
                   <AppliedWritingPreferences preferences={turn.preferences} />
                 </details>
@@ -2920,7 +2949,7 @@ function Composer({
                 (turn.reply || turn.suggestions?.length || turn.folderChanges?.length) && (
                   <button
                     type="button"
-                    className={buttonClass}
+                    className={quietButton}
                     disabled={busy || !!skillDraft}
                     onClick={() => startSkillDraft(turn)}
                   >
@@ -2930,9 +2959,10 @@ function Composer({
               {turn.alternativeTo && turn.id && turn.status === "complete" && (
                 <button
                   type="button"
-                  className={buttonClass}
+                  className="mint-btn mint-btn-sm"
                   onClick={() => setComparisonId(turn.id ?? null)}
                 >
+                  <Icon name="columns" size={14} />
                   {t("writing.compare.open")}
                 </button>
               )}
@@ -2940,13 +2970,11 @@ function Composer({
           );
         })}
         {sidebar && restored && pending.current && !busy && (
-          <article className="space-y-1">
-            <p>{pending.current.instruction}</p>
-            <p>{pending.current.recipient}</p>
+          <article className="space-y-1.5">
+            <p className={`py-1.5 ${authorBubble}`}>{pending.current.instruction}</p>
+            <p className="mint-hint">{pending.current.recipient}</p>
             {pending.current.material !== undefined && (
-              <pre className="max-h-24 overflow-auto whitespace-pre-wrap wrap-anywhere">
-                {pending.current.material}
-              </pre>
+              <pre className={`mint-hint max-h-24 ${quotedText}`}>{pending.current.material}</pre>
             )}
             {renderSentContext(pending.current.context, pending.current.searchFolder)}
             <WritingToolOutcome outcome={pending.current.toolOutcome} />
@@ -2955,13 +2983,17 @@ function Composer({
         )}
         {attempt?.status === "working" && (
           <>
-            <p>{t("writing.task.working")}</p>
+            <p className="mint-working">{t("writing.task.working")}</p>
             {progress.partial && (
-              <pre className="whitespace-pre-wrap wrap-anywhere">{progress.partial}</pre>
+              <pre className={`mint-prose max-h-60 ${quotedText}`}>{progress.partial}</pre>
             )}
           </>
         )}
-        {canRetry && <p role="status">{t(`writing.task.${attempt.status}`)}</p>}
+        {canRetry && (
+          <p role="status" className="mint-badge mint-badge-warn">
+            {t(`writing.task.${attempt.status}`)}
+          </p>
+        )}
         {sidebar &&
           !busy &&
           task &&
@@ -2974,14 +3006,15 @@ function Composer({
           )}
       </div>
       {busy && (
-        <button type="button" className={buttonClass} onClick={stop}>
+        <button type="button" className="mint-btn self-start" onClick={stop}>
+          <Icon name="stop" size={14} />
           {t("writing.task.stop")}
         </button>
       )}
       {canRetry && (
-        <div className="flex flex-wrap items-end gap-2">
+        <div className="mint-panel flex flex-wrap items-end gap-2">
           {attempt.localOffline && (
-            <p role="alert" className="basis-full">
+            <p role="alert" className="mint-notice mint-notice-error basis-full">
               {t("writing.localOffline")}
             </p>
           )}
@@ -2991,14 +3024,14 @@ function Composer({
           {renderWriteTargets(attempt.task.request.folderWriteTargets ?? [])}
           <button
             type="button"
-            className={buttonClass}
+            className="mint-btn mint-btn-primary"
             disabled={!sameConnection || busy || (retryHasImages && !sameVision?.verified)}
             onClick={() => sameConnection && void runTask(attempt.task, sameConnection)}
           >
             {t("writing.task.retry")}
           </button>
           <WritingRetryEstimate usage={materialRequests.usage} />
-          <p className="basis-full text-xs text-(--mint-muted)">
+          <p className="mint-hint basis-full">
             {[
               t(`writing.scope.${attempt.task.scope}`),
               ...writingMaterialNames(attempt.task.request),
@@ -3008,16 +3041,16 @@ function Composer({
               .join(" · ")}
           </p>
           {attempt.task.request.preferences && (
-            <div className="basis-full text-xs">
+            <div className="mint-hint basis-full">
               <AppliedWritingPreferences preferences={attempt.task.request.preferences} />
             </div>
           )}
           {otherRecipients.length > 0 && (
             <>
-              <label className="grid gap-1">
+              <label className="mint-label grid min-w-0 gap-1">
                 {t("writing.task.retryConnection")}
                 <select
-                  className={fieldClass}
+                  className="mint-field"
                   value={retryId}
                   onChange={(event) => setRetryId(event.target.value)}
                 >
@@ -3051,12 +3084,10 @@ function Composer({
                   {renderSentContext(undefined, undefined, attempt.task.request.folderDocuments)}
                   {(attempt.task.fixedRequests ?? [attempt.task.request]).map((request, index) => (
                     // biome-ignore lint/suspicious/noArrayIndexKey: Requests are in send order.
-                    <div key={index}>
-                      <details className="text-xs">
+                    <div key={index} className="basis-full">
+                      <details className="mint-disclosure mint-hint">
                         <summary>{t("writing.compare.instructions")}</summary>
-                        <pre className="max-h-32 overflow-auto whitespace-pre-wrap wrap-anywhere">
-                          {request.instruction}
-                        </pre>
+                        <pre className={`max-h-32 ps-3.5 ${quotedText}`}>{request.instruction}</pre>
                       </details>
                       {renderSentHistory(request.history)}
                     </div>
@@ -3065,11 +3096,13 @@ function Composer({
               )}
               {retryHasImages && otherVision && <VisionControl check={otherVision} />}
               {retryHasImages && otherConnection && !otherVision && (
-                <p role="alert">{t("materials.visionRequired")}</p>
+                <p role="alert" className="mint-notice mint-notice-error basis-full">
+                  {t("materials.visionRequired")}
+                </p>
               )}
               <button
                 type="button"
-                className={buttonClass}
+                className="mint-btn"
                 disabled={!otherConnection || busy || (retryHasImages && !otherVision?.verified)}
                 onClick={() =>
                   otherConnection &&
@@ -3092,7 +3125,7 @@ function Composer({
         </div>
       )}
       {error && (
-        <p role="alert">
+        <p role="alert" className="mint-notice mint-notice-error">
           {t(
             error === "agentChanged"
               ? "agent.reviewAgain"
@@ -3104,14 +3137,25 @@ function Composer({
           )}
         </p>
       )}
-      {saveFailed && <p role="alert">{t("writing.tasks.saveFailed")}</p>}
+      {saveFailed && (
+        <p role="alert" className="mint-notice mint-notice-error">
+          {t("writing.tasks.saveFailed")}
+        </p>
+      )}
       {lastSavedSkill && (
         <div className="flex flex-wrap items-center gap-2">
-          <p role="status">{t("writing.skill.saved", { id: lastSavedSkill.id })}</p>
+          <Icon name="check" size={14} className="shrink-0 text-(--mint-success-fg)" />
+          <p role="status" className="min-w-0 flex-1 text-[12.5px] wrap-anywhere">
+            {t("writing.skill.saved", { id: lastSavedSkill.id })}
+          </p>
           <ExportWritingSkillButton platform={platform} skill={lastSavedSkill} />
         </div>
       )}
-      {skillSaveFailed && <p role="alert">{t("writing.skill.saveFailed")}</p>}
+      {skillSaveFailed && (
+        <p role="alert" className="mint-notice mint-notice-error">
+          {t("writing.skill.saveFailed")}
+        </p>
+      )}
       {skillDraft && (
         <WritingSkillEditor
           draft={skillDraft}
@@ -3131,16 +3175,17 @@ function Composer({
       !attempt?.localOffline ? (
         <button
           type="button"
-          className={`${buttonClass} self-start`}
+          className="mint-btn mint-btn-ghost self-start"
           onClick={() => setPlacement("sidebar")}
         >
+          <Icon name="panelRight" size={14} />
           {t("writing.continue")}
         </button>
       ) : (
         <form
           onSubmit={(event) => void submit(event)}
           onPaste={busy ? undefined : materialDropHandlers(named).onPaste}
-          className="space-y-2"
+          className={sidebar ? "mt-auto space-y-2" : "space-y-2"}
         >
           <fieldset
             disabled={busy}
@@ -3148,115 +3193,127 @@ function Composer({
               pendingApproval || materialRequests.paused ? "hidden" : "flex min-w-0 flex-col gap-2"
             }
           >
-            {!skillDraft && (
-              <label className="grid gap-1">
-                {t("agent.instruction")}
-                <input
-                  ref={input}
-                  className={fieldClass}
-                  placeholder={t("writing.skill.placeholder")}
-                  value={instruction}
-                  onChange={(event) => updateInstruction(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
-                    const suggestion = skill.suggestions?.length === 1 && skill.suggestions[0];
-                    if (suggestion) {
-                      event.preventDefault();
-                      chooseSkill(suggestion);
-                    }
-                  }}
-                />
-              </label>
-            )}
-            {!skillDraft && (skill.suggestions?.length || instruction.trim() === "/") && (
-              <WritingSkillChoices
-                platform={platform}
-                skills={savedSkills.skills}
-                suggestions={skill.suggestions ?? []}
-                onChoose={chooseSkill}
-                showImport={instruction.trim() === "/"}
-              />
-            )}
-            <div className="flex flex-wrap items-end gap-2">
-              <label className="grid gap-1">
-                {t("writing.action")}
-                <select
-                  className={fieldClass}
-                  value={action}
-                  onChange={(event) => setActionOverride(event.target.value as WritingAction)}
-                >
-                  {writingActions.map((id) => (
-                    <option key={id} value={id} disabled={!canEdit && id !== "comment"}>
-                      {t(`writing.${id}`)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="grid gap-1">
-                {t("writing.scope")}
-                <select
-                  className={fieldClass}
-                  value={scope}
-                  onChange={(event) => {
-                    const next = event.target.value as Scope;
-                    setScope(next);
-                    const choice = writingConnectionChoice(
-                      settings,
-                      connectionSettingForScope(next),
-                    );
-                    if (
-                      !recipientId &&
-                      effectiveWritingRecipient(recipients, choice)?.id !== recipient?.id
-                    ) {
+            <div className="mint-composer">
+              {!skillDraft && (
+                // The native smoke test finds this label by its own text node, so the name is
+                // collapsed with a zero font size instead of being wrapped in a hidden span.
+                <label className="relative block text-[0px]">
+                  {t("agent.instruction")}
+                  <input
+                    ref={input}
+                    className="mint-composer-input"
+                    placeholder={t("writing.skill.placeholder")}
+                    value={instruction}
+                    onChange={(event) => updateInstruction(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+                      const suggestion = skill.suggestions?.length === 1 && skill.suggestions[0];
+                      if (suggestion) {
+                        event.preventDefault();
+                        chooseSkill(suggestion);
+                      }
+                    }}
+                  />
+                </label>
+              )}
+              {!skillDraft && (skill.suggestions?.length || instruction.trim() === "/") && (
+                <div className="border-y border-(--mint-line) px-2 py-2">
+                  <WritingSkillChoices
+                    platform={platform}
+                    skills={savedSkills.skills}
+                    suggestions={skill.suggestions ?? []}
+                    onChoose={chooseSkill}
+                    showImport={instruction.trim() === "/"}
+                  />
+                </div>
+              )}
+              <div className="mint-composer-bar">
+                <label className="relative min-w-0">
+                  <span className="sr-only">{t("writing.action")}</span>
+                  <select
+                    className="mint-composer-select"
+                    value={action}
+                    onChange={(event) => setActionOverride(event.target.value as WritingAction)}
+                  >
+                    {writingActions.map((id) => (
+                      <option key={id} value={id} disabled={!canEdit && id !== "comment"}>
+                        {t(`writing.${id}`)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="relative min-w-0">
+                  <span className="sr-only">{t("writing.scope")}</span>
+                  <select
+                    className="mint-composer-select"
+                    value={scope}
+                    onChange={(event) => {
+                      const next = event.target.value as Scope;
+                      setScope(next);
+                      const choice = writingConnectionChoice(
+                        settings,
+                        connectionSettingForScope(next),
+                      );
+                      if (
+                        !recipientId &&
+                        effectiveWritingRecipient(recipients, choice)?.id !== recipient?.id
+                      ) {
+                        setAllowedFolder(null);
+                        setIncludeHistory(false);
+                        toolPicker.clear();
+                      }
+                    }}
+                  >
+                    {(origin.folder ? (["folder"] as const) : scopes).map((id) => (
+                      <option key={id} value={id} disabled={id === "selection" && !selectionText}>
+                        {t(`writing.scope.${id}`)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="relative min-w-0 flex-1 basis-32">
+                  <span className="sr-only">
+                    {t(
+                      sidebar && turns.length
+                        ? "writing.compare.nextRecipient"
+                        : "writing.recipient",
+                    )}
+                  </span>
+                  <select
+                    className="mint-composer-select w-full"
+                    value={recipient?.id ?? ""}
+                    title={recipient && labelFor(recipient)}
+                    onChange={(event) => {
+                      setRecipientId(event.target.value);
+                      if (origin.folder) {
+                        setActionOverride(null);
+                        setFolderSelection(undefined);
+                        setFolderAuthorization(undefined);
+                      }
                       setAllowedFolder(null);
                       setIncludeHistory(false);
                       toolPicker.clear();
-                    }
-                  }}
-                >
-                  {(origin.folder ? (["folder"] as const) : scopes).map((id) => (
-                    <option key={id} value={id} disabled={id === "selection" && !selectionText}>
-                      {t(`writing.scope.${id}`)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="grid min-w-0 flex-1 gap-1">
-                {t(sidebar && turns.length ? "writing.compare.nextRecipient" : "writing.recipient")}
-                <select
-                  className={fieldClass}
-                  value={recipient?.id ?? ""}
-                  title={recipient && labelFor(recipient)}
-                  onChange={(event) => {
-                    setRecipientId(event.target.value);
-                    if (origin.folder) {
-                      setActionOverride(null);
-                      setFolderSelection(undefined);
-                      setFolderAuthorization(undefined);
-                    }
-                    setAllowedFolder(null);
-                    setIncludeHistory(false);
-                    toolPicker.clear();
-                  }}
-                >
-                  {!recipient && (
-                    <option value="">
-                      {t(
-                        loading
-                          ? "writing.loading"
-                          : connectionChoice || recipientId
-                            ? "settings.modelUnavailable"
-                            : "writing.chooseRecipient",
-                      )}
-                    </option>
-                  )}
-                  {recipients.map((candidate) => (
-                    <option key={candidate.id} value={candidate.id}>
-                      {labelFor(candidate)}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                    }}
+                  >
+                    {!recipient && (
+                      <option value="">
+                        {t(
+                          loading
+                            ? "writing.loading"
+                            : connectionChoice || recipientId
+                              ? "settings.modelUnavailable"
+                              : "writing.chooseRecipient",
+                        )}
+                      </option>
+                    )}
+                    {recipients.map((candidate) => (
+                      <option key={candidate.id} value={candidate.id}>
+                        {labelFor(candidate)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
             </div>
             {!skillDraft && skill.id && (
               <WritingSkillPlan
@@ -3273,22 +3330,30 @@ function Composer({
               />
             )}
             {recipient && renderAgentAccess(recipient)}
-            {loadFailed && <p role="alert">{t("writing.connectionsFailed")}</p>}
+            {loadFailed && (
+              <p role="alert" className="mint-notice mint-notice-error">
+                {t("writing.connectionsFailed")}
+              </p>
+            )}
             {folderCopy && recipient && (
-              <fieldset className="space-y-1">
+              <fieldset className="mint-fieldset space-y-1">
                 <legend>{t("writing.folder.include")}</legend>
-                <p className="text-xs text-(--mint-muted)">
+                <p className="mint-hint">
                   {t(
                     folderBatch ? "writing.folder.copyBatchDetails" : "writing.folder.copyDetails",
                   )}
                 </p>
-                <div className="max-h-40 overflow-auto">
+                <div className="mint-scroll max-h-40 overflow-auto">
                   {folderPaths
                     ?.filter((path) => isFolderDocumentPath(relativePath(folderCopy, path)))
                     .map((path) => (
-                      <label key={path} className="flex items-start gap-2 wrap-anywhere">
+                      <label
+                        key={path}
+                        className="flex items-start gap-2 py-0.5 text-[12.5px] wrap-anywhere"
+                      >
                         <input
                           type="checkbox"
+                          className="mint-check mt-0.5"
                           checked={folderTargets?.has(path) ?? false}
                           onChange={(event) => {
                             const targets = new Set(folderTargets);
@@ -3301,15 +3366,19 @@ function Composer({
                       </label>
                     ))}
                 </div>
-                {folderListingFailed && <p role="alert">{t("writing.folderRead")}</p>}
+                {folderListingFailed && (
+                  <p role="alert" className="mint-notice mint-notice-error">
+                    {t("writing.folderRead")}
+                  </p>
+                )}
               </fieldset>
             )}
             {folderBatch && recipient && (
-              <fieldset className="space-y-1">
-                <label className="grid gap-1">
+              <fieldset className="mint-fieldset space-y-1.5">
+                <label className="mint-label grid gap-1">
                   {t("writing.folder.writeTargets")}
                   <textarea
-                    className={fieldClass}
+                    className="mint-field"
                     rows={3}
                     value={writeTargetInput}
                     onChange={(event) =>
@@ -3317,15 +3386,20 @@ function Composer({
                     }
                   />
                 </label>
-                <p className="text-xs">{t("writing.folder.writeDetails")}</p>
-                {invalidWriteTargets && <p role="alert">{t("writing.folder.invalidTargets")}</p>}
+                <p className="mint-hint">{t("writing.folder.writeDetails")}</p>
+                {invalidWriteTargets && (
+                  <p role="alert" className="mint-notice mint-notice-error">
+                    {t("writing.folder.invalidTargets")}
+                  </p>
+                )}
                 {renderWriteTargets(writeTargets)}
               </fieldset>
             )}
             {!title && (
-              <label className="flex items-center gap-2 text-xs">
+              <label className="flex items-center gap-2 text-[12.5px]">
                 <input
                   type="checkbox"
+                  className="mint-switch"
                   checked={temporary}
                   onChange={(event) => onTemporaryChange(event.target.checked)}
                 />
@@ -3371,21 +3445,26 @@ function Composer({
                 folderFileCount={folderCopy ? (folderTargets?.size ?? 0) : undefined}
               />
             )}
-            {savedSkills.failed && <p role="alert">{t("writing.skill.loadFailed")}</p>}
+            {savedSkills.failed && (
+              <p role="alert" className="mint-notice mint-notice-error">
+                {t("writing.skill.loadFailed")}
+              </p>
+            )}
             {turns.length > 0 && !skill.custom && !skillDraft && (
-              <label className="flex items-start gap-2 text-xs">
+              <label className="mint-hint flex items-start gap-2">
                 <input
                   type="checkbox"
+                  className="mint-check mt-px"
                   checked={includeHistory}
                   onChange={(event) => setIncludeHistory(event.target.checked)}
                 />
                 {t("writing.includeHistory")}
               </label>
             )}
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <button
                 type="submit"
-                className={buttonClass}
+                className="mint-btn mint-btn-primary mint-btn-wrap min-w-0 shrink"
                 disabled={
                   !recipient ||
                   !capacity.plan ||
@@ -3401,6 +3480,7 @@ function Composer({
                   (scope === "folder" && (folderCopy ? !folderPaths : !searchFolder))
                 }
               >
+                <Icon name="arrowUp" size={14} className="shrink-0" />
                 {toolPicker.plan?.exact
                   ? t("mcp.send", {
                       send: skillDraft ? t("writing.skill.trial", { send: sendLabel }) : sendLabel,
@@ -3410,7 +3490,7 @@ function Composer({
                     ? t("writing.skill.trial", { send: sendLabel })
                     : sendLabel}
               </button>
-              <button type="button" className={buttonClass} onClick={onSettings}>
+              <button type="button" className={quietButton} onClick={onSettings}>
                 {t("writing.manage")}
               </button>
             </div>
@@ -3418,16 +3498,16 @@ function Composer({
         </form>
       )}
       {skillDraft && trialResult && (
-        <fieldset className="min-w-0 space-y-2 rounded border border-(--mint-border) p-2">
+        <fieldset className="mint-fieldset space-y-2">
           <legend>{t("writing.skill.trialResult")}</legend>
-          <p role="status">{t(`writing.task.${trialResult.status}`)}</p>
-          <pre className="max-h-40 overflow-auto whitespace-pre-wrap wrap-anywhere">
-            {trialResult.text}
-          </pre>
+          <p role="status" className="mint-badge">
+            {t(`writing.task.${trialResult.status}`)}
+          </p>
+          <pre className={`mint-prose max-h-40 ${quotedText}`}>{trialResult.text}</pre>
           {trialResult.files?.map(({ path, text }) => (
-            <details key={path}>
+            <details key={path} className="mint-disclosure wrap-anywhere">
               <summary>{path}</summary>
-              <pre className="max-h-40 overflow-auto whitespace-pre-wrap wrap-anywhere">{text}</pre>
+              <pre className="mint-pre mint-scroll max-h-40">{text}</pre>
             </details>
           ))}
           <WritingToolOutcome outcome={toolApproval.outcome} />
@@ -3493,19 +3573,23 @@ function WritingComparison({
       {...props}
       onKeyDown={(event) => event.stopPropagation()}
       aria-label={t("writing.compare.title")}
-      className="m-auto max-h-[90vh] w-[min(68rem,94vw)] overflow-auto rounded-lg border border-(--mint-border) bg-(--mint-bg) p-4 text-sm text-(--mint-fg) backdrop:bg-black/30"
+      className="mint-dialog mint-scroll m-auto max-h-[90vh] animate-none w-[min(68rem,calc(100%-2rem))] overflow-auto p-4 text-[13px]"
     >
       <header className="mb-3 space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="font-medium">{t("writing.compare.title")}</h2>
-          <button type="button" className={buttonClass} onClick={close}>
-            {t("settings.close")}
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="mint-dialog-title">{t("writing.compare.title")}</h2>
+          <button type="button" className="mint-icon-btn" onClick={close}>
+            <Icon name="close" />
+            <span className="sr-only">{t("settings.close")}</span>
           </button>
         </div>
-        <p className="whitespace-pre-wrap wrap-anywhere">{instruction}</p>
-        <label className="flex items-center gap-1">
+        <p className="w-fit max-w-full rounded-(--mint-radius-m) bg-(--mint-accent-soft) px-2.5 py-1.5 whitespace-pre-wrap wrap-anywhere">
+          {instruction}
+        </p>
+        <label className="mint-hint flex items-center gap-1.5">
           <input
             type="checkbox"
+            className="mint-check"
             checked={source}
             onChange={(event) => onSource(event.target.checked)}
           />
@@ -3515,18 +3599,18 @@ function WritingComparison({
       <div className="grid gap-3 md:grid-cols-2">
         <section
           aria-label={t("writing.compare.original")}
-          className="min-w-0 space-y-2 rounded border border-(--mint-border) p-3 md:max-h-[65vh] md:overflow-auto"
+          className="mint-card mint-scroll space-y-2 md:max-h-[65vh] md:overflow-auto"
         >
-          <h3 className="font-medium">{t("writing.compare.original")}</h3>
-          <p className="text-xs wrap-anywhere">{original}</p>
+          <h3 className="text-[13px] font-semibold">{t("writing.compare.original")}</h3>
+          <p className="mint-hint">{original}</p>
           {originalContent}
         </section>
         <section
           aria-label={t("writing.compare.alternative")}
-          className="min-w-0 space-y-2 rounded border border-(--mint-border) p-3 md:max-h-[65vh] md:overflow-auto"
+          className="mint-card mint-scroll space-y-2 md:max-h-[65vh] md:overflow-auto"
         >
-          <h3 className="font-medium">{t("writing.compare.alternative")}</h3>
-          <p className="text-xs wrap-anywhere">{alternative}</p>
+          <h3 className="text-[13px] font-semibold">{t("writing.compare.alternative")}</h3>
+          <p className="mint-hint">{alternative}</p>
           {alternativeContent}
         </section>
       </div>

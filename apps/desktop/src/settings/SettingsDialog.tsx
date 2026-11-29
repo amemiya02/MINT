@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { Fragment, useEffect, useId, useRef, useState } from "react";
 import { ExternalAgentSettings } from "../ai/ExternalAgentPanel.tsx";
 import type { ExternalAgent } from "../ai/external-agent.ts";
 import { ModelConnections, useModelConnections } from "../ai/ModelConnections.tsx";
@@ -11,6 +11,7 @@ import { PluginSettings } from "../plugins/Plugins.tsx";
 import { findBuiltinTheme } from "../theme/catalog.ts";
 import { ThemeOptions } from "../theme/ThemeOptions.tsx";
 import { useTheme } from "../theme/useTheme.ts";
+import { Icon } from "../ui/Icon.tsx";
 import { useModalDialog } from "../window/useModalDialog.ts";
 import { ShortcutsSettings } from "./ShortcutsSettings.tsx";
 import {
@@ -19,6 +20,7 @@ import {
   settingsSchema,
   type TextSetting,
 } from "./schema.ts";
+import { type SettingsBlock, type SettingsSection, settingsSections } from "./sections.ts";
 import { useSettings, useSettingsStore } from "./useSettings.ts";
 
 interface SettingsDialogProps {
@@ -31,7 +33,7 @@ interface SettingsDialogProps {
   readonly onRecordingShortcut: (recording: boolean) => void;
 }
 
-/** The settings window: one control per entry of `settingsSchema`. */
+/** The settings window: a section list beside one scrolling page of every setting. */
 export function SettingsDialog({
   platform,
   folder,
@@ -72,84 +74,216 @@ export function SettingsDialog({
       : null;
   const { close, props: dialogProps } = useModalDialog(onClose);
   const titleId = useId();
+  const baseId = useId();
+  const sectionId = (id: string) => `${baseId}-${id}`;
+
+  const [query, setQuery] = useState("");
+  const needle = query.trim().toLowerCase();
+  const matches = (...texts: string[]) =>
+    !needle || texts.some((text) => text.toLowerCase().includes(needle));
+
+  // The section the page is scrolled to; the sidebar marks it.
+  const page = useRef<HTMLDivElement>(null);
+  const [active, setActive] = useState<string>(settingsSections[0].id);
+  function followScroll() {
+    const view = page.current;
+    if (!view) return;
+    const atEnd = view.scrollTop + view.clientHeight >= view.scrollHeight - 2;
+    let current: string | undefined;
+    for (const section of view.querySelectorAll<HTMLElement>("[data-settings-section]")) {
+      if (current === undefined || atEnd || section.offsetTop <= view.scrollTop + 32)
+        current = section.dataset.settingsSection;
+    }
+    if (current) setActive(current);
+  }
+  function goTo(id: string) {
+    const section = document.getElementById(sectionId(id));
+    if (!section || !page.current) return;
+    page.current.scrollTop = section.offsetTop - 12;
+    setActive(id);
+  }
+
+  function row(key: SettingKey) {
+    const definition = settingsSchema[key];
+    if (definition.kind === "shortcuts")
+      return <ShortcutsSettings key={key} onRecording={onRecordingShortcut} />;
+    if (definition.kind === "text" && definition.optionsFrom === "writingConnections")
+      return (
+        <WritingConnectionControl
+          key={key}
+          setting={key as WritingConnectionSetting}
+          platform={platform}
+          available={
+            key === "inlineCompletionModel" || key === "reviewWritingConnection"
+              ? readOnly
+              : available
+          }
+        />
+      );
+    return (
+      <SettingControl key={key} settingKey={key} folder={folder} models={models.connections} />
+    );
+  }
+
+  function block(name: SettingsBlock) {
+    switch (name) {
+      case "modelConnections":
+        return <ModelConnections key={name} platform={platform} models={models} />;
+      case "externalAgents":
+        return (
+          <Fragment key={name}>
+            <ExternalAgentSettings
+              platform={platform.externalAgent}
+              onConnectionsChanged={(connections) => {
+                setAgentLoadFailed(false);
+                setAgents(connections);
+              }}
+            />
+            {agentLoadFailed && (
+              <p role="alert" className="mint-notice mint-notice-error">
+                {t("agent.loadFailed")}
+              </p>
+            )}
+          </Fragment>
+        );
+      case "plugins":
+        return <PluginSettings key={name} platform={platform} />;
+    }
+  }
+
+  const sections = (settingsSections as readonly SettingsSection[])
+    .map((section) => {
+      const title = t(section.title);
+      const groups = section.groups
+        .map((group) => {
+          const heading = group.title ? t(group.title) : "";
+          const keys = (group.keys ?? []).filter(
+            (key) =>
+              // A per-folder setting has nothing to show without a working folder.
+              (settingsSchema[key].kind !== "folderToggle" || folder) &&
+              matches(title, heading, t(settingsSchema[key].label, { folder: folder ?? "" })),
+          );
+          const blocks = (group.blocks ?? []).filter(() => matches(title, heading));
+          return { group, heading, keys, blocks };
+        })
+        .filter(({ keys, blocks }) => keys.length + blocks.length > 0);
+      return { section, title, groups };
+    })
+    .filter(({ groups }) => groups.length > 0);
 
   return (
     <dialog
       {...dialogProps}
       aria-labelledby={titleId}
-      className="m-auto w-[min(32rem,calc(100%-2rem))] rounded-lg border border-(--mint-border) bg-(--mint-bg) p-0 text-(--mint-fg) shadow-xl backdrop:bg-black/30"
+      className="mint-dialog m-auto h-[min(40rem,calc(100%-2rem))] w-[min(54rem,calc(100%-2rem))] grid-cols-1 grid-rows-[auto_minmax(0,1fr)] overflow-hidden p-0 open:grid sm:grid-cols-[13rem_minmax(0,1fr)] sm:grid-rows-1"
     >
-      <div className="flex items-center justify-between border-b border-(--mint-border) px-5 py-3">
-        <h2 id={titleId} className="text-base font-medium">
-          {t("settings.title")}
-        </h2>
+      <div className="flex min-h-0 flex-col gap-3 border-(--mint-line) bg-(--mint-surface) p-3 max-sm:border-b sm:border-e">
+        <div className="flex items-center justify-between ps-2">
+          <h2 id={titleId} className="mint-dialog-title">
+            {t("settings.title")}
+          </h2>
+          <button type="button" onClick={close} className="mint-icon-btn sm:hidden">
+            <Icon name="close" />
+            <span className="sr-only">{t("settings.close")}</span>
+          </button>
+        </div>
+        <label className="relative block">
+          <span className="sr-only">{t("settings.search")}</span>
+          <Icon
+            name="search"
+            size={14}
+            className="pointer-events-none absolute start-2 top-1/2 -translate-y-1/2 text-(--mint-muted)"
+          />
+          <input
+            type="search"
+            value={query}
+            placeholder={t("settings.search")}
+            onChange={(event) => setQuery(event.currentTarget.value)}
+            className="mint-field w-full bg-(--mint-bg) ps-7"
+          />
+        </label>
+        <nav
+          aria-label={t("settings.sections")}
+          className="mint-scroll flex gap-0.5 overflow-auto max-sm:pb-1 sm:flex-col"
+        >
+          {sections.map(({ section, title }) => (
+            <a
+              key={section.id}
+              href={`#${sectionId(section.id)}`}
+              aria-current={active === section.id ? "true" : undefined}
+              onClick={(event) => {
+                event.preventDefault();
+                goTo(section.id);
+              }}
+              className="mint-nav-item max-sm:w-auto max-sm:shrink-0"
+            >
+              <Icon name={section.icon} />
+              {title}
+            </a>
+          ))}
+        </nav>
+        <div className="mt-auto flex flex-col items-start gap-1.5 px-2 max-sm:hidden">
+          <span className="mint-hint w-full truncate" title={path}>
+            {t("settings.storedIn", { path })}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              close();
+              onOpenFile(path);
+            }}
+            className="mint-link"
+          >
+            {t("settings.openFile")}
+          </button>
+        </div>
+      </div>
+      <div className="relative flex min-h-0 min-w-0 flex-col">
         <button
           type="button"
           onClick={close}
-          className="rounded px-2 py-0.5 text-sm text-(--mint-muted) hover:bg-(--mint-hover) focus-visible:outline-2 focus-visible:outline-(--mint-accent)"
+          className="mint-icon-btn absolute end-3 top-3 z-10 max-sm:hidden"
         >
-          {t("settings.close")}
+          <Icon name="close" />
+          <span className="sr-only">{t("settings.close")}</span>
         </button>
-      </div>
-      <div className="flex max-h-[70vh] flex-col gap-4 overflow-y-auto px-5 py-4">
-        <ModelConnections platform={platform} models={models} />
-        <ExternalAgentSettings
-          platform={platform.externalAgent}
-          onConnectionsChanged={(connections) => {
-            setAgentLoadFailed(false);
-            setAgents(connections);
-          }}
-        />
-        {agentLoadFailed && <p role="alert">{t("agent.loadFailed")}</p>}
-        <PluginSettings platform={platform} />
-        {(Object.keys(settingsSchema) as SettingKey[]).map((key) => {
-          const definition = settingsSchema[key];
-          if (definition.kind === "shortcuts")
-            return <ShortcutsSettings key={key} onRecording={onRecordingShortcut} />;
-          if (definition.kind === "text" && definition.optionsFrom === "writingConnections")
-            return (
-              <WritingConnectionControl
-                key={key}
-                setting={key as WritingConnectionSetting}
-                platform={platform}
-                available={
-                  key === "inlineCompletionModel" || key === "reviewWritingConnection"
-                    ? readOnly
-                    : available
-                }
-              />
-            );
-          return (
-            <SettingControl
-              key={key}
-              settingKey={key}
-              folder={folder}
-              models={models.connections}
-            />
-          );
-        })}
-      </div>
-      <div className="flex items-center justify-between gap-3 border-t border-(--mint-border) px-5 py-3 text-xs text-(--mint-muted)">
-        <span className="truncate" title={path}>
-          {t("settings.storedIn", { path })}
-        </span>
-        <button
-          type="button"
-          onClick={() => {
-            close();
-            onOpenFile(path);
-          }}
-          className="shrink-0 rounded-md border border-(--mint-border) px-3 py-1 text-(--mint-fg) hover:bg-(--mint-hover) focus-visible:outline-2 focus-visible:outline-(--mint-accent)"
+        <div
+          ref={page}
+          onScroll={followScroll}
+          className="mint-scroll relative flex min-h-0 flex-1 flex-col gap-9 overflow-y-auto px-7 pt-6 pb-10 sm:pe-12"
         >
-          {t("settings.openFile")}
-        </button>
+          {sections.map(({ section, title, groups }) => (
+            <section
+              key={section.id}
+              id={sectionId(section.id)}
+              data-settings-section={section.id}
+              className="flex flex-col gap-4"
+            >
+              {!section.selfTitled && (
+                <div className="flex flex-col gap-1 pe-8">
+                  <h3 className="mint-section-title">{title}</h3>
+                  {section.intro && <p className="mint-hint max-w-[60ch]">{t(section.intro)}</p>}
+                </div>
+              )}
+              {groups.map(({ group, heading, keys, blocks }) => (
+                <div key={heading || section.id} className="flex flex-col gap-2">
+                  {group.title && <h4 className="mint-group-title">{heading}</h4>}
+                  {blocks.map(block)}
+                  {keys.some((key) => settingsSchema[key].kind === "shortcuts")
+                    ? keys.map(row)
+                    : keys.length > 0 && <div className="mint-group">{keys.map(row)}</div>}
+                </div>
+              ))}
+            </section>
+          ))}
+          {sections.length === 0 && (
+            <p className="mint-hint py-10 text-center">{t("settings.noResults", { query })}</p>
+          )}
+        </div>
       </div>
     </dialog>
   );
 }
-
-const fieldClass =
-  "rounded-md border border-(--mint-border) bg-(--mint-bg) px-2 py-1 text-sm focus-visible:outline-2 focus-visible:outline-(--mint-accent)";
 
 /** The control for one setting, chosen by its kind. */
 function SettingControl({
@@ -180,7 +314,7 @@ function SettingControl({
           id={id}
           value={String(value)}
           onChange={(e) => set(e.target.value)}
-          className={fieldClass}
+          className="mint-field"
         >
           {definition.options.map((option) => (
             <option key={option.value} value={option.value}>
@@ -201,7 +335,7 @@ function SettingControl({
           onChange={(e) =>
             set(e.target.checked ? [...folders, folder] : folders.filter((path) => path !== folder))
           }
-          className="size-4 accent-(--mint-accent)"
+          className="mint-switch"
         />
       );
       break;
@@ -213,7 +347,7 @@ function SettingControl({
           type="checkbox"
           checked={value === true}
           onChange={(e) => set(e.target.checked)}
-          className="size-4 accent-(--mint-accent)"
+          className="mint-switch"
         />
       );
       break;
@@ -230,7 +364,7 @@ function SettingControl({
             const next = e.target.valueAsNumber;
             if (next >= definition.min && next <= definition.max) set(next);
           }}
-          className={`${fieldClass} w-24`}
+          className="mint-field w-20 tabular-nums"
         />
       );
       break;
@@ -243,7 +377,7 @@ function SettingControl({
           <select
             id={id}
             aria-describedby={`${id}-hint`}
-            className={`${fieldClass} max-w-[55%] truncate`}
+            className="mint-field max-w-[55%]"
             disabled={!models}
             value={String(value)}
             onChange={(event) => set(event.target.value)}
@@ -262,7 +396,7 @@ function SettingControl({
           </select>
         );
         help = (
-          <p id={`${id}-hint`} className="text-xs text-(--mint-muted) wrap-anywhere">
+          <p id={`${id}-hint`} className="mint-hint">
             {t("settings.proofreadingModel.hint")}
             {selected && (
               <span className="block">
@@ -283,9 +417,9 @@ function SettingControl({
   }
 
   return (
-    <div className="flex flex-col gap-1">
-      <div className="flex items-center justify-between gap-4">
-        <label htmlFor={id} className="text-sm">
+    <div className="mint-row">
+      <div className="mint-row-main">
+        <label htmlFor={id} className="min-w-0">
           {t(definition.label, { folder: folder ?? "" })}
         </label>
         {control}
@@ -327,7 +461,7 @@ function TextField({
       onKeyDown={(e) => {
         if (e.key === "Enter") commit();
       }}
-      className={`${fieldClass} w-56`}
+      className="mint-field w-56"
     />
   );
 }
@@ -350,7 +484,7 @@ function ThemeSelect({
       id={id}
       value={builtin?.id ?? value}
       onChange={(e) => onChange(e.target.value)}
-      className={fieldClass}
+      className="mint-field max-w-[55%]"
     >
       <ThemeOptions customThemes={themes} />
       {!builtin && !themes.includes(value) && (
@@ -365,7 +499,7 @@ function ThemeFolderHint() {
   const { folder } = useTheme();
   if (!folder) return null;
   return (
-    <p className="truncate text-xs text-(--mint-muted)" title={folder}>
+    <p className="mint-hint truncate" title={folder}>
       {t("settings.theme.folder", { path: folder })}
     </p>
   );

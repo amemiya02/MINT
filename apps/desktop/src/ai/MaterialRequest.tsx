@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useT } from "../i18n/index.ts";
 import { documentExtensions, relativePath } from "../paths.ts";
 import type { Platform } from "../platform/platform.ts";
+import { Icon } from "../ui/Icon.tsx";
 import { type MaterialPlan, materialBytes } from "./MaterialCapacity.tsx";
 import type { VisionCheck } from "./ModelVision.tsx";
 import { materialLabel } from "./material-display.ts";
@@ -350,36 +351,52 @@ export function MaterialRequestNotice({
   return (
     <fieldset
       aria-label={t("materials.requested")}
-      className="space-y-2 rounded border border-(--mint-border) p-2 text-xs"
+      className="mint-card space-y-2 text-[12.5px]"
       {...materialDropHandlers(named)}
     >
-      <legend className="px-1 font-medium">{t("materials.requested")}</legend>
-      <p className="wrap-anywhere">{recipient}</p>
-      <p className="font-medium wrap-anywhere">{name}</p>
+      <legend className="mint-legend">
+        <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-(--mint-notice-bg) text-(--mint-notice-fg)">
+          <Icon name="alert" size={13} />
+        </span>
+        {t("materials.requested")}
+      </legend>
+      <p className="mint-hint wrap-anywhere">{recipient}</p>
+      <p className="text-[13px] font-medium wrap-anywhere">{name}</p>
       <p role="status" className="whitespace-pre-wrap wrap-anywhere">
         {purpose}
       </p>
       {folder && query && (
-        <div className="wrap-anywhere">
-          <p>{t("materials.searchingFolderFor", { folder, query })}</p>
-          {status === "searching" && <p role="status">{t("materials.searching")}</p>}
-          {status === "failed" && <p role="alert">{t("materials.searchFailed")}</p>}
-          {status === "done" && !matches.length && <p>{t("materials.noExcerpts")}</p>}
+        <div className="space-y-1 border-t border-(--mint-line) pt-2 wrap-anywhere">
+          <p className="mint-hint">{t("materials.searchingFolderFor", { folder, query })}</p>
+          {status === "searching" && (
+            <p role="status">
+              <span className="mint-working">{t("materials.searching")}</span>
+            </p>
+          )}
+          {status === "failed" && (
+            <p role="alert" className="mint-notice mint-notice-error">
+              {t("materials.searchFailed")}
+            </p>
+          )}
+          {status === "done" && !matches.length && (
+            <p className="mint-hint">{t("materials.noExcerpts")}</p>
+          )}
         </div>
       )}
       {candidates.length > 0 && (
-        <ul className="max-h-32 space-y-1 overflow-auto">
+        <ul className="mint-scroll max-h-40 space-y-0.5 overflow-auto">
           {candidates.map((entry) => (
             <li key={entry.id}>
-              <label className="flex items-start gap-2 rounded bg-(--mint-hover) p-1">
+              <label className="flex items-start gap-2 rounded-(--mint-radius-s) px-2 py-1.5 hover:bg-(--mint-hover) has-checked:bg-(--mint-accent-soft)">
                 <input
                   type="radio"
+                  className="mint-check mt-0.5"
                   aria-label={materialLabel(entry.material, t)}
                   checked={selected === entry.id}
                   onChange={() => setSelected(entry.id)}
                 />
-                <span className="min-w-0 wrap-anywhere">
-                  <span className="font-medium">{materialLabel(entry.material, t)}</span>
+                <span className="min-w-0 flex-1 space-y-1 wrap-anywhere">
+                  <span className="block font-medium">{materialLabel(entry.material, t)}</span>
                   <MaterialPreview material={entry.material} />
                 </span>
               </label>
@@ -389,14 +406,14 @@ export function MaterialRequestNotice({
       )}
       <MaterialPicker platform={platform} named={named} vision={vision} />
       {exceedsLimit && (
-        <p role="status">
+        <p role="status" className="mint-notice mint-notice-warn">
           {t("materials.capacity.approvalTooLarge", { bytes: String(remainingBytes) })}
         </p>
       )}
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2 pt-1">
         <button
           type="button"
-          className="rounded border border-(--mint-border) px-2 py-1 hover:bg-(--mint-hover) disabled:opacity-50"
+          className="mint-btn mint-btn-primary"
           disabled={
             !approved ||
             named.loading ||
@@ -413,7 +430,7 @@ export function MaterialRequestNotice({
         </button>
         <button
           type="button"
-          className="rounded border border-(--mint-border) px-2 py-1 hover:bg-(--mint-hover)"
+          className="mint-btn"
           onClick={() => onDecision({ name, purpose, outcome: "skipped" })}
         >
           {t("materials.skip")}

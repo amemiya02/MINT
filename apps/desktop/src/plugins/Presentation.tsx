@@ -4,6 +4,7 @@ import { useState } from "react";
 import { documentImageUrl } from "../assets/image-host.ts";
 import { useT } from "../i18n/index.ts";
 import type { Platform } from "../platform/platform.ts";
+import { Icon } from "../ui/Icon.tsx";
 import { useModalDialog } from "../window/useModalDialog.ts";
 import { canPresentSlides } from "./host.ts";
 
@@ -40,8 +41,9 @@ function slidePages(html: string, platform: Platform, path: string | null) {
   return pages;
 }
 
-const button =
-  "rounded border border-(--mint-border) px-3 py-1 text-sm hover:bg-(--mint-hover) disabled:opacity-40 aria-disabled:opacity-40";
+/** The deck's pager stays focusable at either end, so it dims by `aria-disabled`. */
+const pager =
+  "mint-btn aria-disabled:cursor-default aria-disabled:opacity-45 aria-disabled:hover:bg-transparent";
 
 export function PresentationEntry({ editor, dialect, platform, path }: PresentationProps) {
   const t = useT();
@@ -50,10 +52,10 @@ export function PresentationEntry({ editor, dialect, platform, path }: Presentat
     restoreScroll: () => void;
   } | null>(null);
   return (
-    <div className="border-t border-(--mint-border) px-4 py-1">
+    <div className="flex border-t border-(--mint-line) px-3 py-1">
       <button
         type="button"
-        className={button}
+        className="mint-btn mint-btn-sm mint-btn-ghost"
         disabled={!editor}
         onClick={() => {
           if (!editor || !canPresentSlides()) return;
@@ -63,6 +65,7 @@ export function PresentationEntry({ editor, dialect, platform, path }: Presentat
           });
         }}
       >
+        <Icon name="slides" size={14} />
         {t("slides.present")}
       </button>
       {deck && (
@@ -107,27 +110,30 @@ function Presentation({ pages, onClose }: { pages: DocumentFragment[]; onClose: 
           if (element && page) element.replaceChildren(page.cloneNode(true));
         }}
       />
-      <footer className="flex items-center justify-center gap-3 border-t border-(--mint-border) p-3">
+      <footer className="flex items-center justify-center gap-2 border-t border-(--mint-line) bg-(--mint-surface) px-4 py-2">
         <button
           type="button"
-          className={button}
+          className={pager}
           aria-disabled={index === 0}
           onClick={() => pageBy(-1)}
         >
+          <Icon name="chevronRight" size={14} className="rotate-180" />
           {t("slides.previous")}
         </button>
-        <span aria-live="polite">
+        <span aria-live="polite" className="mint-hint min-w-24 text-center tabular-nums">
           {t("slides.progress", { current: String(index + 1), total: String(pages.length) })}
         </span>
         <button
           type="button"
-          className={button}
+          className={pager}
           aria-disabled={index === pages.length - 1}
           onClick={() => pageBy(1)}
         >
           {t("slides.next")}
+          <Icon name="chevronRight" size={14} />
         </button>
-        <button type="button" className={button} onClick={close}>
+        <button type="button" className="mint-btn mint-btn-ghost ms-3" onClick={close}>
+          <Icon name="close" size={14} />
           {t("slides.exit")}
         </button>
       </footer>

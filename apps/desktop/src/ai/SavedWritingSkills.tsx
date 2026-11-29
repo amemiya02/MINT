@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useT } from "../i18n/index.ts";
 import type { Platform } from "../platform/platform.ts";
+import { Icon } from "../ui/Icon.tsx";
 import {
   exportWritingSkill,
   importWritingSkill,
@@ -14,10 +15,7 @@ import {
 import { WritingSkillDetails, WritingSkillRequirements } from "./WritingSkillPlan.tsx";
 import { writingSkillName } from "./writing-skills.ts";
 
-const fieldClass =
-  "min-w-0 rounded-md border border-(--mint-border) bg-(--mint-bg) px-2 py-1 focus-visible:outline-2 focus-visible:outline-(--mint-accent)";
-const buttonClass =
-  "rounded-md border border-(--mint-border) px-2 py-1 hover:bg-(--mint-hover) disabled:opacity-50";
+const labelled = "grid min-w-0 gap-1";
 
 export function useSavedWritingSkills(platform: Platform) {
   const [skills, setSkills] = useState<Awaited<ReturnType<typeof readWritingSkills>>>([]);
@@ -62,51 +60,50 @@ export function WritingSkillEditor({
 }) {
   const t = useT();
   return (
-    <fieldset
-      className="grid min-w-0 gap-2 rounded border border-(--mint-border) p-2"
-      disabled={saving}
-    >
+    <fieldset className="mint-fieldset space-y-2 text-[12.5px]" disabled={saving}>
       <legend>{t("writing.skill.saveAs")}</legend>
-      <label className="grid gap-1">
+      <label className={`${labelled} mint-label`}>
         {t("writing.skill.name")}
         <input
-          className={fieldClass}
+          className="mint-field w-full font-normal"
           maxLength={100}
           value={draft.name}
           onChange={(event) => onChange({ ...draft, name: event.target.value })}
         />
       </label>
-      <label className="grid gap-1">
-        {t("writing.skill.steps")}
+      <label className={labelled}>
+        <span className="mint-label">{t("writing.skill.steps")}</span>
         <textarea
-          className={fieldClass}
+          className="mint-field w-full"
           rows={3}
           maxLength={12_000}
           value={draft.steps}
           onChange={(event) => onChange({ ...draft, steps: event.target.value })}
         />
       </label>
-      <label className="grid gap-1">
+      <label className={`${labelled} mint-label`}>
         {t("writing.skill.result")}
         <textarea
-          className={fieldClass}
+          className="mint-field w-full font-normal"
           rows={2}
           maxLength={4_000}
           value={draft.result}
           onChange={(event) => onChange({ ...draft, result: event.target.value })}
         />
       </label>
-      <WritingSkillRequirements draft={draft} />
+      <div className="space-y-0.5">
+        <WritingSkillRequirements draft={draft} />
+      </div>
       <div className="flex flex-wrap gap-2">
         <button
           type="button"
-          className={buttonClass}
+          className="mint-btn mint-btn-primary"
           disabled={!validWritingSkillDraft(draft)}
           onClick={onSave}
         >
           {t("writing.skill.save")}
         </button>
-        <button type="button" className={buttonClass} onClick={onCancel}>
+        <button type="button" className="mint-btn" onClick={onCancel}>
           {t("unsaved.cancel")}
         </button>
       </div>
@@ -162,29 +159,43 @@ export function WritingSkillChoices({
 
   return (
     <fieldset aria-label={t("writing.skill.list")} className="min-w-0 space-y-2" disabled={pending}>
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-col gap-0.5">
         {suggestions.map((id) => (
-          <button key={id} type="button" className={buttonClass} onClick={() => onChoose(id)}>
-            /{id} · {writingSkillName(t, id, skills)}
+          <button
+            key={id}
+            type="button"
+            className="mint-list-item flex-wrap gap-x-1 wrap-anywhere"
+            onClick={() => onChoose(id)}
+          >
+            <span className="font-(family-name:--mint-font-code) text-xs text-(--mint-accent)">
+              /{id}
+            </span>
+            <span className="text-(--mint-muted)"> · </span>
+            {writingSkillName(t, id, skills)}
           </button>
         ))}
         {showImport && !imported && (
-          <button type="button" className={buttonClass} onClick={() => void pick()}>
+          <button
+            type="button"
+            className="mint-btn mint-btn-ghost mint-btn-sm self-start"
+            onClick={() => void pick()}
+          >
+            <Icon name="plus" size={14} />
             {t("writing.skill.import")}
           </button>
         )}
       </div>
       {imported && (
-        <fieldset className="min-w-0 space-y-2 rounded border border-(--mint-border) p-2">
+        <fieldset className="mint-fieldset space-y-1 text-[12.5px]">
           <legend>{t("writing.skill.reviewImport")}</legend>
           <WritingSkillDetails draft={imported} />
-          <div className="flex flex-wrap gap-2">
-            <button type="button" className={buttonClass} onClick={() => void save()}>
+          <div className="flex flex-wrap gap-2 pt-1">
+            <button type="button" className="mint-btn mint-btn-primary" onClick={() => void save()}>
               {t("writing.skill.save")}
             </button>
             <button
               type="button"
-              className={buttonClass}
+              className="mint-btn"
               onClick={() => {
                 setImported(undefined);
                 setError(undefined);
@@ -195,7 +206,11 @@ export function WritingSkillChoices({
           </div>
         </fieldset>
       )}
-      {error && <p role="alert">{t(`writing.skill.${error}`)}</p>}
+      {error && (
+        <p role="alert" className="mint-notice mint-notice-error">
+          {t(`writing.skill.${error}`)}
+        </p>
+      )}
     </fieldset>
   );
 }
@@ -226,10 +241,20 @@ export function ExportWritingSkillButton({
 
   return (
     <>
-      <button type="button" className={buttonClass} disabled={pending} onClick={() => void save()}>
+      <button
+        type="button"
+        className="mint-btn mint-btn-sm"
+        disabled={pending}
+        onClick={() => void save()}
+      >
+        <Icon name="download" size={14} />
         {t("writing.skill.export")}
       </button>
-      {failed && <p role="alert">{t("writing.skill.exportFailed")}</p>}
+      {failed && (
+        <p role="alert" className="mint-notice mint-notice-error">
+          {t("writing.skill.exportFailed")}
+        </p>
+      )}
     </>
   );
 }

@@ -62,9 +62,12 @@ export function Outline({ editor }: { readonly editor: MintEditor | null }) {
   const minLevel = Math.min(...headings.map((h) => h.level));
 
   return (
-    <nav aria-label={t("outline.label")} className="min-h-0 flex-1 overflow-auto px-1 py-1">
+    <nav
+      aria-label={t("outline.label")}
+      className="mint-scroll min-h-0 flex-1 overflow-auto px-1 py-1"
+    >
       {headings.length === 0 ? (
-        <p className="px-2 py-1 text-sm text-(--mint-muted)">{t("outline.empty")}</p>
+        <p className="mint-hint px-2 py-1">{t("outline.empty")}</p>
       ) : (
         <ul ref={list}>
           {headings.map((heading, index) => (
@@ -80,11 +83,10 @@ export function Outline({ editor }: { readonly editor: MintEditor | null }) {
                   editor.focus();
                 }}
                 className={[
-                  "block truncate rounded-sm py-0.5 pr-2 text-sm outline-none",
-                  "focus-visible:ring-2 focus-visible:ring-(--mint-accent)",
-                  index === current
-                    ? "bg-(--mint-selected) font-medium"
-                    : "hover:bg-(--mint-hover)",
+                  "mint-list-item block truncate leading-[22px]",
+                  "aria-[current=location]:bg-(--mint-accent-soft) aria-[current=location]:font-medium",
+                  "aria-[current=location]:text-(--mint-fg)",
+                  heading.level > minLevel ? "text-(--mint-muted)" : "",
                 ].join(" ")}
                 style={{ paddingLeft: `${(heading.level - minLevel) * 12 + 8}px` }}
               >

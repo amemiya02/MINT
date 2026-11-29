@@ -3,6 +3,9 @@
 /* Theme variables (built-in light and dark themes); documented in docs/themes.md. */
 @import "./theme/builtin.css";
 
+/* Buttons, fields, cards, dialogs: the shared interface kit. */
+@import "./ui/ui.css";
+
 html,
 body,
 #root {

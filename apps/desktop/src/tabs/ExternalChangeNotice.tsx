@@ -6,9 +6,6 @@ import { DocumentDiff } from "./DocumentDiff.tsx";
 import { tabName } from "./tab-name.ts";
 import type { Tab } from "./tab-store.ts";
 
-const buttonClass =
-  "shrink-0 rounded-md border border-current/30 px-3 py-0.5 hover:bg-(--mint-hover) focus-visible:outline-2 focus-visible:outline-(--mint-accent)";
-
 /** Tells the user that another program changed, deleted or moved the tab's document. */
 export function ExternalChangeNotice({ tab }: { readonly tab: Tab }) {
   const t = useT();
@@ -22,7 +19,7 @@ export function ExternalChangeNotice({ tab }: { readonly tab: Tab }) {
     <>
       <div
         role="alert"
-        className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-(--mint-border) bg-(--mint-notice-bg) px-4 py-2 text-sm text-(--mint-notice-fg)"
+        className="mint-notice mint-notice-warn flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 mint-notice-bar"
       >
         {external.kind === "conflict" ? (
           <>
@@ -30,19 +27,23 @@ export function ExternalChangeNotice({ tab }: { readonly tab: Tab }) {
             <span className="flex gap-2">
               <button
                 type="button"
-                className={buttonClass}
+                className="mint-btn mint-btn-sm"
                 onClick={() => store.resolveConflict(tab.id, "keepMine")}
               >
                 {t("external.keepMine")}
               </button>
               <button
                 type="button"
-                className={buttonClass}
+                className="mint-btn mint-btn-sm"
                 onClick={() => store.resolveConflict(tab.id, "loadDisk")}
               >
                 {t("external.loadDisk")}
               </button>
-              <button type="button" className={buttonClass} onClick={() => setComparing(true)}>
+              <button
+                type="button"
+                className="mint-btn mint-btn-sm"
+                onClick={() => setComparing(true)}
+              >
                 {t("external.compare")}
               </button>
             </span>
@@ -51,12 +52,16 @@ export function ExternalChangeNotice({ tab }: { readonly tab: Tab }) {
           <>
             <span>{t("external.missing", { name })}</span>
             <span className="flex gap-2">
-              <button type="button" className={buttonClass} onClick={() => void store.save(tab.id)}>
+              <button
+                type="button"
+                className="mint-btn mint-btn-sm"
+                onClick={() => void store.save(tab.id)}
+              >
                 {t("external.save")}
               </button>
               <button
                 type="button"
-                className={buttonClass}
+                className="mint-btn mint-btn-sm"
                 onClick={() => store.dismissExternal(tab.id)}
               >
                 {t("external.dismiss")}
@@ -101,35 +106,23 @@ function CompareDialog({ name, local, disk, onChoose, onClose }: CompareDialogPr
     <dialog
       {...dialogProps}
       aria-labelledby={titleId}
-      className="m-auto flex max-h-[80vh] w-[min(48rem,calc(100%-2rem))] flex-col rounded-lg border border-(--mint-border) bg-(--mint-bg) p-0 text-(--mint-fg) shadow-xl backdrop:bg-black/30"
+      className="mint-dialog m-auto max-h-[80vh] w-[min(48rem,calc(100%-2rem))] flex-col p-0 open:flex"
     >
-      <div className="border-b border-(--mint-border) px-5 py-3">
-        <h2 id={titleId} className="text-base font-medium">
+      <div className="border-b border-(--mint-line) px-5 py-3">
+        <h2 id={titleId} className="mint-dialog-title">
           {t("external.compare.title")}
         </h2>
-        <p className="text-xs text-(--mint-muted)">{t("external.compare.legend", { name })}</p>
+        <p className="mint-hint">{t("external.compare.legend", { name })}</p>
       </div>
       <DocumentDiff before={local} after={disk} />
-      <div className="flex justify-end gap-2 border-t border-(--mint-border) px-5 py-3 text-sm">
-        <button
-          type="button"
-          className="rounded-md border border-(--mint-border) px-3 py-1 hover:bg-(--mint-hover) focus-visible:outline-2 focus-visible:outline-(--mint-accent)"
-          onClick={close}
-        >
+      <div className="flex justify-end gap-2 border-t border-(--mint-line) px-5 py-3">
+        <button type="button" className="mint-btn mint-btn-ghost" onClick={close}>
           {t("external.compare.close")}
         </button>
-        <button
-          type="button"
-          className="rounded-md border border-(--mint-border) px-3 py-1 hover:bg-(--mint-hover) focus-visible:outline-2 focus-visible:outline-(--mint-accent)"
-          onClick={() => choose("keepMine")}
-        >
+        <button type="button" className="mint-btn" onClick={() => choose("keepMine")}>
           {t("external.keepMine")}
         </button>
-        <button
-          type="button"
-          className="rounded-md border border-(--mint-border) px-3 py-1 hover:bg-(--mint-hover) focus-visible:outline-2 focus-visible:outline-(--mint-accent)"
-          onClick={() => choose("loadDisk")}
-        >
+        <button type="button" className="mint-btn" onClick={() => choose("loadDisk")}>
           {t("external.loadDisk")}
         </button>
       </div>

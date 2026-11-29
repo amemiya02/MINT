@@ -29,7 +29,7 @@ export function FormattingToolbar({
         name: tabName(t, tab),
       })}
       aria-orientation={vertical ? "vertical" : "horizontal"}
-      className={`flex shrink-0 items-center gap-1 border-(--mint-border) p-1 ${vertical ? "flex-col border-r" : "border-b"}`}
+      className={`flex shrink-0 items-center gap-0.5 border-(--mint-line) bg-(--mint-surface) p-1 ${vertical ? "flex-col border-r" : "border-b"}`}
     >
       {formats.map((command, index) => (
         <button
@@ -54,7 +54,7 @@ export function FormattingToolbar({
             editor?.execute(command.editor[0]);
             editor?.focus();
           }}
-          className="rounded px-2 py-1 text-sm hover:bg-(--mint-hover) focus-visible:outline-2 focus-visible:outline-(--mint-accent)"
+          className="mint-btn mint-btn-sm border-transparent"
         >
           {t(command.title)}
         </button>

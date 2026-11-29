@@ -1,10 +1,9 @@
 import { useRef, useState } from "react";
 import { useT } from "../i18n/index.ts";
 import type { Platform, ZoteroItem, ZoteroPage } from "../platform/platform.ts";
+import { Icon } from "../ui/Icon.tsx";
 
 const pageSize = 50;
-const buttonClass =
-  "rounded border border-(--mint-border) px-2 py-1 hover:bg-(--mint-hover) focus-visible:outline-2 disabled:opacity-50";
 
 function bibliography(item: ZoteroItem, t: ReturnType<typeof useT>): string {
   return [
@@ -63,7 +62,7 @@ export function ZoteroMaterialPicker({
   return (
     <fieldset
       aria-label={t("materials.zotero.add")}
-      className="space-y-2"
+      className="min-w-0 space-y-2"
       onKeyDown={(event) => {
         if (event.key === "Escape" && access !== "closed" && !event.nativeEvent.isComposing) {
           event.preventDefault();
@@ -75,23 +74,27 @@ export function ZoteroMaterialPicker({
       <button
         ref={trigger}
         type="button"
-        className={buttonClass}
+        className="mint-btn mint-btn-sm"
         aria-expanded={access !== "closed"}
         onClick={() => (access === "closed" ? setAccess("prompt") : close())}
       >
+        <Icon name="book" size={14} />
         {t("materials.zotero.add")}
       </button>
       {access === "prompt" && (
         <fieldset
           aria-label={t("materials.zotero.tool")}
-          className="space-y-2 rounded border border-(--mint-border) p-2"
+          className="mint-notice mint-notice-warn min-w-0 space-y-1.5"
         >
-          <p role="status">{t("materials.zotero.confirm")}</p>
+          <p role="status" className="flex items-start gap-1.5 font-medium">
+            <Icon name="shield" size={14} className="mt-0.5 shrink-0" />
+            {t("materials.zotero.confirm")}
+          </p>
           <p>{t("materials.zotero.disclosure")}</p>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-2 pt-1">
             <button
               type="button"
-              className={buttonClass}
+              className="mint-btn mint-btn-primary mint-btn-sm"
               onClick={() => {
                 setAccess("allowed");
                 void read("");
@@ -99,7 +102,7 @@ export function ZoteroMaterialPicker({
             >
               {t("materials.allowOnce")}
             </button>
-            <button type="button" className={buttonClass} onClick={close}>
+            <button type="button" className="mint-btn mint-btn-sm" onClick={close}>
               {t("plugin.deny")}
             </button>
           </div>
@@ -108,14 +111,14 @@ export function ZoteroMaterialPicker({
       {access === "allowed" && (
         <fieldset
           aria-label={t("materials.zotero.tool")}
-          className="space-y-2 rounded border border-(--mint-border) p-2"
+          className="min-w-0 space-y-2 border-t border-(--mint-line) pt-2"
         >
           <div className="flex flex-wrap items-end gap-2">
-            <label className="grid min-w-0 grow gap-1">
-              {t("materials.zotero.search")}
+            <label className="grid min-w-0 flex-1 basis-40 gap-1">
+              <span className="mint-label">{t("materials.zotero.search")}</span>
               <input
                 type="search"
-                className="w-full rounded border border-(--mint-border) bg-(--mint-bg) p-1"
+                className="mint-field w-full"
                 value={query}
                 maxLength={200}
                 onChange={(event) => setQuery(event.target.value)}
@@ -128,27 +131,40 @@ export function ZoteroMaterialPicker({
             </label>
             <button
               type="button"
-              className={buttonClass}
+              className="mint-btn"
               disabled={loading}
               onClick={() => void read(query.trim())}
             >
+              <Icon name="search" size={14} />
               {t("materials.zotero.searchButton")}
             </button>
-            <button type="button" className={buttonClass} onClick={close}>
+            <button type="button" className="mint-btn mint-btn-ghost" onClick={close}>
               {t("settings.close")}
             </button>
           </div>
-          {loading && <p role="status">{t("zotero.loading")}</p>}
-          {failed && <p role="alert">{t("zotero.unavailable")}</p>}
+          {loading && (
+            <p role="status">
+              <span className="mint-working">{t("zotero.loading")}</span>
+            </p>
+          )}
+          {failed && (
+            <p role="alert" className="mint-notice mint-notice-error">
+              {t("zotero.unavailable")}
+            </p>
+          )}
           {results && (
             <>
-              {results.page.items.length === 0 && <p role="status">{t("zotero.empty")}</p>}
-              <ul className="max-h-36 space-y-1 overflow-auto">
+              {results.page.items.length === 0 && (
+                <p role="status" className="mint-hint">
+                  {t("zotero.empty")}
+                </p>
+              )}
+              <ul className="mint-scroll max-h-44 space-y-1 overflow-auto">
                 {results.page.items.map((item) => (
-                  <li key={item.key} className="space-y-1 wrap-anywhere">
+                  <li key={item.key} className="wrap-anywhere">
                     <button
                       type="button"
-                      className={`${buttonClass} text-start`}
+                      className="w-full rounded-(--mint-radius-s) px-2 py-1 text-start font-medium hover:bg-(--mint-hover) focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--mint-accent)"
                       onClick={() => {
                         if (
                           add(
@@ -161,7 +177,7 @@ export function ZoteroMaterialPicker({
                     >
                       {item.title}
                     </button>
-                    <p className="text-(--mint-muted)">
+                    <p className="mint-hint px-2">
                       {[...(item.creators ?? []), item.date, item.publication, item.key]
                         .filter(Boolean)
                         .join(" · ")}
@@ -173,7 +189,7 @@ export function ZoteroMaterialPicker({
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
-                    className={buttonClass}
+                    className="mint-btn mint-btn-ghost mint-btn-sm"
                     disabled={results.start === 0}
                     onClick={() => void read(results.query, results.start - pageSize)}
                   >
@@ -181,7 +197,7 @@ export function ZoteroMaterialPicker({
                   </button>
                   <button
                     type="button"
-                    className={buttonClass}
+                    className="mint-btn mint-btn-ghost mint-btn-sm"
                     disabled={!results.page.next}
                     onClick={() => void read(results.query, results.start + pageSize)}
                   >

@@ -106,9 +106,7 @@ export function useWritingPreferences(
   };
 }
 
-const field = "w-full rounded border border-(--mint-border) bg-(--mint-bg) px-2 py-1";
-const button =
-  "rounded border border-(--mint-border) px-2 py-1 hover:bg-(--mint-hover) disabled:opacity-50";
+const labelled = "grid min-w-0 gap-1";
 
 export function AppliedWritingPreferences({
   preferences,
@@ -118,11 +116,12 @@ export function AppliedWritingPreferences({
   const t = useT();
   if (!preferences.length) return null;
   return (
-    <ul className="space-y-1">
+    <ul className="space-y-1.5 text-[12.5px]">
       {preferences.map(({ topic, guidance, scope }) => (
         <li key={preferenceKey(topic)} className="wrap-anywhere">
-          <span className="font-medium">{topic}</span> · {t(`writing.preference.${scope}`)}
-          <p className="whitespace-pre-wrap">{guidance}</p>
+          <span className="font-medium">{topic}</span>
+          <span className="text-(--mint-muted)"> · {t(`writing.preference.${scope}`)}</span>
+          <p className="whitespace-pre-wrap text-(--mint-muted)">{guidance}</p>
         </li>
       ))}
     </ul>
@@ -175,27 +174,28 @@ export function WritingPreferences({
   }
 
   return (
-    <fieldset
-      disabled={disabled}
-      className="min-w-0 space-y-1 rounded border border-(--mint-border) p-2 text-xs"
-    >
-      <legend className="px-1">{t("writing.preference.toSend")}</legend>
-      {preferences.loadFailed && <p role="alert">{t("writing.preference.loadFailed")}</p>}
+    <fieldset disabled={disabled} className="mint-fieldset space-y-1.5 text-[12.5px]">
+      <legend>{t("writing.preference.toSend")}</legend>
+      {preferences.loadFailed && (
+        <p role="alert" className="mint-notice mint-notice-error">
+          {t("writing.preference.loadFailed")}
+        </p>
+      )}
       <AppliedWritingPreferences preferences={preferences.applied} />
       <details
         ref={editor}
-        className="space-y-2"
+        className="mint-disclosure space-y-2"
         onToggle={(event) => {
           if (event.currentTarget.open && correction)
             setGuidance((current) => current || correction.trim());
         }}
       >
-        <summary className="cursor-pointer">{t("writing.preference.remember")}</summary>
-        <p className="text-(--mint-muted)">{t("writing.preference.priority")}</p>
-        <label className="block">
-          {t("writing.preference.scope")}
+        <summary>{t("writing.preference.remember")}</summary>
+        <p className="mint-hint">{t("writing.preference.priority")}</p>
+        <label className={labelled}>
+          <span className="mint-label">{t("writing.preference.scope")}</span>
           <select
-            className={field}
+            className="mint-field w-full"
             value={selectedScope}
             onChange={(event) => setScope(event.target.value as WritingPreferenceScope)}
           >
@@ -204,11 +204,11 @@ export function WritingPreferences({
             <option value="personal">{t("writing.preference.personal")}</option>
           </select>
         </label>
-        <label className="block">
-          {t("writing.preference.topic")}
+        <label className={labelled}>
+          <span className="mint-label">{t("writing.preference.topic")}</span>
           <input
             ref={topicInput}
-            className={field}
+            className="mint-field w-full"
             value={topic}
             onChange={(event) => setTopic(event.target.value)}
             onKeyDown={(event) => {
@@ -216,19 +216,23 @@ export function WritingPreferences({
             }}
           />
         </label>
-        <label className="block">
-          {t("writing.preference.guidance")}
+        <label className={labelled}>
+          <span className="mint-label">{t("writing.preference.guidance")}</span>
           <textarea
             rows={2}
-            className={field}
+            className="mint-field w-full"
             value={guidance}
             onChange={(event) => setGuidance(event.target.value)}
           />
         </label>
-        {saveFailed && <p role="alert">{t("writing.preference.saveFailed")}</p>}
+        {saveFailed && (
+          <p role="alert" className="mint-notice mint-notice-error">
+            {t("writing.preference.saveFailed")}
+          </p>
+        )}
         <button
           type="button"
-          className={button}
+          className="mint-btn mint-btn-sm"
           disabled={!topic.trim() || !guidance.trim() || !preferences.available}
           onClick={() => void remember()}
         >

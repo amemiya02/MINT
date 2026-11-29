@@ -29,32 +29,38 @@ export function Backlinks({
   return (
     <aside
       aria-label={t("backlinks.label")}
-      className="flex h-full w-60 shrink-0 flex-col gap-2 overflow-auto border-r border-(--mint-border) bg-(--mint-sidebar-bg) p-2 text-sm"
+      className="flex h-full w-60 shrink-0 flex-col border-r border-(--mint-line) bg-(--mint-sidebar-bg) text-[13px]"
     >
-      <h2 className="font-semibold">{t("backlinks.label")}</h2>
-      {!folder || !targetPath ? (
-        <p>{t("backlinks.needDocument")}</p>
-      ) : results === "error" ? (
-        <p role="alert">{t("plugin.folderError")}</p>
-      ) : !results ? (
-        <p>{t("search.searching")}</p>
-      ) : !results.length ? (
-        <p>{t("backlinks.empty")}</p>
-      ) : (
-        results.map((link) => (
-          <button
-            type="button"
-            key={JSON.stringify([link.sourcePath, link.from])}
-            onClick={() => onOpen(link)}
-            className="break-words rounded px-2 py-1 text-left hover:bg-(--mint-hover)"
-          >
-            <span className="block font-medium">
-              {relativePath(folder, link.sourcePath)} · {link.line}:{link.column}
-            </span>
-            {link.context}
-          </button>
-        ))
-      )}
+      <h2 className="mint-pane-title flex h-8 shrink-0 items-center border-b border-(--mint-line) px-3">
+        {t("backlinks.label")}
+      </h2>
+      <div className="mint-scroll flex min-h-0 flex-1 flex-col gap-0.5 overflow-auto p-1">
+        {!folder || !targetPath ? (
+          <p className="mint-hint px-2 py-1">{t("backlinks.needDocument")}</p>
+        ) : results === "error" ? (
+          <p role="alert" className="mint-notice mint-notice-error m-1">
+            {t("plugin.folderError")}
+          </p>
+        ) : !results ? (
+          <p className="mint-working px-2 py-1">{t("search.searching")}</p>
+        ) : !results.length ? (
+          <p className="mint-hint px-2 py-1">{t("backlinks.empty")}</p>
+        ) : (
+          results.map((link) => (
+            <button
+              type="button"
+              key={JSON.stringify([link.sourcePath, link.from])}
+              onClick={() => onOpen(link)}
+              className="mint-list-item shrink-0 flex-col items-start gap-0 py-1"
+            >
+              <span className="block text-[12.5px] font-medium break-words">
+                {relativePath(folder, link.sourcePath)} · {link.line}:{link.column}
+              </span>
+              <span className="mint-hint">{link.context}</span>
+            </button>
+          ))
+        )}
+      </div>
     </aside>
   );
 }

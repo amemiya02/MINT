@@ -1,6 +1,7 @@
 import { type ClipboardEvent, type DragEvent, useMemo, useRef, useState } from "react";
 import { useT } from "../i18n/index.ts";
 import type { Platform } from "../platform/platform.ts";
+import { Icon } from "../ui/Icon.tsx";
 import { MaterialRangeEditor } from "./MaterialRangeEditor.tsx";
 import { type VisionCheck, VisionControl } from "./ModelVision.tsx";
 import { materialLabel } from "./material-display.ts";
@@ -14,10 +15,10 @@ import {
 import { hasTaskImages, type NamedMaterial } from "./writing-sender.ts";
 import { ZoteroMaterialPicker } from "./ZoteroMaterialPicker.tsx";
 
-const previewClass =
-  "max-h-28 overflow-auto whitespace-pre-wrap wrap-anywhere rounded bg-(--mint-hover) p-2";
-const buttonClass =
-  "rounded border border-(--mint-border) px-2 py-1 hover:bg-(--mint-hover) focus-visible:outline-2 disabled:opacity-50";
+// A translucent well, so a preview reads the same on a tinted panel and on a white card.
+const previewClass = "mint-pre mint-scroll max-h-28";
+const term = "max-w-28 text-(--mint-muted)";
+const rowAction = "mint-icon-btn size-6";
 
 export interface MaterialEntry {
   readonly id: string | number;
@@ -131,7 +132,7 @@ export function MaterialPreview({ material }: { readonly material: NamedMaterial
   const t = useT();
   return material.image ? (
     <img
-      className="max-h-36 max-w-full object-contain"
+      className="max-h-36 max-w-full rounded-(--mint-radius-s) object-contain"
       src={material.image}
       alt={materialLabel(material, t)}
     />
@@ -169,20 +170,15 @@ export function TaskContextChecklist({
 }) {
   const t = useT();
   return (
-    <fieldset
-      className="space-y-2 rounded border border-(--mint-border) p-2 text-xs"
-      {...materialDropHandlers(named)}
-    >
-      <legend className="px-1">
-        {t(handlingFull ? "writing.context" : "materials.capacity.sources")}
-      </legend>
-      <dl className="space-y-1 wrap-anywhere">
-        <div className="flex flex-wrap gap-x-2">
-          <dt className="font-medium">{t("writing.recipient")}</dt>
+    <fieldset className="mint-fieldset space-y-2 text-[12.5px]" {...materialDropHandlers(named)}>
+      <legend>{t(handlingFull ? "writing.context" : "materials.capacity.sources")}</legend>
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 wrap-anywhere">
+        <div className="contents">
+          <dt className={term}>{t("writing.recipient")}</dt>
           <dd>{recipient ?? t("writing.chooseRecipient")}</dd>
         </div>
-        <div>
-          <dt className="font-medium">{t("writing.scope.selection")}</dt>
+        <div className="contents">
+          <dt className={term}>{t("writing.scope.selection")}</dt>
           <dd>
             {selection === undefined ? (
               t("materials.noSelection")
@@ -191,13 +187,14 @@ export function TaskContextChecklist({
             )}
           </dd>
         </div>
-        <div>
-          <dt className="font-medium">{t("materials.currentDraft")}</dt>
+        <div className="contents">
+          <dt className={term}>{t("materials.currentDraft")}</dt>
           <dd>
             {includeDraft && (
               <label className="flex items-start gap-2">
                 <input
                   type="checkbox"
+                  className="mint-check mt-0.5"
                   checked={!!draft}
                   onChange={(event) => includeDraft(event.target.checked)}
                 />
@@ -207,12 +204,12 @@ export function TaskContextChecklist({
             {draft ? (
               <>
                 <span>{draft.name}</span>{" "}
-                <span>
+                <span className="text-(--mint-muted)">
                   {t("materials.capacity.lineCount", {
                     count: String(sourceLines(draft.text).length),
                   })}
                 </span>
-                <pre className={previewClass}>{draft.text}</pre>
+                <pre className={`${previewClass} mt-1`}>{draft.text}</pre>
               </>
             ) : !includeDraft ? (
               t(emptyDraft ? "materials.emptyDraft" : "materials.excluded")
@@ -221,15 +218,19 @@ export function TaskContextChecklist({
         </div>
       </dl>
       {named.entries.length > 0 && (
-        <ul className="space-y-1">
+        <ul className="space-y-0.5 border-t border-(--mint-line) pt-2">
           {named.entries.map(({ id, material, tool }) => (
-            <li key={id} className="flex items-start justify-between gap-2">
-              <details className="min-w-0 flex-1" open={tool === "zotero" || undefined}>
-                <summary className="cursor-pointer wrap-anywhere">
+            <li key={id} className="flex items-start gap-1.5">
+              <Icon name="file" size={14} className="mt-[5px] shrink-0 text-(--mint-muted)" />
+              <details
+                className="mint-disclosure min-w-0 flex-1"
+                open={tool === "zotero" || undefined}
+              >
+                <summary className="text-(--mint-fg) wrap-anywhere">
                   {materialLabel(material, t)}
                 </summary>
                 {!material.image && (
-                  <p>
+                  <p className="mint-hint">
                     {t("materials.capacity.lineCount", {
                       count: String(sourceLines(material.text).length),
                     })}
@@ -237,14 +238,16 @@ export function TaskContextChecklist({
                 )}
                 <MaterialPreview material={material} />
               </details>
-              <div className="flex flex-wrap gap-1">
+              <div className="flex shrink-0 gap-0.5">
                 {named.isRange(id) && (
-                  <button type="button" className={buttonClass} onClick={() => named.edit(id)}>
-                    {t("materials.edit", { name: material.name })}
+                  <button type="button" className={rowAction} onClick={() => named.edit(id)}>
+                    <Icon name="pen" size={14} />
+                    <span className="sr-only">{t("materials.edit", { name: material.name })}</span>
                   </button>
                 )}
-                <button type="button" className={buttonClass} onClick={() => named.remove(id)}>
-                  {t("materials.remove", { name: material.name })}
+                <button type="button" className={rowAction} onClick={() => named.remove(id)}>
+                  <Icon name="close" size={14} />
+                  <span className="sr-only">{t("materials.remove", { name: material.name })}</span>
                 </button>
               </div>
             </li>
@@ -253,16 +256,17 @@ export function TaskContextChecklist({
       )}
       <MaterialPicker platform={platform} named={named} vision={vision} />
       {folder && onSearchChange && (
-        <div className="wrap-anywhere">
+        <div className="border-t border-(--mint-line) pt-2 wrap-anywhere">
           <label className="flex items-start gap-2">
             <input
               type="checkbox"
+              className="mint-check mt-0.5"
               checked={searchEnabled}
               onChange={(event) => onSearchChange(event.target.checked)}
             />
             {t("materials.allowSearch")}
           </label>
-          <p className="text-(--mint-muted)">{folder}</p>
+          <p className="mint-hint ps-[23px]">{folder}</p>
         </div>
       )}
     </fieldset>
@@ -305,8 +309,8 @@ export function MaterialPicker({
   return (
     <>
       {named.entries.some(({ tool }) => tool === "zotero") && (
-        <dl className="flex flex-wrap gap-x-2">
-          <dt className="font-medium">{t("materials.tools")}</dt>
+        <dl className="flex flex-wrap gap-x-3">
+          <dt className="text-(--mint-muted)">{t("materials.tools")}</dt>
           <dd>{t("materials.zotero.tool")}</dd>
         </dl>
       )}
@@ -314,12 +318,12 @@ export function MaterialPicker({
         platform={platform}
         add={(name, text) => named.paste(name, text, "zotero")}
       />
-      <details className="space-y-2">
-        <summary className="cursor-pointer">{t("materials.add")}</summary>
-        <p className="text-(--mint-muted)">{t("materials.dropHint")}</p>
+      <details className="mint-disclosure space-y-2">
+        <summary>{t("materials.add")}</summary>
+        <p className="mint-hint">{t("materials.dropHint")}</p>
         <button
           type="button"
-          className={buttonClass}
+          className="mint-btn mint-btn-sm"
           onClick={() =>
             void named.read(async () => {
               const file = await platform.pickFile(
@@ -329,12 +333,13 @@ export function MaterialPicker({
             })
           }
         >
+          <Icon name="file" size={14} />
           {t("materials.chooseFile")}
         </button>
         <label className="grid gap-1">
-          {t("materials.pasted")}
+          <span className="mint-label">{t("materials.pasted")}</span>
           <textarea
-            className="rounded border border-(--mint-border) bg-(--mint-bg) p-1"
+            className="mint-field w-full"
             rows={2}
             value={pasted}
             onChange={(event) => setPasted(event.target.value)}
@@ -342,18 +347,21 @@ export function MaterialPicker({
         </label>
         <button
           type="button"
-          className={buttonClass}
+          className="mint-btn mint-btn-sm"
           disabled={!pasted.trim()}
           onClick={() => {
             if (named.paste(t("materials.pastedName"), pasted)) setPasted("");
           }}
         >
+          <Icon name="plus" size={14} />
           {t("materials.addPasted")}
         </button>
       </details>
       {named.hasRanges && vision && <VisionControl check={vision} />}
       {named.hasImages && vision?.verified !== true && (
-        <p role="alert">{t("materials.visionRequired")}</p>
+        <p role="alert" className="mint-notice mint-notice-error">
+          {t("materials.visionRequired")}
+        </p>
       )}
       {named.pending.map(({ id, source, selected }) => (
         <MaterialRangeEditor
@@ -365,8 +373,16 @@ export function MaterialPicker({
           onRemove={() => named.remove(id)}
         />
       ))}
-      {named.loading && <p role="status">{t("materials.reading")}</p>}
-      {named.error && <p role="alert">{t("materials.invalid")}</p>}
+      {named.loading && (
+        <p role="status">
+          <span className="mint-working">{t("materials.reading")}</span>
+        </p>
+      )}
+      {named.error && (
+        <p role="alert" className="mint-notice mint-notice-error">
+          {t("materials.invalid")}
+        </p>
+      )}
     </>
   );
 }

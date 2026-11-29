@@ -5,9 +5,6 @@ import { tabName } from "../tabs/tab-name.ts";
 import { ProposedSelectionEdit } from "./ProposedSelectionEdit.tsx";
 import { applyWritingSelection, type WritingSelection } from "./writing-selection.ts";
 
-const buttonClass =
-  "rounded-md border border-(--mint-border) px-2 py-1 hover:bg-(--mint-hover) focus-visible:outline-2 focus-visible:outline-(--mint-accent) disabled:opacity-50";
-
 export function ReplyExcerpt({
   reply,
   origin,
@@ -73,16 +70,16 @@ export function ReplyExcerpt({
       <textarea
         ref={replyField}
         aria-label={t("writing.reply")}
-        className="block w-full resize-y rounded bg-(--mint-hover) p-2 font-mono focus-visible:outline-2 focus-visible:outline-(--mint-accent)"
+        className="mint-field mint-scroll block w-full font-(family-name:--mint-font-code) text-xs text-(--mint-fg)"
         readOnly
         rows={3}
         value={reply}
       />
-      <div className="flex flex-wrap gap-1">
+      <div className="flex flex-wrap gap-1.5">
         {cursorTab && (
           <button
             type="button"
-            className={buttonClass}
+            className="mint-btn mint-btn-sm"
             title={cursorTab.path ?? undefined}
             disabled={!excerpt || replacing || !!cursorTab.external}
             onClick={insertAtCursor}
@@ -93,7 +90,7 @@ export function ReplyExcerpt({
         {originTab && (
           <button
             type="button"
-            className={buttonClass}
+            className="mint-btn mint-btn-sm"
             title={originTab.path ?? undefined}
             disabled={!excerpt || replacing}
             onClick={() => void replaceOriginal()}
@@ -103,7 +100,7 @@ export function ReplyExcerpt({
         )}
         <button
           type="button"
-          className={buttonClass}
+          className="mint-btn mint-btn-sm"
           disabled={!excerpt || replacing}
           onClick={() => {
             store.restoreDocument(null, excerpt);
@@ -115,9 +112,10 @@ export function ReplyExcerpt({
       </div>
       {comparison && (
         <>
-          <label className="flex items-center gap-1">
+          <label className="flex items-center gap-1.5 text-[12.5px] text-(--mint-muted)">
             <input
               type="checkbox"
+              className="mint-check"
               checked={showSource}
               onChange={(event) => setShowSource(event.target.checked)}
             />

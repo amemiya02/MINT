@@ -1,6 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { type MessageKey, useT } from "../i18n/index.ts";
 import type { Platform } from "../platform/platform.ts";
+import { Icon } from "../ui/Icon.tsx";
 import { ConnectionSection } from "./ConnectionSection.tsx";
 import {
   type AgentAccess,
@@ -38,22 +39,20 @@ import {
 import type { WritingRequest } from "./writing-sender.ts";
 import type { SavedTurn } from "./writing-tasks.ts";
 
-const buttonClass =
-  "rounded-md border border-(--mint-border) px-3 py-1 hover:bg-(--mint-hover) focus-visible:outline-2 focus-visible:outline-(--mint-accent) disabled:opacity-50";
-const fieldClass =
-  "w-full rounded-md border border-(--mint-border) bg-(--mint-bg) px-2 py-1 focus-visible:outline-2 focus-visible:outline-(--mint-accent)";
+const labelClass = "flex min-w-0 flex-col gap-1";
+const pathClass = "font-(family-name:--mint-font-code) text-xs";
 
 export function ExternalAgentAccessNotice({ access }: { readonly access: AgentAccess }) {
   const t = useT();
   return (
-    <>
-      <p>
+    <div className="flex min-w-0 flex-col gap-1 text-xs leading-normal">
+      <p className="font-medium">
         {t("agent.processAccess")} {t(`agent.${access}Access`)}
       </p>
       <p>{t(access === "taskCopy" ? "agent.taskCopyTools" : "agent.tools")}</p>
       <p>{t(access === "taskCopy" ? "agent.taskCopyLogin" : "agent.usesLogin")}</p>
       <p>{t("agent.retention")}</p>
-    </>
+    </div>
   );
 }
 
@@ -66,10 +65,8 @@ export function ExternalAgentSettings({
 }) {
   const t = useT();
   return (
-    <ConnectionSection title={t("agent.title")} preserveContent>
-      <div className="px-3 pb-3">
-        <ExternalAgentPanel platform={platform} onConnectionsChanged={onConnectionsChanged} />
-      </div>
+    <ConnectionSection title={t("agent.title")} icon="terminal" preserveContent>
+      <ExternalAgentPanel platform={platform} onConnectionsChanged={onConnectionsChanged} />
     </ConnectionSection>
   );
 }
@@ -145,27 +142,32 @@ export function ExternalAgentDialog({
         close();
       }}
       aria-labelledby={title}
-      className="m-auto max-h-[85vh] w-[min(32rem,calc(100%-2rem))] rounded-lg border border-(--mint-border) bg-(--mint-bg) p-4 text-(--mint-fg) shadow-xl backdrop:bg-black/30"
+      className="mint-dialog mint-scroll m-auto max-h-[85vh] w-[min(34rem,calc(100%-2rem))] p-0"
     >
-      <div className="mb-3 flex items-center justify-between gap-3">
-        <h2 id={title}>{t("agent.askTitle")}</h2>
-        <button type="button" className={buttonClass} onClick={close}>
-          {t("settings.close")}
+      <div className="sticky top-0 z-10 flex items-center justify-between gap-3 bg-(--mint-raised) py-2.5 ps-4 pe-2.5">
+        <h2 id={title} className="mint-dialog-title">
+          {t("agent.askTitle")}
+        </h2>
+        <button type="button" className="mint-icon-btn" onClick={close}>
+          <Icon name="close" />
+          <span className="sr-only">{t("settings.close")}</span>
         </button>
       </div>
-      <ExternalAgentPanel
-        platform={platform.externalAgent}
-        materialsPlatform={platform}
-        folder={folder}
-        selection={selection}
-        target={target}
-        renderReply={(reply) =>
-          renderReply(reply, () => {
-            dialog.current?.close();
-            onClose();
-          })
-        }
-      />
+      <div className="px-4 pt-1 pb-4">
+        <ExternalAgentPanel
+          platform={platform.externalAgent}
+          materialsPlatform={platform}
+          folder={folder}
+          selection={selection}
+          target={target}
+          renderReply={(reply) =>
+            renderReply(reply, () => {
+              dialog.current?.close();
+              onClose();
+            })
+          }
+        />
+      </div>
     </dialog>
   );
 }
@@ -522,25 +524,26 @@ function ExternalAgentPanel({
     agent.revision === retry.agent.revision &&
     access === retry.access;
   return (
-    <div className="flex min-w-0 flex-col gap-3 text-sm">
+    <div className="flex min-w-0 flex-col gap-3 text-[13px]">
       <fieldset
         disabled={pending !== null || !!requested || !!toolPending}
         className="flex min-w-0 flex-col gap-3"
       >
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             disabled={busy}
-            className={buttonClass}
+            className="mint-btn"
             onClick={() => void run(async () => setFound(await platform.discover()))}
           >
+            <Icon name="search" size={14} />
             {t("agent.discover")}
           </button>
           {agent && saved.some((item) => item.path === agent.path) ? (
             <button
               type="button"
               disabled={busy}
-              className={buttonClass}
+              className="mint-btn mint-btn-danger ms-auto"
               onClick={() =>
                 void run(async () => {
                   await platform.forget(agent.path);
@@ -557,7 +560,7 @@ function ExternalAgentPanel({
         </div>
         {(found || saved.length > 0) && (
           <div className="flex flex-col items-start gap-1">
-            {found?.length === 0 && <p>{t("agent.noneFound")}</p>}
+            {found?.length === 0 && <p className="mint-hint">{t("agent.noneFound")}</p>}
             {[...new Set([...saved.map((item) => item.path), ...(found ?? [])])].map(
               (candidate) => (
                 <button
@@ -565,9 +568,10 @@ function ExternalAgentPanel({
                   key={candidate}
                   disabled={busy}
                   aria-pressed={agent?.path === candidate}
-                  className={`${buttonClass} max-w-full break-all text-left`}
+                  className={`mint-btn mint-btn-wrap max-w-full shrink justify-start break-all aria-pressed:border-transparent aria-pressed:bg-(--mint-accent-soft) ${pathClass}`}
                   onClick={() => inspect(candidate)}
                 >
+                  <Icon name="terminal" size={14} className="shrink-0 text-(--mint-muted)" />
                   {candidate}
                 </button>
               ),
@@ -581,21 +585,22 @@ function ExternalAgentPanel({
             if (!busy) inspect(path);
           }}
         >
-          <label className="min-w-40 flex-1">
-            {t("agent.executable")}
+          <label className={`${labelClass} min-w-40 flex-1`}>
+            <span className="mint-label">{t("agent.executable")}</span>
             <input
-              className={fieldClass}
+              className={`mint-field w-full ${pathClass}`}
+              spellCheck={false}
               value={path}
               onChange={(event) => setPath(event.target.value)}
             />
           </label>
-          <button type="submit" className={buttonClass} disabled={busy || !path.trim()}>
+          <button type="submit" className="mint-btn" disabled={busy || !path.trim()}>
             {t("agent.inspect")}
           </button>
         </form>
         {agent && (
           <form
-            className="flex flex-col gap-2 border-t border-(--mint-border) pt-3"
+            className="flex min-w-0 flex-col gap-3 border-t border-(--mint-line) pt-3"
             onSubmit={(event) => {
               event.preventDefault();
               if (
@@ -635,12 +640,12 @@ function ExternalAgentPanel({
             }}
           >
             {!materialsPlatform && (
-              <p className="break-all">{t("agent.recipient", { path: agent.path })}</p>
+              <p className="mint-hint break-all">{t("agent.recipient", { path: agent.path })}</p>
             )}
-            <label>
-              {t("agent.access")}
+            <label className={labelClass}>
+              <span className="mint-label">{t("agent.access")}</span>
               <select
-                className={fieldClass}
+                className="mint-field w-full"
                 value={access}
                 disabled={busy}
                 onChange={(event) => {
@@ -658,9 +663,12 @@ function ExternalAgentPanel({
                 <option value="configured">{t("agent.configured")}</option>
               </select>
             </label>
-            <ExternalAgentAccessNotice access={access} />
+            <div className="mint-notice mint-notice-warn flex items-start gap-2 text-xs">
+              <Icon name="alert" size={14} className="mt-0.5 shrink-0" />
+              <ExternalAgentAccessNotice access={access} />
+            </div>
             {materialsPlatform ? (
-              <fieldset disabled={busy}>
+              <fieldset disabled={busy} className="min-w-0">
                 <TaskContextChecklist
                   platform={materialsPlatform}
                   named={named}
@@ -669,20 +677,21 @@ function ExternalAgentPanel({
                 />
               </fieldset>
             ) : (
-              <>
-                <p className="font-medium">{t("agent.material")}</p>
-                <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-words rounded bg-(--mint-hover) p-2 text-sm">
-                  {material}
-                </pre>
-              </>
+              <div className="flex min-w-0 flex-col gap-1">
+                <p className="mint-label">{t("agent.material")}</p>
+                <pre className="mint-pre mint-scroll max-h-32">{material}</pre>
+              </div>
             )}
             {selection === undefined ? (
-              <p>{sampleInstruction}</p>
+              <p className="flex items-start gap-1.5">
+                <Icon name="comment" size={14} className="mt-0.5 shrink-0 text-(--mint-muted)" />
+                {sampleInstruction}
+              </p>
             ) : (
-              <label>
-                {t("agent.instruction")}
+              <label className="mint-composer">
+                <span className="mint-label px-3 pt-2">{t("agent.instruction")}</span>
                 <input
-                  className={fieldClass}
+                  className="mint-composer-input min-h-0 pt-1 pb-2.5"
                   value={instruction}
                   onChange={(event) => setInstruction(event.target.value)}
                 />
@@ -706,11 +715,11 @@ function ExternalAgentPanel({
                 toolEndpoint={picker.plan?.endpoint}
               />
             )}
-            <div>
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="submit"
                 ref={sendButton}
-                className={buttonClass}
+                className="mint-btn mint-btn-primary mint-btn-wrap shrink"
                 disabled={
                   busy ||
                   !preferences.available ||
@@ -728,30 +737,36 @@ function ExternalAgentPanel({
                     })
                   : t(selection === undefined ? "agent.try" : "agent.send")}
               </button>
+              <p
+                className={
+                  agent.verified.includes(access) ? "mint-badge mint-badge-success" : "mint-badge"
+                }
+              >
+                {agent.verified.includes(access) && <Icon name="check" size={11} />}
+                {t(
+                  access === "taskCopy"
+                    ? agent.verified.includes(access)
+                      ? "agent.taskCopyVerified"
+                      : "agent.taskCopyUnverified"
+                    : agent.verified.includes(access)
+                      ? "agent.verified"
+                      : "agent.unverified",
+                )}
+              </p>
             </div>
-            <p>
-              {t(
-                access === "taskCopy"
-                  ? agent.verified.includes(access)
-                    ? "agent.taskCopyVerified"
-                    : "agent.taskCopyUnverified"
-                  : agent.verified.includes(access)
-                    ? "agent.verified"
-                    : "agent.unverified",
-              )}
-            </p>
-            <p className="text-(--mint-muted)">
+            <p className="mint-hint">
               {t(access === "taskCopy" ? "agent.taskCopyFolder" : "agent.unsupported")}
             </p>
           </form>
         )}
       </fieldset>
       {agent && pending && (
-        <fieldset className="flex min-w-0 flex-col gap-2 rounded border border-(--mint-border) p-3">
-          <legend className="px-1 font-medium">
+        <fieldset className="mint-fieldset flex flex-col gap-2 bg-(--mint-notice-bg) text-(--mint-notice-fg)">
+          <legend className="flex items-center gap-1.5 text-[13px] font-medium text-(--mint-notice-fg)">
+            <Icon name="shield" size={15} className="shrink-0" />
             {t(agent.approved.length ? "agent.expand" : "agent.allow")}
           </legend>
-          <p>
+          <p className="text-[12.5px] leading-normal wrap-anywhere">
             {t("agent.consent", {
               path: agent.path,
               access: t(`agent.${access}`),
@@ -760,11 +775,11 @@ function ExternalAgentPanel({
           {pending.request.preferences && (
             <AppliedWritingPreferences preferences={pending.request.preferences} />
           )}
-          <div className="flex flex-wrap gap-2">
+          <div className="mt-1 flex flex-wrap gap-2">
             <button
               type="button"
               ref={declineButton}
-              className={buttonClass}
+              className="mint-btn"
               onClick={() => {
                 setPending(null);
                 picker.clear();
@@ -775,7 +790,7 @@ function ExternalAgentPanel({
             </button>
             <button
               type="button"
-              className={buttonClass}
+              className="mint-btn mint-btn-primary"
               onClick={() => send(agent, pending.request, true, pending.tool, pending.callLimit)}
             >
               {t("agent.allowSend")}
@@ -796,17 +811,20 @@ function ExternalAgentPanel({
       )}
       {target &&
         (taskStatus === "approval" || taskStatus === "working" || taskStatus === "paused") && (
-          <button type="button" className={buttonClass} onClick={stop}>
+          <button type="button" className="mint-btn self-start" onClick={stop}>
+            <Icon name="stop" size={14} />
             {t("writing.task.stop")}
           </button>
         )}
       {attempt && !busy && !pending && attempt.status !== "complete" && (
-        <p role="status">{t(`writing.task.${attempt.status}`)}</p>
+        <p role="status" className="mint-notice mint-notice-warn">
+          {t(`writing.task.${attempt.status}`)}
+        </p>
       )}
       {sameConnection && (
         <button
           type="button"
-          className={buttonClass}
+          className="mint-btn self-start"
           onClick={() => {
             if (agent.approved.includes(access))
               send(agent, retry.request, false, undefined, retry.callLimit);
@@ -818,13 +836,14 @@ function ExternalAgentPanel({
               });
           }}
         >
+          <Icon name="undo" size={14} />
           {t("writing.task.retry")}
         </button>
       )}
       {(partial.length > 0 || streaming) && (
         <section
           aria-label={t("writing.task.partial")}
-          className="whitespace-pre-wrap wrap-anywhere"
+          className="mint-panel mint-prose mint-scroll flex max-h-48 flex-col gap-2 overflow-auto"
         >
           {partial.map(({ id, text }) => (
             <p key={id}>{text}</p>
@@ -833,12 +852,31 @@ function ExternalAgentPanel({
         </section>
       )}
       {(busy || status || (reply && !renderReply)) && (
-        <div role="status" className="whitespace-pre-wrap break-words">
-          {busy ? t("agent.working") : status ? t(status) : reply}
+        <div
+          role="status"
+          className={
+            busy
+              ? "min-w-0"
+              : status
+                ? "mint-notice"
+                : "mint-panel mint-prose mint-scroll max-h-64 overflow-auto"
+          }
+        >
+          {busy ? (
+            <span className="mint-working">{t("agent.working")}</span>
+          ) : status ? (
+            t(status)
+          ) : (
+            reply
+          )}
         </div>
       )}
       {!busy && !status && reply && renderReply?.(reply)}
-      {error && <p role="alert">{t(error)}</p>}
+      {error && (
+        <p role="alert" className="mint-notice mint-notice-error">
+          {t(error)}
+        </p>
+      )}
     </div>
   );
 }

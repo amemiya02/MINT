@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "../i18n/index.ts";
 import type { AvailableUpdate, Platform } from "../platform/platform.ts";
 import { useSettingsStore } from "../settings/useSettings.ts";
+import { Icon } from "../ui/Icon.tsx";
 
 /** What the update notice currently shows; `idle` shows nothing. */
 export type UpdateState =
@@ -73,10 +74,9 @@ function reasonOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-const bar =
-  "flex items-center justify-between gap-3 border-b border-(--mint-border) px-4 py-2 text-sm";
-const button =
-  "shrink-0 rounded px-2 py-0.5 hover:bg-(--mint-hover) focus-visible:outline-2 focus-visible:outline-(--mint-accent)";
+/** A full-width strip: the kit's notice without its corners, ruled off from the window below. */
+const bar = "mint-notice flex items-center justify-between gap-3 mint-notice-bar";
+const message = "flex min-w-0 items-center gap-2";
 
 /** A bar at the top of the window that reports update checks and offers a new version. */
 export function UpdateNotice({ updates }: { readonly updates: Updates }) {
@@ -89,13 +89,18 @@ export function UpdateNotice({ updates }: { readonly updates: Updates }) {
     case "checkFailed":
     case "installFailed":
       return (
-        <div role="alert" className={`${bar} bg-(--mint-error-bg) text-(--mint-error-fg)`}>
-          <span>
+        <div role="alert" className={`${bar} mint-notice-error`}>
+          <span className={message}>
+            <Icon name="alert" className="shrink-0" />
             {state.kind === "checkFailed"
               ? t("update.checkFailed", { reason: state.reason })
               : t("update.installFailed", { version: state.version, reason: state.reason })}
           </span>
-          <button type="button" onClick={dismiss} className={button}>
+          <button
+            type="button"
+            onClick={dismiss}
+            className="mint-btn mint-btn-ghost mint-btn-sm text-inherit"
+          >
             {t("settings.dismiss")}
           </button>
         </div>
@@ -103,16 +108,19 @@ export function UpdateNotice({ updates }: { readonly updates: Updates }) {
     case "available":
       return (
         <div role="status" className={bar}>
-          <span>{t("update.available", { version: state.update.version })}</span>
-          <span className="flex gap-1">
+          <span className={message}>
+            <Icon name="download" className="shrink-0 text-(--mint-muted)" />
+            {t("update.available", { version: state.update.version })}
+          </span>
+          <span className="flex shrink-0 gap-1.5">
             <button
               type="button"
               onClick={() => install(state.update)}
-              className={`${button} font-medium text-(--mint-accent)`}
+              className="mint-btn mint-btn-primary mint-btn-sm"
             >
               {t("update.install")}
             </button>
-            <button type="button" onClick={dismiss} className={button}>
+            <button type="button" onClick={dismiss} className="mint-btn mint-btn-ghost mint-btn-sm">
               {t("update.later")}
             </button>
           </span>
@@ -121,15 +129,24 @@ export function UpdateNotice({ updates }: { readonly updates: Updates }) {
     case "installing":
       return (
         <div role="status" className={bar}>
-          <span>{t("update.installing", { version: state.version })}</span>
+          <span className={message}>
+            <span className="mint-spinner" />
+            {t("update.installing", { version: state.version })}
+          </span>
         </div>
       );
     case "upToDate":
     case "unavailable":
       return (
         <div role="status" className={bar}>
-          <span>{t(state.kind === "upToDate" ? "update.upToDate" : "update.unavailable")}</span>
-          <button type="button" onClick={dismiss} className={button}>
+          <span className={message}>
+            <Icon
+              name={state.kind === "upToDate" ? "check" : "info"}
+              className="shrink-0 text-(--mint-muted)"
+            />
+            {t(state.kind === "upToDate" ? "update.upToDate" : "update.unavailable")}
+          </span>
+          <button type="button" onClick={dismiss} className="mint-btn mint-btn-ghost mint-btn-sm">
             {t("settings.dismiss")}
           </button>
         </div>
