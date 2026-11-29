@@ -104,9 +104,11 @@ export const commands = [
     group: "paste",
   },
   { id: "edit.find", title: "command.edit.find", accelerator: "CmdOrCtrl+F", menu: "edit" },
+  // ⌘J as in Notion. With a selection it asks about the selection, otherwise about the document.
   {
     id: "edit.askAI",
     title: "writing.ask",
+    accelerator: "CmdOrCtrl+J",
     menu: "edit",
     group: "writing",
   },

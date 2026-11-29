@@ -1,6 +1,8 @@
 import type { EditorMode, WordCount } from "@mint/editor";
 import { type ReactNode, useSyncExternalStore } from "react";
 import { useT } from "../i18n/index.ts";
+import { ariaKeyShortcut, formatAccelerator } from "../keys.ts";
+import { useShortcut } from "../settings/useSettings.ts";
 import { useTabStore } from "../tabs/context.ts";
 import type { Tab } from "../tabs/tab-store.ts";
 import { Icon } from "../ui/Icon.tsx";
@@ -15,13 +17,15 @@ function SaveDot({ dirty }: { readonly dirty: boolean }) {
 
 /**
  * The line under the editor. Left: save state (opens version history) and editor mode.
- * Right: counts, plugin readouts, then the annotation and track-changes switches.
+ * Right: counts, plugin readouts, Ask AI, then the annotation and track-changes switches.
  * The document's name is already in the tab and the window title, so it is not repeated.
  */
 export function StatusBar(props: {
   readonly tab: Tab;
   readonly name: string;
   readonly openHistory: () => void;
+  /** Ask AI about the selection, or about the document when nothing is selected. */
+  readonly askAI: () => void;
   readonly addAnnotation: () => void;
   readonly toggleAnnotations: () => void;
   readonly annotationsOpen: boolean;
@@ -35,6 +39,7 @@ export function StatusBar(props: {
   const store = useTabStore();
   const review = tab.document.review;
   const changes = useSyncExternalStore(review.subscribe, review.getSnapshot);
+  const askShortcut = useShortcut("edit.askAI");
   return (
     <>
       {changes && (
@@ -121,6 +126,23 @@ export function StatusBar(props: {
         <span className="flex min-w-0 flex-wrap items-center justify-end gap-x-0.5">
           {wordCount && <WordCountStatus count={wordCount} />}
           {props.plugins}
+          <span className="mint-statusbar-divider" aria-hidden="true" />
+          {/* Always here, so Ask AI can be found without first selecting text. */}
+          <button
+            type="button"
+            className={statusButton}
+            title={
+              askShortcut
+                ? `${t("writing.ask")} (${formatAccelerator(askShortcut)})`
+                : t("writing.ask")
+            }
+            aria-keyshortcuts={askShortcut ? ariaKeyShortcut(askShortcut) : undefined}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={props.askAI}
+          >
+            <Icon name="sparkle" size={14} className="text-(--mint-accent)" />
+            {t("status.ai")}
+          </button>
           <span className="mint-statusbar-divider" aria-hidden="true" />
           <button
             type="button"

@@ -1043,6 +1043,7 @@ export const en = {
   "tree.untitledFolder": "Untitled Folder",
 
   "status.saved": "Saved",
+  "status.ai": "AI",
   "status.unsaved": "Unsaved changes",
   "status.mode.livePreview": "Live Preview",
   "status.mode.source": "Source Mode",

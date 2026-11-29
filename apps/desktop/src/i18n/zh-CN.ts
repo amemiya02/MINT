@@ -995,6 +995,7 @@ export const zhCN: Messages = {
   "tree.untitledFolder": "未命名文件夹",
 
   "status.saved": "已保存",
+  "status.ai": "AI",
   "status.unsaved": "有未保存的改动",
   "status.mode.livePreview": "实时预览",
   "status.mode.source": "源码模式",

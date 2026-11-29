@@ -939,6 +939,7 @@ function Window({ platform, store, recovery, onEdited }: WindowProps) {
             {active && (
               <StatusBar
                 openHistory={() => setHistoryPath(active.path)}
+                askAI={() => run.current("edit.askAI")}
                 addAnnotation={addAnnotation}
                 toggleAnnotations={() => run.current("view.annotations")}
                 annotationsOpen={annotationsOpen}

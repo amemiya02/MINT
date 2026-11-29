@@ -1,4 +1,5 @@
 import { createContext, useContext, useSyncExternalStore } from "react";
+import { type CommandId, findCommand, shortcutOf } from "../commands.ts";
 import type { SettingsState, SettingsStore } from "./settings.ts";
 
 export const SettingsContext = createContext<SettingsStore | null>(null);
@@ -14,4 +15,9 @@ export function useSettingsStore(): SettingsStore {
 export function useSettings(): SettingsState {
   const store = useSettingsStore();
   return useSyncExternalStore(store.subscribe, store.getSnapshot);
+}
+
+/** A command's active shortcut: the user's override (none if removed), else the default. */
+export function useShortcut(id: CommandId): string | undefined {
+  return shortcutOf(findCommand(id), useSettings().settings.shortcuts);
 }

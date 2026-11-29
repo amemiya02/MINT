@@ -10,10 +10,11 @@ import {
   useState,
 } from "react";
 import { useT } from "../i18n/index.ts";
+import { ariaKeyShortcut, formatAccelerator } from "../keys.ts";
 import { documentExtensions, isWithin, parentPath, relativePath } from "../paths.ts";
 import type { Platform } from "../platform/platform.ts";
 import { useDialect } from "../settings/useDialect.ts";
-import { useSettings } from "../settings/useSettings.ts";
+import { useSettings, useShortcut } from "../settings/useSettings.ts";
 import { useTabStore } from "../tabs/context.ts";
 import { Icon } from "../ui/Icon.tsx";
 import { useModalDialog } from "../window/useModalDialog.ts";
@@ -314,6 +315,8 @@ export function WritingAssistant({
   const [busyTask, setBusyTask] = useState<string | null>(null);
   const lastAsk = useRef<typeof askRequest>(null);
   const lastRestore = useRef<typeof taskRestore>(null);
+  const [refocus, setRefocus] = useState<object | null>(null);
+  const askShortcut = useShortcut("edit.askAI");
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: Changes to task records invalidate this document's saved task list.
   useEffect(() => {
@@ -359,6 +362,24 @@ export function WritingAssistant({
       setPlacement("sidebar");
       return;
     }
+    // Asking again while the composer is open, without choosing other text, returns to it
+    // rather than starting over and dropping what was typed there.
+    if (
+      origin?.editor === editor &&
+      placement &&
+      !askRequest.folder &&
+      !askRequest.startWithSkills
+    ) {
+      const { anchor, head } = editor.getSelection();
+      const range = origin.range.current();
+      if (
+        anchor === head ||
+        (Math.min(anchor, head) === range.from && Math.max(anchor, head) === range.to)
+      ) {
+        setRefocus({});
+        return;
+      }
+    }
     const selection = captureWritingSelection(editor, true);
     if (!selection) return;
     setOrigin({
@@ -369,7 +390,7 @@ export function WritingAssistant({
     });
     setRestored(null);
     setPlacement(askRequest.folder ? "sidebar" : "inline");
-  }, [askRequest, editor, origin, temporary]);
+  }, [askRequest, editor, origin, placement, temporary]);
 
   useEffect(() => () => origin?.range.release(), [origin]);
 
@@ -462,7 +483,15 @@ export function WritingAssistant({
             </button>
           )}
           {hasSelection && (
-            <button type="button" className="mint-btn mint-btn-primary" onClick={onAsk}>
+            <button
+              type="button"
+              className="mint-btn mint-btn-primary"
+              title={
+                askShortcut ? `${t("writing.ask")} (${formatAccelerator(askShortcut)})` : undefined
+              }
+              aria-keyshortcuts={askShortcut ? ariaKeyShortcut(askShortcut) : undefined}
+              onClick={onAsk}
+            >
               <Icon name="sparkle" size={14} />
               {t("writing.ask")}
             </button>
@@ -477,6 +506,7 @@ export function WritingAssistant({
           path={path}
           name={name}
           placement={placement}
+          refocus={refocus}
           preferenceRequest={preferenceRequest}
           onPreferenceOpened={clearPreferenceRequest}
           reviewStart={reviewStart?.id === origin.id ? reviewStart : null}
@@ -515,6 +545,7 @@ function Composer({
   path,
   name,
   placement,
+  refocus,
   preferenceRequest,
   onPreferenceOpened,
   reviewStart,
@@ -558,6 +589,8 @@ function Composer({
   readonly onSaved: () => void;
   readonly onBusyChange: (id: string | null) => void;
   readonly placement: "inline" | "sidebar" | null;
+  /** Changes when Ask AI is run again while this composer is open: focus returns to it. */
+  readonly refocus: object | null;
   readonly preferenceRequest: object | null;
   readonly onPreferenceOpened: () => void;
   readonly reviewStart: { readonly returnToTab: number } | null;
@@ -1053,6 +1086,12 @@ function Composer({
   useEffect(() => {
     if (placement && isActive.current && !settingsOpen) focusComposer(restored);
   }, [placement, restored, settingsOpen]);
+  const returnToComposer = useEffectEvent(() => {
+    if (placement && isActive.current) focusComposer(restored);
+  });
+  useEffect(() => {
+    if (refocus) returnToComposer();
+  }, [refocus]);
 
   function viewChanges() {
     openingChanges.current = placement !== "sidebar";
