@@ -342,7 +342,9 @@ export function FocusedWritingReview({
           </button>
         )}
       </div>
-      <div className="mint-scroll flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-4 py-3 *:shrink-0">
+      {/* flex-auto, not flex-1: in a dialog of automatic height WebKitGTK resolves a zero
+          flex basis to no height at all and the review disappears. */}
+      <div className="mint-scroll flex min-h-0 flex-auto flex-col gap-2 overflow-y-auto px-4 py-3 *:shrink-0">
         {switching && (
           <p role="status" className="mint-working">
             {t("writing.review.openingFile")}

@@ -38,7 +38,7 @@ export function DocumentDiff({
     return { lines, ranges: restoreRanges(lines) };
   }, [before, after, editable]);
   return (
-    <pre className="mint-scroll min-h-0 flex-1 overflow-auto px-5 py-3 font-(family-name:--mint-font-editor)">
+    <pre className="mint-scroll min-h-0 flex-auto overflow-auto px-5 py-3 font-(family-name:--mint-font-editor)">
       {lines.map((line, i) => {
         const text = line.text.replace(/[\r\n]+$/, "");
         const range = ranges?.get(i);
