@@ -14,6 +14,9 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  # Run on a tag (`gh workflow run release.yml --ref vX.Y.Z`) when a tag push
+  # did not start this workflow; the preflight check refuses any other ref.
+  workflow_dispatch:
 
 permissions:
   contents: write
