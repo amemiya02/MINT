@@ -140,7 +140,7 @@ export function StatusBar(props: {
             onMouseDown={(event) => event.preventDefault()}
             onClick={props.askAI}
           >
-            <Icon name="sparkle" size={14} className="text-(--mint-accent)" />
+            <Icon name="textCursor" size={14} className="text-(--mint-accent)" />
             {t("status.ai")}
           </button>
           <span className="mint-statusbar-divider" aria-hidden="true" />

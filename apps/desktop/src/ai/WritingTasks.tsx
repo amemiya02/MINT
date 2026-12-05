@@ -39,7 +39,7 @@ export function useWritingTask(task: WritingTask | null) {
 }
 
 const statusIcon: Partial<Record<AttemptStatus, IconName>> = {
-  working: "sparkle",
+  working: "textCursor",
   approval: "shield",
   complete: "check",
   stopped: "stop",

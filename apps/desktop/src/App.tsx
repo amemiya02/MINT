@@ -917,7 +917,7 @@ function Window({ platform, store, recovery, onEdited }: WindowProps) {
                         className="mint-btn mint-btn-sm mint-btn-ghost mx-3 my-1.5 self-start"
                         onClick={() => run.current("file.draftWithAi")}
                       >
-                        <Icon name="sparkle" size={14} />
+                        <Icon name="textCursor" size={14} />
                         {t("command.file.draftWithAi")}
                       </button>
                     ) : null

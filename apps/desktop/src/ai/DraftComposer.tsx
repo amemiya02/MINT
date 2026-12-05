@@ -828,7 +828,7 @@ export function DraftComposer({
           className="mint-btn mint-btn-sm mx-4 my-2 self-start"
           onClick={() => setCollapsed(false)}
         >
-          <Icon name="sparkle" size={14} />
+          <Icon name="textCursor" size={14} />
           {t("writing.resume")}
         </button>
       )
@@ -845,7 +845,7 @@ export function DraftComposer({
       <div className={`${column} flex flex-col gap-3`}>
         <div className="flex items-center justify-between gap-2">
           <h2 id={id} className="mint-section-title flex min-w-0 items-center gap-1.5">
-            <Icon name="sparkle" className="shrink-0 text-(--mint-accent)" />
+            <Icon name="textCursor" className="shrink-0 text-(--mint-accent)" />
             {t("command.file.draftWithAi")}
           </h2>
           <button type="button" className="mint-btn mint-btn-ghost mint-btn-sm" onClick={close}>

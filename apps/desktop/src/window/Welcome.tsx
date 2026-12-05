@@ -37,7 +37,7 @@ export function Welcome(props: {
           onClick={props.onDraft}
           className="mint-btn min-h-8 px-3.5 text-[13px]"
         >
-          <Icon name="sparkle" size={14} />
+          <Icon name="textCursor" size={14} />
           {t("command.file.draftWithAi")}
         </button>
         <button

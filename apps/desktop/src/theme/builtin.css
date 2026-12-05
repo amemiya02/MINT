@@ -50,9 +50,10 @@
   --mint-on-primary: var(--mint-bg);
   --mint-radius-s: 6px;
   --mint-radius-m: 10px;
-  --mint-radius-l: 14px;
-  --mint-shadow-pop: 0 0 0 1px rgb(0 0 0 / 6%), 0 6px 20px rgb(20 27 40 / 12%);
-  --mint-shadow-dialog: 0 0 0 1px rgb(0 0 0 / 6%), 0 18px 52px rgb(20 27 40 / 18%);
+  --mint-radius-l: 10px;
+  /* A hairline draws the edge; the drop is only a hint of lift. */
+  --mint-shadow-pop: 0 0 0 1px rgb(20 27 40 / 10%), 0 2px 4px rgb(20 27 40 / 6%);
+  --mint-shadow-dialog: 0 0 0 1px rgb(20 27 40 / 10%), 0 4px 12px rgb(20 27 40 / 8%);
 
   /* Document */
   --mint-caret: #1f2328;
@@ -97,8 +98,8 @@
   --mint-diff-added-bg: #1f3d2a;
   --mint-success-fg: #6fcf97;
   --mint-raised: color-mix(in srgb, var(--mint-fg) 5%, var(--mint-bg));
-  --mint-shadow-pop: 0 0 0 1px rgb(255 255 255 / 8%), 0 6px 20px rgb(0 0 0 / 40%);
-  --mint-shadow-dialog: 0 0 0 1px rgb(255 255 255 / 8%), 0 18px 52px rgb(0 0 0 / 50%);
+  --mint-shadow-pop: 0 0 0 1px rgb(255 255 255 / 10%), 0 2px 4px rgb(0 0 0 / 30%);
+  --mint-shadow-dialog: 0 0 0 1px rgb(255 255 255 / 10%), 0 4px 12px rgb(0 0 0 / 35%);
 
   --mint-caret: #e4e6e9;
   --mint-selection: #2c4a44;

@@ -73,7 +73,7 @@ export const settingsSections = [
   {
     id: "ai",
     title: "settings.section.ai",
-    icon: "sparkle",
+    icon: "textCursor",
     intro: "settings.ai.intro",
     groups: [
       { title: "settings.group.connections", blocks: ["modelConnections", "externalAgents"] },

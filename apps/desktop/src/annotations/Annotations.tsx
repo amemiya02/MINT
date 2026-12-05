@@ -126,7 +126,7 @@ export function AnnotationPanel({
       <div className="mt-2 flex flex-wrap gap-1.5">
         {items.length > 0 && (
           <button type="button" className="mint-btn mint-btn-sm" onClick={() => onReview("batch")}>
-            <Icon name="sparkle" size={13} />
+            <Icon name="textCursor" size={13} />
             {t("annotationReview.start")}
           </button>
         )}

@@ -38,10 +38,11 @@ const paths = {
       <path d="M13.5 7l3.5 3.5" />
     </>
   ),
-  sparkle: (
+  // The writing assistant: lines of text and an I-beam caret.
+  textCursor: (
     <>
-      <path d="M11 4l1.7 4.8L17.5 10.5l-4.8 1.7L11 17l-1.7-4.8L4.5 10.5l4.8-1.7z" />
-      <path d="M18.5 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z" />
+      <path d="M4 7h9M4 12h6M4 17h8" />
+      <path d="M18 5v14M16 5h4M16 19h4" />
     </>
   ),
   puzzle: (

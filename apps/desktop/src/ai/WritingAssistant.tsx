@@ -492,7 +492,7 @@ export function WritingAssistant({
               aria-keyshortcuts={askShortcut ? ariaKeyShortcut(askShortcut) : undefined}
               onClick={onAsk}
             >
-              <Icon name="sparkle" size={14} />
+              <Icon name="textCursor" size={14} />
               {t("writing.ask")}
             </button>
           )}
@@ -2902,7 +2902,7 @@ function Composer({
     >
       <header className="-my-0.5 flex flex-wrap items-center justify-between gap-2">
         <span ref={heading} tabIndex={-1} className="flex items-center gap-1.5 font-medium">
-          <Icon name="sparkle" size={14} className="text-(--mint-accent)" />
+          <Icon name="textCursor" size={14} className="text-(--mint-accent)" />
           {t(sidebar ? "writing.title" : "writing.ask")}
         </span>
         <div className="flex items-center gap-1">

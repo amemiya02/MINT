@@ -104,9 +104,9 @@ MINT 会在 `<html>` 上设置 `data-appearance="light"` 或 `data-appearance="d
 | `--mint-accent-soft` | 当前导航项、已选条目的强调色淡底 | 由 `--mint-accent` 淡化得出 |
 | `--mint-primary` | 主要按钮和已打开开关的底色 | 同 `--mint-fg` |
 | `--mint-on-primary` | 主要按钮上的文字颜色 | 同 `--mint-bg` |
-| `--mint-radius-s`、`--mint-radius-m`、`--mint-radius-l` | 输入框和按钮、卡片、对话框的圆角 | `6px`、`10px`、`14px` |
-| `--mint-shadow-pop` | 菜单和浮动面板的阴影 | 细描边加柔和投影 |
-| `--mint-shadow-dialog` | 对话框的阴影 | 细描边加较深投影 |
+| `--mint-radius-s`、`--mint-radius-m`、`--mint-radius-l` | 输入框和按钮、卡片、对话框的圆角 | `6px`、`10px`、`10px` |
+| `--mint-shadow-pop` | 菜单和浮动面板的阴影 | 细描边加极浅投影 |
+| `--mint-shadow-dialog` | 对话框的阴影 | 细描边加浅投影 |
 
 ### 文档
 
