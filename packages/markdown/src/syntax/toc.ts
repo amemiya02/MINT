@@ -143,9 +143,8 @@ const renderToc: Plugin<[], Root> = () => (tree) => {
     };
     return { level: heading.depth, text, id };
   });
-  const children = tocList(entries);
   for (const toc of tocs) {
-    toc.data = { hName: "nav", hProperties: { className: ["toc"] }, hChildren: children };
+    toc.data = { hName: "nav", hProperties: { className: ["toc"] }, hChildren: tocList(entries) };
   }
 };
 

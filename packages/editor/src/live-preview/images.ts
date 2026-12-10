@@ -1,6 +1,7 @@
 import { type EditorState, type Extension, Facet } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
+import { revealOnClick, safeDecode, unwrapDestination } from "./helpers.ts";
 import { type PreviewContext, type PreviewRenderer, previewRenderer } from "./preview.ts";
 
 /**
@@ -21,15 +22,7 @@ const webUrl = /^(https?|data|blob):/i;
 
 /** The destination of an image as a file path or URL: `<...>` removed, percent-decoded. */
 export function imagePath(destination: string): string {
-  const raw =
-    destination.startsWith("<") && destination.endsWith(">")
-      ? destination.slice(1, -1)
-      : destination;
-  try {
-    return decodeURI(raw);
-  } catch {
-    return raw;
-  }
+  return safeDecode(unwrapDestination(destination), decodeURI);
 }
 
 /**
@@ -95,16 +88,21 @@ export function documentFragment(
   const template = document.createElement("template");
   template.innerHTML = html;
   const content = template.content;
-  // Use the img fallback when a picture's source set contains local files.
-  for (const source of content.querySelectorAll("source")) {
-    const urls = (source.getAttribute("srcset") ?? "")
-      .split(",")
-      .map((entry) => entry.trim().split(/\s+/)[0]);
-    if (urls.some((url) => url && !webUrl.test(url))) source.remove();
+  // Fast-path: most table cells and HTML fragments have no <source> or <img> elements.
+  if (html.includes("<source") || html.includes("<SOURCE")) {
+    // Use the img fallback when a picture's source set contains local files.
+    for (const source of content.querySelectorAll("source")) {
+      const urls = (source.getAttribute("srcset") ?? "")
+        .split(",")
+        .map((entry) => entry.trim().split(/\s+/)[0]);
+      if (urls.some((url) => url && !webUrl.test(url))) source.remove();
+    }
   }
-  for (const img of content.querySelectorAll("img")) {
-    const src = img.getAttribute("src") ?? "";
-    displayImage(img, src ? resolveImageSource(resolve, src) : null, src, onResize);
+  if (html.includes("<img") || html.includes("<IMG")) {
+    for (const img of content.querySelectorAll("img")) {
+      const src = img.getAttribute("src") ?? "";
+      displayImage(img, src ? resolveImageSource(resolve, src) : null, src, onResize);
+    }
   }
   return content;
 }
@@ -139,13 +137,7 @@ class ImageWidget extends WidgetType {
     if (this.title) img.title = this.title;
     wrapper.append(img);
     displayImage(img, this.url, this.title, () => view.requestMeasure());
-    wrapper.addEventListener("mousedown", (event) => {
-      if (event.button !== 0 || event.shiftKey || event.metaKey || event.ctrlKey) return;
-      event.preventDefault();
-      const anchor = view.posAtDOM(wrapper) + this.cursorOffset;
-      view.dispatch({ selection: { anchor }, scrollIntoView: true });
-      view.focus();
-    });
+    revealOnClick(wrapper, view, { offset: this.cursorOffset, ignoreModifiers: true });
     return wrapper;
   }
 

@@ -1,3 +1,4 @@
+import { mcpIsEventStream, validatedHttpUrl } from "./mcp.ts";
 import { outboundWritingPreferences, writingPreferenceInstruction } from "./writing-preferences.ts";
 import {
   materialImageLimit,
@@ -170,7 +171,7 @@ type ModelTransport = (
 export const modelTimeoutMs = 120_000;
 export const modelResponseLimit = 2 * 1024 * 1024;
 
-function isLoopbackHost(host: string) {
+export function isLoopbackHost(host: string) {
   return host === "localhost" || host === "[::1]" || /^127\.(\d+\.){2}\d+$/.test(host);
 }
 
@@ -186,21 +187,7 @@ export function isLocalModelOffline(endpoint: string | undefined, problem: unkno
 }
 
 export function modelEndpoint(address: string): string {
-  let url: URL;
-  try {
-    url = new URL(address);
-  } catch {
-    throw "invalidAddress";
-  }
-  if (
-    url.username ||
-    url.password ||
-    url.hash ||
-    url.href.includes("?") ||
-    (url.protocol !== "https:" && !(url.protocol === "http:" && isLoopbackHost(url.hostname)))
-  ) {
-    throw "invalidAddress";
-  }
+  const url = validatedHttpUrl(address, false);
   const path = url.pathname.replace(/\/+$/, "");
   url.pathname = path.endsWith("/chat/completions") ? path : `${path}/chat/completions`;
   return url.href;
@@ -296,7 +283,7 @@ export function createModelSender(transport: ModelTransport): SendModelMessage {
       if (options?.signal?.aborted) return;
       switch (event.kind) {
         case "headers":
-          streamed = event.contentType.split(";")[0]?.trim().toLowerCase() === "text/event-stream";
+          streamed = mcpIsEventStream(event.contentType);
           break;
         case "data": {
           buffer += decoder.decode(event.bytes, { stream: true });

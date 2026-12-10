@@ -9,12 +9,11 @@ import {
   type ExternalAgentPlatform,
   externalAgentSender,
 } from "./external-agent.ts";
-import { MaterialRequestNotice, useMaterialRequests } from "./MaterialRequest.tsx";
+import { useMaterialRequests } from "./MaterialRequest.tsx";
 import { TaskContextChecklist, useNamedMaterials } from "./TaskContext.tsx";
 import {
   largeWritingSelection,
   useWritingCallLimit,
-  WritingCallPause,
   WritingCallPlan,
 } from "./WritingCallLimit.tsx";
 import {
@@ -22,14 +21,9 @@ import {
   useWritingPreferences,
   WritingPreferences,
 } from "./WritingPreferences.tsx";
+import { StopWritingButton, WritingApprovalStack } from "./WritingRunControls.tsx";
 import { useWritingTask } from "./WritingTasks.tsx";
-import {
-  useWritingToolPicker,
-  WritingToolNotice,
-  WritingToolOutcome,
-  WritingToolPicker,
-  type WritingToolPlan,
-} from "./WritingTool.tsx";
+import { useWritingToolPicker, WritingToolPicker, type WritingToolPlan } from "./WritingTool.tsx";
 import {
   type AttemptStatus,
   failureStatus,
@@ -42,8 +36,25 @@ import type { SavedTurn } from "./writing-tasks.ts";
 const labelClass = "flex min-w-0 flex-col gap-1";
 const pathClass = "font-(family-name:--mint-font-code) text-xs";
 
-export function ExternalAgentAccessNotice({ access }: { readonly access: AgentAccess }) {
+export function ExternalAgentAccessNotice({
+  access,
+  compact,
+  className,
+}: {
+  readonly access: AgentAccess;
+  readonly compact?: boolean;
+  readonly className?: string;
+}) {
   const t = useT();
+  if (compact) {
+    return (
+      <p className={className ?? "mint-notice mint-notice-warn text-xs"}>
+        {t("agent.processAccess")} {t(`agent.${access}Access`)}{" "}
+        {t(access === "taskCopy" ? "agent.taskCopyTools" : "agent.tools")}{" "}
+        {t(access === "taskCopy" ? "agent.taskCopyLogin" : "agent.usesLogin")}
+      </p>
+    );
+  }
   return (
     <div className="flex min-w-0 flex-col gap-1 text-xs leading-normal">
       <p className="font-medium">
@@ -809,23 +820,14 @@ function ExternalAgentPanel({
           </div>
         </fieldset>
       )}
-      {pause && <WritingCallPause pause={pause} />}
-      {toolPending && <WritingToolNotice pending={toolPending} onDecision={toolApproval.decide} />}
-      <WritingToolOutcome outcome={toolApproval.outcome} />
-      {requested && materialsPlatform && (
-        <MaterialRequestNotice
-          key={requested.id}
-          pending={requested}
-          platform={materialsPlatform}
-          onDecision={materialRequests.decide}
-        />
-      )}
+      <WritingApprovalStack
+        materialRequests={materialRequests}
+        platform={materialsPlatform}
+        showUsage={false}
+      />
       {target &&
         (taskStatus === "approval" || taskStatus === "working" || taskStatus === "paused") && (
-          <button type="button" className="mint-btn self-start" onClick={stop}>
-            <Icon name="stop" size={14} />
-            {t("writing.task.stop")}
-          </button>
+          <StopWritingButton onStop={stop} />
         )}
       {attempt && !busy && !pending && attempt.status !== "complete" && (
         <p role="status" className="mint-notice mint-notice-warn">

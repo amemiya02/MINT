@@ -14,9 +14,15 @@ const literalNodes = new Set([
   "HTMLBlock",
 ]);
 
+const inlineLiteralNodes = new Set(["InlineCode", "InlineMath"]);
+
 function inLiteral(state: EditorState, pos: number): boolean {
   for (let node = syntaxTree(state).resolveInner(pos, -1); node.parent; node = node.parent) {
-    if (literalNodes.has(node.name)) return true;
+    if (inlineLiteralNodes.has(node.name)) {
+      if (pos > node.from && pos < node.to) return true;
+    } else if (literalNodes.has(node.name)) {
+      return true;
+    }
   }
   return false;
 }

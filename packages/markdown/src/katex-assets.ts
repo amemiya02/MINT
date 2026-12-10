@@ -49,14 +49,17 @@ const fonts: Readonly<Record<string, string>> = {
   "KaTeX_Typewriter-Regular": TypewriterRegular,
 };
 
+let cachedKatexCss: string | undefined;
+
 /**
  * KaTeX's stylesheet with each font's source list (WOFF2, WOFF and TrueType
  * files next to the stylesheet) replaced by the embedded WOFF2 font, so math
  * renders with no file or network access.
  */
 export function embeddedKatexCss(): string {
+  if (cachedKatexCss !== undefined) return cachedKatexCss;
   if (katexCss === "") throw new Error("The KaTeX stylesheet was not bundled");
-  return katexCss.replace(
+  cachedKatexCss = katexCss.replace(
     /src:\s*url\(fonts\/([\w-]+)\.woff2\)[^;}]*/g,
     (_source: string, name: string) => {
       const font = fonts[name];
@@ -64,4 +67,5 @@ export function embeddedKatexCss(): string {
       return `src:url(${font}) format("woff2")`;
     },
   );
+  return cachedKatexCss;
 }

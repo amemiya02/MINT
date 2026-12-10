@@ -1,4 +1,5 @@
 import { type DocumentReference, documentReferences, type EditorDialect } from "@mint/editor";
+import { reasonOf } from "../errors.ts";
 import type { Translate } from "../i18n/index.ts";
 import {
   baseName,
@@ -10,7 +11,10 @@ import {
   resolveFrom,
 } from "../paths.ts";
 import type { DocumentEdit, Platform } from "../platform/platform.ts";
+import { mapConcurrent } from "./concurrent.ts";
 import { indexWikilinks } from "./wikilinks.ts";
+
+const READ_CONCURRENCY = 16;
 
 interface TargetOption {
   path: string;
@@ -54,7 +58,11 @@ function standardReference(
   const encoded = newPath
     .replaceAll("\\", "/")
     .split("/")
-    .map((segment) => encodeURIComponent(segment).replaceAll("(", "%28").replaceAll(")", "%29"))
+    .map((segment, index) =>
+      index === 0 && /^[a-z]:$/i.test(segment)
+        ? segment
+        : encodeURIComponent(segment).replaceAll("(", "%28").replaceAll(")", "%29"),
+    )
     .join("/");
   const href = encoded + suffix;
   return {
@@ -117,7 +125,12 @@ function wikiReference(
     const destination =
       pathPart.replace(ref.target.path, () => qualified) + (hash < 0 ? "" : raw.slice(hash));
     // Without an explicit alias, the original target (including its anchor) was the visible label.
-    const alias = tail === "]]" || tail === "|]]" ? `|${raw}]]` : tail;
+    // Inside a table row, escape the alias pipe so it does not split the cell.
+    const inTable =
+      tail === "\\|]]" ||
+      /(?:^|[^\\])\|/.test(ref.context.replace(before.slice(ref.from, ref.to), ""));
+    const pipe = inTable ? "\\|" : "|";
+    const alias = tail === "]]" || tail === "|]]" || tail === "\\|]]" ? `${pipe}${raw}]]` : tail;
     return { path, replacement: `[[${destination}${alias}` };
   });
   if (options.length === 1 && !options[0]?.replacement && !options[0]?.unavailable) return;
@@ -132,25 +145,23 @@ export async function previewMove(
   dialect: EditorDialect,
 ): Promise<MovePreview> {
   const paths = new Set([from, ...(await platform.listFolderFiles(root, documentExtensions))]);
+  const pathList = [...paths];
   const wiki = dialect.wikilinks
     ? {
-        before: indexWikilinks(root, [...paths]),
+        before: indexWikilinks(root, pathList),
         after: indexWikilinks(
           root,
-          [...paths].map((path) => (path === from ? to : path)).filter(isDocumentPath),
+          pathList.map((path) => (path === from ? to : path)).filter(isDocumentPath),
         ),
       }
     : null;
-  const documents: MovePreview["documents"] = [];
-  let movedText = "";
-  for (const path of paths) {
+  const readResults = await mapConcurrent(pathList, READ_CONCURRENCY, async (path) => {
     let before: string;
     try {
       before = await platform.readTextFile(path);
     } catch (error) {
       throw new Error(`${path}: ${error}`);
     }
-    if (path === from) movedText = before;
     const newSource = path === from ? to : path;
     const references: MoveReference[] = [];
     for (const ref of documentReferences(before, dialect)) {
@@ -170,7 +181,14 @@ export async function previewMove(
         : standardReference(before, ref, path, newSource, from, to);
       if (reference) references.push(reference);
     }
-    if (references.length) documents.push({ path, before, references });
+    return { path, before, references };
+  });
+  const documents: MovePreview["documents"] = [];
+  let movedText = "";
+  for (const item of readResults) {
+    if (!item) continue;
+    if (item.path === from) movedText = item.before;
+    if (item.references.length) documents.push(item);
   }
   return { root, dialect, moveOnly: { from, to, before: movedText, after: movedText }, documents };
 }
@@ -219,9 +237,18 @@ export function moveEdits(preview: MovePreview, choices: TargetChoices): Documen
       if (option.replacement !== null)
         replacements.set(reference.start, { end: reference.end, text: option.replacement });
     }
+    const sorted = [...replacements].sort(([a], [b]) => a - b);
     let after = before;
-    for (const [start, change] of [...replacements].sort(([a], [b]) => b - a))
-      after = after.slice(0, start) + change.text + after.slice(change.end);
+    if (sorted.length > 0) {
+      const parts: string[] = [];
+      let cursor = 0;
+      for (const [start, change] of sorted) {
+        parts.push(before.slice(cursor, start), change.text);
+        cursor = change.end;
+      }
+      parts.push(before.slice(cursor));
+      after = parts.join("");
+    }
     if (path === move.from) move.after = after;
     else if (after !== before) edits.push({ from: path, to: path, before, after });
   }
@@ -232,10 +259,6 @@ export function inverse(edits: DocumentEdit[]) {
   return edits
     .toReversed()
     .map(({ from, to, before, after }) => ({ from: to, to: from, before: after, after: before }));
-}
-
-function errorMessage(error: unknown) {
-  return error instanceof Error ? error.message : String(error);
 }
 
 export async function applyMove(
@@ -249,7 +272,7 @@ export async function applyMove(
       await platform.applyDocumentEdit(edit);
     } catch (error) {
       const paths = edit.from === edit.to ? edit.from : `${edit.from} → ${edit.to}`;
-      throw new Error(`${paths}: ${errorMessage(error)}`);
+      throw new Error(`${paths}: ${reasonOf(error)}`);
     }
   }
   const applied: DocumentEdit[] = [];
@@ -261,12 +284,12 @@ export async function applyMove(
       applied.push(edit);
     }
   } catch (error) {
-    const failures = [errorMessage(error)];
+    const failures = [reasonOf(error)];
     for (const edit of inverse(applied)) {
       try {
         await apply(edit);
       } catch (rollbackError) {
-        failures.push(errorMessage(rollbackError));
+        failures.push(reasonOf(rollbackError));
       }
     }
     throw new Error(failures.join("\n"));

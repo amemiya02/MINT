@@ -2,10 +2,10 @@ import { useMemo, useState } from "react";
 import { useT } from "../i18n/index.ts";
 import { relativePath } from "../paths.ts";
 import { Icon } from "../ui/Icon.tsx";
+import { FolderPluginPane } from "./FolderPluginPane.tsx";
 import type { FolderViewProps } from "./folder-documents.ts";
 import { tagsOf, useFolderProperties } from "./folder-properties.ts";
 import { canReadFolder } from "./host.ts";
-import { pluginName } from "./Plugins.tsx";
 
 export function TagBrowser(props: FolderViewProps) {
   const { manifest, granted, folder, onOpen } = props;
@@ -26,26 +26,19 @@ export function TagBrowser(props: FolderViewProps) {
   const tags = [...index.keys()].sort((a, b) => a.localeCompare(b));
   const current = selected || tags[0] || "";
   return (
-    <aside
-      aria-label={pluginName(manifest, t)}
-      className="mint-scroll flex h-full w-60 shrink-0 flex-col gap-2 overflow-auto border-r border-(--mint-line) bg-(--mint-sidebar-bg) p-2 text-[13px]"
+    <FolderPluginPane
+      manifest={manifest}
+      widthClass="w-60"
+      granted={granted}
+      folder={folder}
+      failed={failed}
+      loading={!documents}
+      empty={tags.length === 0}
+      needFolderText={t("plugin.needFolder")}
+      loadingText={t("plugin.loadingTags")}
+      emptyText={t("plugin.noTags")}
     >
-      <h2 className="mint-pane-title px-2 py-1">{pluginName(manifest, t)}</h2>
-      {!granted ? (
-        <p role="alert" className="mint-notice mint-notice-error">
-          {t("plugin.folderDenied")}
-        </p>
-      ) : !folder ? (
-        <p className="mint-hint px-2">{t("plugin.needFolder")}</p>
-      ) : failed ? (
-        <p role="alert" className="mint-notice mint-notice-error">
-          {t("plugin.folderError")}
-        </p>
-      ) : !documents ? (
-        <p className="mint-working px-2">{t("plugin.loadingTags")}</p>
-      ) : tags.length === 0 ? (
-        <p className="mint-hint px-2">{t("plugin.noTags")}</p>
-      ) : (
+      {folder && (
         <>
           <div className="flex items-center gap-2 px-2">
             <label className="mint-label flex min-w-0 flex-1 items-center gap-2">
@@ -79,6 +72,6 @@ export function TagBrowser(props: FolderViewProps) {
           ))}
         </>
       )}
-    </aside>
+    </FolderPluginPane>
   );
 }

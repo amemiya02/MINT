@@ -2,6 +2,7 @@ import type { Extension } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
 import { classify, isOpenLinkClick, linkOpener } from "../links.ts";
+import { boundedCache } from "./helpers.ts";
 import { previewFragment } from "./images.ts";
 import { type PreviewRenderer, previewRenderer } from "./preview.ts";
 
@@ -75,20 +76,6 @@ function isHtmlParagraph(node: SyntaxNode): boolean {
   );
 }
 
-/** `render`, remembering its output by source: blocks are rendered again on every selection change. */
-function cached(render: SafeHtmlRenderer): SafeHtmlRenderer {
-  const cache = new Map<string, string>();
-  return (source) => {
-    let html = cache.get(source);
-    if (html === undefined) {
-      html = render(source);
-      if (cache.size >= 200) cache.clear();
-      cache.set(source, html);
-    }
-    return html;
-  };
-}
-
 /**
  * Raw HTML blocks (block widget), and paragraphs made of HTML only: replaced
  * as whole lines by the sanitised HTML until the selection touches one of
@@ -96,7 +83,7 @@ function cached(render: SafeHtmlRenderer): SafeHtmlRenderer {
  * the document: within quotes and lists, the lines carry their markers.
  */
 function htmlBlocks(renderHtml: SafeHtmlRenderer): PreviewRenderer {
-  const render = cached(renderHtml);
+  const render = boundedCache(512, renderHtml);
   return {
     nodes: ["HTMLBlock", "CommentBlock", "Paragraph"],
     scope: "block",

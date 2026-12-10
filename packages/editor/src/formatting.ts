@@ -38,7 +38,14 @@ export interface FormattingCommands {
 }
 
 /** Nodes whose content is literal: no formatting applies inside them. */
-const literalBlocks = new Set(["FencedCode", "CodeBlock", "HTMLBlock", "CommentBlock"]);
+const literalBlocks = new Set([
+  "FencedCode",
+  "CodeBlock",
+  "HTMLBlock",
+  "CommentBlock",
+  "FrontMatter",
+  "BlockMath",
+]);
 
 function tree(state: EditorState): Tree {
   return ensureSyntaxTree(state, state.doc.length, 200) ?? syntaxTree(state);
@@ -113,9 +120,14 @@ function headingAt(state: EditorState, syntax: Tree, info: LineInfo): HeadingAt 
   const atx = atxMarker.exec(text);
   if (atx) {
     const markerTo = info.contentFrom + atx[0].length;
-    const closing = closingSequence.exec(state.sliceDoc(markerTo, info.line.to));
+    const rest = state.sliceDoc(markerTo, info.line.to);
     const remove: ChangeSpec[] = [{ from: info.contentFrom, to: markerTo }];
-    if (closing) remove.push({ from: markerTo + closing.index, to: info.line.to });
+    if (/^#+[ \t]*$/.test(rest)) {
+      remove.push({ from: markerTo, to: info.line.to });
+    } else {
+      const closing = closingSequence.exec(rest);
+      if (closing) remove.push({ from: markerTo + closing.index, to: info.line.to });
+    }
     return {
       level: (atx[1] as string).length as HeadingLevel,
       remove,

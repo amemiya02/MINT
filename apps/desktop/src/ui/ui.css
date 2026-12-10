@@ -20,7 +20,7 @@
     justify-content: center;
     gap: 6px;
     min-height: 28px;
-    padding: 0 10px;
+    padding: 0 11px;
     border: 1px solid var(--mint-border);
     border-radius: var(--mint-radius-s);
     background: transparent;
@@ -29,15 +29,21 @@
     font-weight: 500;
     line-height: 1.2;
     white-space: nowrap;
-    transition: background-color 80ms;
+    cursor: pointer;
+    transition:
+      background-color 120ms ease,
+      border-color 120ms ease,
+      color 120ms ease,
+      box-shadow 120ms ease,
+      transform 140ms cubic-bezier(0.23, 1, 0.32, 1);
   }
   .mint-btn:hover:not(:disabled) {
+    border-color: color-mix(in srgb, var(--mint-fg) 22%, var(--mint-border));
     background: var(--mint-hover);
   }
   .mint-btn:active:not(:disabled) {
-    background: color-mix(in srgb, var(--mint-fg) 12%, transparent);
-    transform: translateY(1px);
-    transition-duration: 0s;
+    background: color-mix(in srgb, var(--mint-fg) 10%, transparent);
+    transform: scale(0.975);
   }
   .mint-btn:disabled {
     opacity: 0.45;
@@ -54,18 +60,26 @@
     border-color: transparent;
     background: var(--mint-primary);
     color: var(--mint-on-primary);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 14%),
+      0 1px 2px rgb(0 0 0 / 8%);
   }
   .mint-btn-primary:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--mint-primary) 86%, var(--mint-on-primary));
+    border-color: transparent;
+    background: color-mix(in srgb, var(--mint-primary) 88%, var(--mint-on-primary));
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 16%),
+      0 2px 5px rgb(0 0 0 / 12%);
   }
   .mint-btn-primary:active:not(:disabled) {
-    background: color-mix(in srgb, var(--mint-primary) 76%, var(--mint-on-primary));
+    background: color-mix(in srgb, var(--mint-primary) 78%, var(--mint-on-primary));
   }
   .mint-btn-ghost {
     border-color: transparent;
     color: var(--mint-muted);
   }
   .mint-btn-ghost:hover:not(:disabled) {
+    border-color: transparent;
     color: var(--mint-fg);
   }
   .mint-btn-danger {
@@ -126,10 +140,11 @@
     justify-content: space-between;
     gap: 2px 12px;
     min-height: 28px;
-    padding: 2px 8px;
+    padding: 2px 10px;
     border-top: 1px solid var(--mint-line);
+    background: var(--mint-surface);
     color: var(--mint-muted);
-    font-size: 12px;
+    font-size: 11.5px;
     line-height: 1;
   }
   .mint-statusbar-btn,
@@ -144,9 +159,10 @@
     font-variant-numeric: tabular-nums;
   }
   .mint-statusbar-btn {
+    cursor: pointer;
     transition:
-      background-color 80ms,
-      color 80ms;
+      background-color 120ms ease,
+      color 120ms ease;
   }
   .mint-statusbar-btn:hover:not(:disabled) {
     background: var(--mint-hover);
@@ -170,11 +186,11 @@
     gap: 8px;
   }
   .mint-statusbar-secondary {
-    opacity: 0.75;
+    opacity: 0.72;
   }
   .mint-statusbar-divider {
     width: 1px;
-    height: 12px;
+    height: 11px;
     margin: 0 4px;
     background: var(--mint-line);
   }
@@ -183,10 +199,11 @@
     height: 6px;
     border-radius: 999px;
     background: var(--mint-success-fg);
-    opacity: 0.8;
+    opacity: 0.85;
   }
   .mint-save-dot.is-dirty {
     background: var(--mint-accent);
+    box-shadow: 0 0 0 2.5px var(--mint-accent-soft);
     opacity: 1;
   }
   @media (max-width: 720px) {
@@ -204,11 +221,18 @@
     height: 28px;
     border-radius: var(--mint-radius-s);
     color: var(--mint-muted);
-    transition: background-color 80ms;
+    cursor: pointer;
+    transition:
+      background-color 120ms ease,
+      color 120ms ease,
+      transform 140ms cubic-bezier(0.23, 1, 0.32, 1);
   }
   .mint-icon-btn:hover:not(:disabled) {
     background: var(--mint-hover);
     color: var(--mint-fg);
+  }
+  .mint-icon-btn:active:not(:disabled) {
+    transform: scale(0.95);
   }
   .mint-icon-btn[aria-pressed="true"] {
     background: var(--mint-accent-soft);
@@ -216,6 +240,7 @@
   }
   .mint-icon-btn:disabled {
     opacity: 0.45;
+    cursor: default;
   }
 
   .mint-link {
@@ -239,7 +264,7 @@
     padding: 3px 8px;
     border: 1px solid var(--mint-line);
     border-radius: var(--mint-radius-s);
-    background: var(--mint-surface);
+    background-color: var(--mint-surface);
     color: var(--mint-fg);
     font-size: 13px;
     line-height: 1.45;
@@ -255,7 +280,7 @@
   }
   .mint-field:focus-visible {
     border-color: var(--mint-accent);
-    background: var(--mint-bg);
+    background-color: var(--mint-bg);
     outline: 2px solid var(--mint-accent-soft);
     outline-offset: 0;
   }
@@ -268,25 +293,25 @@
   /* On a tinted panel a field is a white well with a hairline. */
   :is(.mint-group, .mint-panel, .mint-fieldset) .mint-field {
     border-color: var(--mint-line);
-    background: var(--mint-bg);
+    background-color: var(--mint-bg);
   }
   :is(.mint-group, .mint-panel, .mint-fieldset) .mint-field:focus-visible {
     border-color: var(--mint-accent);
   }
   select.mint-field {
+    -webkit-appearance: none;
     appearance: none;
-    padding-inline-end: 24px;
-    background-image:
-      linear-gradient(45deg, transparent 50%, var(--mint-muted) 50%),
-      linear-gradient(135deg, var(--mint-muted) 50%, transparent 50%);
-    background-position:
-      calc(100% - 13px) 55%,
-      calc(100% - 9px) 55%;
-    background-size:
-      4px 4px,
-      4px 4px;
+    padding-inline-end: 26px;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%23808792' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-position: right 8px center;
+    background-size: 12px 12px;
     background-repeat: no-repeat;
     text-overflow: ellipsis;
+    cursor: pointer;
+  }
+  select.mint-field::picker-icon,
+  .mint-composer-select::picker-icon {
+    display: none;
   }
   textarea.mint-field {
     padding-block: 6px;
@@ -309,12 +334,12 @@
     position: relative;
     flex-shrink: 0;
     appearance: none;
-    width: 30px;
+    width: 32px;
     height: 18px;
     border-radius: 999px;
-    background: color-mix(in srgb, var(--mint-fg) 20%, transparent);
+    background: color-mix(in srgb, var(--mint-fg) 18%, transparent);
     cursor: pointer;
-    transition: background-color 120ms;
+    transition: background-color 140ms ease;
   }
   .mint-switch::before {
     position: absolute;
@@ -322,16 +347,26 @@
     left: 2px;
     width: 14px;
     height: 14px;
-    border-radius: 50%;
-    background: #f9f8f6;
-    box-shadow: 0 0 0 1px rgb(20 27 40 / 10%);
+    border-radius: 999px;
+    background: #fcfcfb;
+    box-shadow:
+      0 1px 2px rgb(0 0 0 / 22%),
+      0 0 0 0.5px rgb(0 0 0 / 6%);
     content: "";
-    transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1);
+    transition:
+      transform 160ms cubic-bezier(0.23, 1, 0.32, 1),
+      width 120ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+  .mint-switch:active:not(:disabled)::before {
+    width: 16px;
   }
   .mint-switch:checked {
     background: var(--mint-accent);
   }
   .mint-switch:checked::before {
+    transform: translateX(14px);
+  }
+  .mint-switch:checked:active:not(:disabled)::before {
     transform: translateX(12px);
   }
   .mint-switch:focus-visible {
@@ -359,10 +394,12 @@
   .mint-group-title {
     padding-inline-start: 2px;
     color: var(--mint-muted);
-    font-size: 12px;
+    font-size: 11.5px;
     font-weight: 600;
+    letter-spacing: 0.02em;
   }
   .mint-group {
+    border: 1px solid var(--mint-line);
     border-radius: var(--mint-radius-m);
     background: var(--mint-surface);
     padding: 0 14px;
@@ -467,9 +504,6 @@
     border-radius: 0;
     padding-inline: 16px;
   }
-  .mint-notice-accent {
-    background: var(--mint-accent-soft);
-  }
 
   .mint-badge {
     display: inline-flex;
@@ -499,10 +533,6 @@
     background: var(--mint-notice-bg);
     color: var(--mint-notice-fg);
   }
-  .mint-badge-error {
-    background: var(--mint-error-bg);
-    color: var(--mint-error-fg);
-  }
 
   .mint-chip {
     display: inline-flex;
@@ -517,23 +547,22 @@
     font-size: 12px;
     line-height: 1.3;
   }
-  .mint-chip-accent {
-    border-color: color-mix(in srgb, var(--mint-accent) 30%, transparent);
-    background: var(--mint-accent-soft);
-  }
 
   .mint-kbd {
     display: inline-flex;
     align-items: center;
     min-height: 20px;
-    padding: 0 6px;
-    border: 1px solid var(--mint-border);
-    border-bottom-width: 2px;
+    padding: 0 5.5px;
+    border: 1px solid var(--mint-line);
+    border-bottom-color: var(--mint-border);
     border-radius: 5px;
     background: var(--mint-bg);
+    box-shadow: 0 1px 0 var(--mint-line);
     color: var(--mint-muted);
     font-family: var(--mint-font-ui);
-    font-size: 11.5px;
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1;
     white-space: nowrap;
   }
 
@@ -610,15 +639,20 @@
     box-shadow: var(--mint-shadow-dialog);
   }
   .mint-dialog::backdrop {
-    background: rgb(0 0 0 / 32%);
+    background: rgb(10 14 20 / 38%);
+    backdrop-filter: blur(4px);
   }
   .mint-dialog[open] {
-    animation: mint-dialog-in 180ms cubic-bezier(0.16, 1, 0.3, 1);
+    animation: mint-dialog-in 170ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+  /* Keyboard-invoked palettes (⌘P, ⌘⇧P) open instantaneously with zero delay. */
+  .mint-dialog-instant[open] {
+    animation: none;
   }
   .mint-dialog-title {
     font-size: 15px;
     font-weight: 600;
-    letter-spacing: -0.01em;
+    letter-spacing: -0.015em;
   }
   .mint-popover {
     border: 1px solid transparent;
@@ -635,21 +669,27 @@
     gap: 8px;
     width: 100%;
     min-height: 30px;
-    padding: 0 8px;
+    padding: 0 9px;
     border-radius: var(--mint-radius-s);
-    color: var(--mint-fg);
+    color: var(--mint-muted);
     font-size: 13px;
     text-align: start;
+    transition:
+      background-color 110ms ease,
+      color 110ms ease;
   }
   .mint-nav-item > svg {
     flex-shrink: 0;
     color: var(--mint-muted);
+    transition: color 110ms ease;
   }
   .mint-nav-item:hover {
     background: var(--mint-hover);
+    color: var(--mint-fg);
   }
   .mint-nav-item[aria-current="true"] {
     background: var(--mint-accent-soft);
+    color: var(--mint-fg);
     font-weight: 500;
   }
   .mint-nav-item[aria-current="true"] > svg {
@@ -658,13 +698,14 @@
 
   /* --- Pick lists (command palette, quick open, result lists) ------------- */
   .mint-option {
+    position: relative;
     display: flex;
     align-items: center;
     gap: 8px;
     min-width: 0;
-    min-height: 30px;
+    min-height: 34px;
     margin-inline: 6px;
-    padding: 3px 10px;
+    padding: 4px 10px;
     border-radius: var(--mint-radius-s);
     font-size: 13px;
     cursor: default;
@@ -674,12 +715,13 @@
   }
   /* A quiet row in a side panel: a file, a heading, a search hit. */
   .mint-list-item {
+    position: relative;
     display: flex;
     align-items: center;
     gap: 6px;
     width: 100%;
     min-width: 0;
-    min-height: 26px;
+    min-height: 27px;
     padding: 2px 8px;
     border-radius: var(--mint-radius-s);
     font-size: 13px;
@@ -702,34 +744,9 @@
   /* The title strip of a side panel. */
   .mint-pane-title {
     color: var(--mint-muted);
-    font-size: 12px;
+    font-size: 11.5px;
     font-weight: 600;
-  }
-
-  /* --- Segmented choice --------------------------------------------------- */
-  .mint-segmented {
-    display: inline-flex;
-    gap: 2px;
-    padding: 2px;
-    border-radius: 8px;
-    background: var(--mint-surface);
-  }
-  .mint-segmented > :is(button, label) {
-    display: inline-flex;
-    align-items: center;
-    min-height: 24px;
-    padding: 0 10px;
-    border-radius: var(--mint-radius-s);
-    color: var(--mint-muted);
-    font-size: 12.5px;
-    font-weight: 500;
-  }
-  .mint-segmented > :is([aria-pressed="true"], [aria-selected="true"], :has(:checked)) {
-    background: var(--mint-bg);
-    color: var(--mint-fg);
-    box-shadow:
-      0 0 0 1px var(--mint-line),
-      0 1px 2px rgb(0 0 0 / 8%);
+    letter-spacing: 0.02em;
   }
 
   /* --- The AI composer box ------------------------------------------------ */
@@ -740,9 +757,10 @@
     border: 1px solid var(--mint-border);
     border-radius: var(--mint-radius-m);
     background: var(--mint-bg);
+    box-shadow: 0 1px 2px rgb(0 0 0 / 4%);
     transition:
-      border-color 120ms,
-      box-shadow 120ms;
+      border-color 120ms ease,
+      box-shadow 120ms ease;
   }
   .mint-composer:focus-within {
     border-color: color-mix(in srgb, var(--mint-accent) 55%, var(--mint-border));
@@ -776,14 +794,19 @@
     appearance: none;
     max-width: 100%;
     min-height: 24px;
-    padding: 0 8px;
+    padding: 0 22px 0 9px;
     border-radius: 999px;
-    background: color-mix(in srgb, var(--mint-fg) 6%, transparent);
+    background-color: color-mix(in srgb, var(--mint-fg) 6%, transparent);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%23808792' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-position: right 7px center;
+    background-size: 11px 11px;
+    background-repeat: no-repeat;
     color: var(--mint-fg);
     font-size: 12px;
     font-weight: 500;
     text-overflow: ellipsis;
     cursor: pointer;
+    transition: background-color 110ms ease;
   }
   .mint-composer-select:hover:not(:disabled) {
     background: color-mix(in srgb, var(--mint-fg) 11%, transparent);
@@ -855,7 +878,7 @@
 @keyframes mint-dialog-in {
   from {
     opacity: 0;
-    transform: translateY(8px) scale(0.98);
+    transform: translateY(6px) scale(0.97);
   }
 }
 @keyframes mint-spin {
@@ -874,9 +897,14 @@
   .mint-working::after {
     animation: none;
   }
+  .mint-dialog::backdrop {
+    backdrop-filter: none;
+  }
   .mint-spinner {
     animation-duration: 2s;
   }
+  .mint-btn,
+  .mint-icon-btn,
   .mint-switch::before,
   .mint-disclosure > summary::before {
     transition: none;

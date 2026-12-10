@@ -9,13 +9,20 @@ import {
 } from "../paths.ts";
 import type { Platform } from "../platform/platform.ts";
 
+/** Fast key normalization: skips ICU `.normalize("NFC")` on pure-ASCII strings. */
+function normalizeWikiKey(name: string): string {
+  for (let i = 0; i < name.length; i++) {
+    if (name.charCodeAt(i) >= 128) return name.normalize("NFC").toLowerCase();
+  }
+  return name.toLowerCase();
+}
+
 /** Bare names search the folder, qualified names start at its root, and ./ or ../ start at the source. */
 export function indexWikilinks(folder: string, paths: readonly string[]) {
   const names = new Map<string, string[]>();
   const qualified = new Map<string, string[]>();
-  const key = (name: string) => name.normalize("NFC").toLowerCase();
   function add(index: Map<string, string[]>, name: string, path: string) {
-    const nameKey = key(name);
+    const nameKey = normalizeWikiKey(name);
     const matches = index.get(nameKey);
     if (matches) matches.push(path);
     else index.set(nameKey, [path]);
@@ -26,18 +33,24 @@ export function indexWikilinks(folder: string, paths: readonly string[]) {
       [qualified, relativePath(folder, path)],
     ] as const) {
       add(index, name, path);
-      const stem = name.slice(0, name.lastIndexOf("."));
-      if (!isDocumentPath(stem)) add(index, stem, path);
+      const lastDot = name.lastIndexOf(".");
+      const lastSlash = Math.max(name.lastIndexOf("/"), name.lastIndexOf("\\"));
+      if (lastDot > lastSlash + 1) {
+        const stem = name.slice(0, lastDot);
+        if (!isDocumentPath(stem)) add(index, stem, path);
+      }
     }
   }
   return (source: string, target: string): readonly string[] => {
     if (!target) return [source];
     const name = target.replaceAll("\\", "/");
-    if (!name.includes("/")) return names.get(key(name)) ?? [];
-    const relative = /^\.\.?\//.test(name)
+    if (!name.includes("/")) return names.get(normalizeWikiKey(name)) ?? [];
+    const relative = /^\.\.?(?:\/|$)/.test(name)
       ? relativePath(folder, resolveFrom(source, name))
-      : name.replace(/^\//, "");
-    return qualified.get(key(relative)) ?? [];
+      : /(?:^|\/)\.\.?(?:\/|$)/.test(name)
+        ? relativePath(folder, resolveFrom(`${folder}/_`, name.replace(/^\//, "")))
+        : name.replace(/^\//, "");
+    return qualified.get(normalizeWikiKey(relative)) ?? [];
   };
 }
 

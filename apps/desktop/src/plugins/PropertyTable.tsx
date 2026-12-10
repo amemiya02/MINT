@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { useT } from "../i18n/index.ts";
 import { relativePath } from "../paths.ts";
+import { FolderPluginPane } from "./FolderPluginPane.tsx";
 import type { FolderViewProps } from "./folder-documents.ts";
 import { propertyText, sortedBy, useFolderProperties } from "./folder-properties.ts";
 import { canReadFolder } from "./host.ts";
-import { pluginName } from "./Plugins.tsx";
 
 /** The column the table is sorted by: a property key, or `null` for the document column. */
 interface Sort {
@@ -78,26 +78,19 @@ export function PropertyTable(props: FolderViewProps) {
         )
       : documents;
   return (
-    <aside
-      aria-label={pluginName(manifest, t)}
-      className="mint-scroll flex h-full w-[44rem] max-w-[70%] shrink-0 flex-col gap-2 overflow-auto border-r border-(--mint-line) bg-(--mint-sidebar-bg) p-2 text-[13px]"
+    <FolderPluginPane
+      manifest={manifest}
+      widthClass="w-[44rem] max-w-[70%]"
+      granted={granted}
+      folder={folder}
+      failed={failed}
+      loading={!rows}
+      empty={!rows?.length}
+      needFolderText={t("plugin.propertyFolder")}
+      loadingText={t("plugin.loadingProperties")}
+      emptyText={t("plugin.noDocuments")}
     >
-      <h2 className="mint-pane-title px-2 py-1">{pluginName(manifest, t)}</h2>
-      {!granted ? (
-        <p role="alert" className="mint-notice mint-notice-error">
-          {t("plugin.folderDenied")}
-        </p>
-      ) : !folder ? (
-        <p className="mint-hint px-2">{t("plugin.propertyFolder")}</p>
-      ) : failed ? (
-        <p role="alert" className="mint-notice mint-notice-error">
-          {t("plugin.folderError")}
-        </p>
-      ) : !rows ? (
-        <p className="mint-working px-2">{t("plugin.loadingProperties")}</p>
-      ) : !rows.length ? (
-        <p className="mint-hint px-2">{t("plugin.noDocuments")}</p>
-      ) : (
+      {folder && rows && (
         // Wide front matter scrolls sideways here instead of squeezing every column.
         <div className="mint-scroll min-h-0 overflow-auto">
           <table className="min-w-full border-collapse text-left text-[13px] [&_td]:px-2 [&_td]:py-1.5 [&_td]:align-top [&_th]:px-2 [&_th]:py-1.5 [&_th]:align-top [&_tbody_tr]:border-t [&_tbody_tr]:border-(--mint-line) [&_thead_th]:text-[12px] [&_thead_th]:font-medium [&_thead_th]:whitespace-nowrap [&_thead_th]:text-(--mint-muted)">
@@ -144,6 +137,6 @@ export function PropertyTable(props: FolderViewProps) {
           </table>
         </div>
       )}
-    </aside>
+    </FolderPluginPane>
   );
 }

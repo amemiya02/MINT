@@ -1,4 +1,5 @@
 import { type DocumentReference, documentReferences, type EditorDialect } from "@mint/editor";
+import { mapConcurrent } from "../folder/concurrent.ts";
 import { indexWikilinks } from "../folder/wikilinks.ts";
 import { documentExtensions, resolveFrom } from "../paths.ts";
 import type { Platform } from "../platform/platform.ts";
@@ -44,6 +45,8 @@ export function locateCitation(
   return anchored.length === 1 ? anchored[0] : undefined;
 }
 
+const READ_CONCURRENCY = 16;
+
 /** Backlinks request one target. The graph requests all edges between listed documents. */
 export async function folderReferences(
   platform: Platform,
@@ -57,26 +60,36 @@ export async function folderReferences(
   const paths = await platform.listFolderFiles(folder, documentExtensions);
   const targets = target === undefined ? new Set(paths) : new Set([target]);
   const wiki = dialect.wikilinks ? indexWikilinks(folder, paths) : null;
-  for (const sourcePath of paths) {
-    if (!canRead()) break;
-    let source: string;
-    try {
-      source = await platform.readTextFile(sourcePath);
-    } catch {
-      continue; // A file can disappear between the directory walk and the read.
-    }
-    for (const ref of documentReferences(source, dialect)) {
-      let targetPath: string;
-      if (ref.target.wikilink) {
-        const matches = wiki?.(sourcePath, ref.target.path);
-        if (matches?.length !== 1 || !matches[0]) continue;
-        targetPath = matches[0];
-      } else {
-        targetPath = ref.target.path ? resolveFrom(sourcePath, ref.target.path) : sourcePath;
+  const perFile = await mapConcurrent(
+    paths,
+    READ_CONCURRENCY,
+    async (sourcePath) => {
+      let source: string;
+      try {
+        source = await platform.readTextFile(sourcePath);
+      } catch {
+        return null; // A file can disappear between the directory walk and the read.
       }
-      if (targets.has(targetPath))
-        results.push({ ...ref, sourcePath, targetPath, sourceText: source, dialect });
-    }
+      if (!canRead()) return null;
+      const found: FolderReference[] = [];
+      for (const ref of documentReferences(source, dialect)) {
+        let targetPath: string;
+        if (ref.target.wikilink) {
+          const matches = wiki?.(sourcePath, ref.target.path);
+          if (matches?.length !== 1 || !matches[0]) continue;
+          targetPath = matches[0];
+        } else {
+          targetPath = ref.target.path ? resolveFrom(sourcePath, ref.target.path) : sourcePath;
+        }
+        if (targets.has(targetPath))
+          found.push({ ...ref, sourcePath, targetPath, sourceText: source, dialect });
+      }
+      return found;
+    },
+    canRead,
+  );
+  for (const list of perFile) {
+    if (list) results.push(...list);
   }
   return results;
 }

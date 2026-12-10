@@ -1,9 +1,8 @@
 import { useRef, useState } from "react";
 import { useT } from "../i18n/index.ts";
-import type { Platform, ZoteroItem, ZoteroPage } from "../platform/platform.ts";
+import type { Platform, ZoteroItem } from "../platform/platform.ts";
 import { Icon } from "../ui/Icon.tsx";
-
-const pageSize = 50;
+import { useZoteroLibrary, ZoteroPager } from "./useZoteroLibrary.tsx";
 
 function bibliography(item: ZoteroItem, t: ReturnType<typeof useT>): string {
   return [
@@ -28,35 +27,18 @@ export function ZoteroMaterialPicker({
   const t = useT();
   const [access, setAccess] = useState<"closed" | "prompt" | "allowed">("closed");
   const [query, setQuery] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const [results, setResults] = useState<{ page: ZoteroPage; query: string; start: number }>();
-  const readId = useRef(0);
+  const { loading, failed, results, load, reset } = useZoteroLibrary(platform);
   const trigger = useRef<HTMLButtonElement>(null);
 
   function close() {
-    readId.current++;
+    reset();
     setAccess("closed");
     setQuery("");
-    setResults(undefined);
-    setLoading(false);
-    setFailed(false);
     trigger.current?.focus();
   }
 
-  async function read(query: string, start = 0) {
-    const id = ++readId.current;
-    setLoading(true);
-    setFailed(false);
-    setResults(undefined);
-    try {
-      const page = await platform.listZoteroItems(start, query || undefined);
-      if (id === readId.current) setResults({ page, query, start });
-    } catch {
-      if (id === readId.current) setFailed(true);
-    } finally {
-      if (id === readId.current) setLoading(false);
-    }
+  function read(nextQuery: string, start = 0) {
+    void load(nextQuery, start);
   }
 
   return (
@@ -185,26 +167,11 @@ export function ZoteroMaterialPicker({
                   </li>
                 ))}
               </ul>
-              {(results.start > 0 || results.page.next) && (
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    className="mint-btn mint-btn-ghost mint-btn-sm"
-                    disabled={results.start === 0}
-                    onClick={() => void read(results.query, results.start - pageSize)}
-                  >
-                    {t("zotero.previous")}
-                  </button>
-                  <button
-                    type="button"
-                    className="mint-btn mint-btn-ghost mint-btn-sm"
-                    disabled={!results.page.next}
-                    onClick={() => void read(results.query, results.start + pageSize)}
-                  >
-                    {t("zotero.more")}
-                  </button>
-                </div>
-              )}
+              <ZoteroPager
+                start={results.start}
+                hasNext={results.page.next}
+                onNavigate={(nextStart) => read(results.query, nextStart)}
+              />
             </>
           )}
         </fieldset>

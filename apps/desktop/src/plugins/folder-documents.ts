@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { mapConcurrent } from "../folder/concurrent.ts";
 import { documentExtensions } from "../paths.ts";
 import type { Platform } from "../platform/platform.ts";
 import type { DocumentLocation } from "../tabs/tab-store.ts";
@@ -12,6 +13,8 @@ export interface FolderViewProps {
   onOpen: (path: string, location?: DocumentLocation) => void;
 }
 
+const READ_CONCURRENCY = 16;
+
 async function readDocuments<T>(
   id: string,
   folder: string,
@@ -22,17 +25,23 @@ async function readDocuments<T>(
   const allowed = () => !signal.aborted && canReadFolder(id);
   const documents: T[] = [];
   if (!allowed()) return documents;
-  for (const path of await platform.listFolderFiles(folder, documentExtensions)) {
-    if (!allowed()) break;
-    let source: string;
-    try {
-      source = await platform.readTextFile(path);
-    } catch {
-      // A document may have disappeared since the walk or contain invalid UTF-8.
-      continue;
-    }
-    if (!allowed()) break;
-    documents.push(project(path, source));
+  const paths = await platform.listFolderFiles(folder, documentExtensions);
+  const projected = await mapConcurrent(
+    paths,
+    READ_CONCURRENCY,
+    async (path) => {
+      try {
+        const source = await platform.readTextFile(path);
+        return allowed() ? { value: project(path, source) } : null;
+      } catch {
+        // A document may have disappeared since the walk or contain invalid UTF-8.
+        return null;
+      }
+    },
+    allowed,
+  );
+  for (const item of projected) {
+    if (item) documents.push(item.value);
   }
   return documents;
 }

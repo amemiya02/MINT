@@ -102,7 +102,14 @@ const renderer: PreviewRenderer = {
 const theme = EditorView.baseTheme({
   ".cm-mint-bullet": { color: "var(--mint-marker, #8a9099)" },
   ".cm-mint-list-number": { color: "var(--mint-marker, #8a9099)" },
-  ".cm-mint-task": { margin: "0 0.3em 0 0", verticalAlign: "middle", cursor: "pointer" },
+  ".cm-mint-task": {
+    width: "14px",
+    height: "14px",
+    accentColor: "var(--mint-accent, #2f7d6d)",
+    margin: "0 0.4em 0 0",
+    verticalAlign: "middle",
+    cursor: "pointer",
+  },
 });
 
 /** Bullet, ordered and task lists. Enter continues them (see markup-continuation.ts). */

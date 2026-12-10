@@ -1,6 +1,6 @@
 import type { Translate } from "../i18n/index.ts";
 import type { Platform } from "../platform/platform.ts";
-import type { NamedMaterial, TaskContext } from "./writing-sender.ts";
+import { allowedMaterials, type NamedMaterial, type TaskContext } from "./writing-sender.ts";
 import {
   readWritingSkill,
   type WritingAction,
@@ -27,12 +27,7 @@ export function writingSkillMaterials(materials: readonly NamedMaterial[] = []):
 
 function writingSkillContext(context?: TaskContext) {
   return {
-    materials: writingSkillMaterials([
-      ...(context?.materials ?? []),
-      ...(context?.materialDecisions?.flatMap((decision) =>
-        decision.outcome === "allowed" ? [decision.material] : [],
-      ) ?? []),
-    ]),
+    materials: writingSkillMaterials(allowedMaterials(context)),
     includeDraft: context?.currentDraft ? (true as const) : undefined,
     folderSearch: context?.folderSearch,
   };

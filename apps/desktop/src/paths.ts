@@ -28,12 +28,35 @@ export function isWithin(path: string, root: string): boolean {
 
 /** Where `path` ends up after `from` was renamed to `to` (unchanged if not inside `from`). */
 export function rebasePath(path: string, from: string, to: string): string {
-  return isWithin(path, from) ? to + path.slice(from.length) : path;
+  if (!isWithin(path, from)) return path;
+  if (path === from) return to;
+  const suffix = path.slice(from.length).replace(/^[\\/]+/, "");
+  if (!suffix) return to;
+  const sep = separatorOf(to);
+  return to.endsWith("/") || to.endsWith("\\") ? to + suffix : `${to}${sep}${suffix}`;
 }
 
 /** Whether `path` is absolute: `/…`, `C:\…` or `C:/…`, or a `\\server\share` path. */
 export function isAbsolutePath(path: string): boolean {
   return path.startsWith("/") || /^[a-z]:[\\/]/i.test(path) || path.startsWith("\\\\");
+}
+
+function splitRoot(path: string): { readonly root: string; readonly segments: string[] } {
+  const unc = /^(\\\\[^\\/]+[\\/][^\\/]+)(?:[\\/](.*))?$/.exec(path);
+  if (unc) {
+    const rest = unc[2] ?? "";
+    return { root: unc[1] as string, segments: rest ? rest.split(/[\\/]/).filter(Boolean) : [] };
+  }
+  const drive = /^([a-z]:)(?:[\\/](.*))?$/i.exec(path);
+  if (drive) {
+    const rest = drive[2] ?? "";
+    return { root: drive[1] as string, segments: rest ? rest.split(/[\\/]/).filter(Boolean) : [] };
+  }
+  if (path.startsWith("/")) {
+    return { root: "", segments: path.slice(1).split(/[\\/]/).filter(Boolean) };
+  }
+  const parts = path.split(/[\\/]/);
+  return { root: parts[0] ?? "", segments: parts.slice(1).filter(Boolean) };
 }
 
 /**
@@ -45,13 +68,18 @@ export function isAbsolutePath(path: string): boolean {
 export function resolveFrom(from: string, target: string): string {
   if (isAbsolutePath(target)) return target;
   const separator = separatorOf(from);
-  const base = from.split(/[\\/]/).slice(0, -1);
-  const root = base[0] ?? "";
-  const parts = base.slice(1);
+  const { root, segments } = splitRoot(from);
+  // Drop the document's own file name to start from its parent directory.
+  const parts = segments.slice(0, -1);
   for (const segment of target.split(/[\\/]/)) {
     if (segment === "" || segment === ".") continue;
     if (segment === "..") parts.pop();
     else parts.push(segment);
+  }
+  if (parts.length === 0) {
+    if (root === "" && from.startsWith("/")) return "/";
+    if (/^[a-z]:$/i.test(root)) return `${root}${separator}`;
+    return root;
   }
   return [root, ...parts].join(separator);
 }
@@ -62,16 +90,24 @@ export function resolveFrom(from: string, target: string): string {
  * such as two Windows drives.
  */
 export function relativePath(from: string, to: string): string {
-  const split = (p: string) => p.split(/[\\/]/).filter((s, i) => s !== "" || i === 0);
-  const base = split(from);
-  const target = split(to);
-  const sameRoot = (base[0] ?? "").toLowerCase() === (target[0] ?? "").toLowerCase();
+  const base = splitRoot(from);
+  const target = splitRoot(to);
+  const sameRoot =
+    base.root.toLowerCase() === target.root.toLowerCase() &&
+    from.startsWith("/") === to.startsWith("/") &&
+    from.startsWith("\\\\") === to.startsWith("\\\\");
   if (!sameRoot) return to;
   let common = 0;
-  while (common < base.length && common < target.length && base[common] === target[common]) {
+  while (
+    common < base.segments.length &&
+    common < target.segments.length &&
+    base.segments[common] === target.segments[common]
+  ) {
     common++;
   }
-  return [...base.slice(common).map(() => ".."), ...target.slice(common)].join("/");
+  return [...base.segments.slice(common).map(() => ".."), ...target.segments.slice(common)].join(
+    "/",
+  );
 }
 
 const markdownExtensions = ["md", "markdown"] as const;
@@ -89,7 +125,8 @@ export function parentPath(path: string): string {
 
 export function joinPath(dir: string, name: string): string {
   const separator = separatorOf(dir);
-  return dir.endsWith(separator) ? dir + name : dir + separator + name;
+  const normalized = separator === "\\" ? name.replaceAll("/", "\\") : name.replaceAll("\\", "/");
+  return dir.endsWith(separator) ? dir + normalized : dir + separator + normalized;
 }
 
 export function isDocumentPath(path: string): boolean {

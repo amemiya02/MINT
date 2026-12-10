@@ -85,8 +85,8 @@ export function Outline({ editor }: { readonly editor: MintEditor | null }) {
                 className={[
                   "mint-list-item block truncate leading-[22px]",
                   "aria-[current=location]:bg-(--mint-accent-soft) aria-[current=location]:font-medium",
-                  "aria-[current=location]:text-(--mint-fg)",
-                  heading.level > minLevel ? "text-(--mint-muted)" : "",
+                  "aria-[current=location]:text-(--mint-fg) aria-[current=location]:before:absolute aria-[current=location]:before:top-1 aria-[current=location]:before:bottom-1 aria-[current=location]:before:left-0 aria-[current=location]:before:w-[2px] aria-[current=location]:before:rounded-full aria-[current=location]:before:bg-(--mint-accent)",
+                  heading.level > minLevel ? "text-(--mint-muted)" : "font-medium",
                 ].join(" ")}
                 style={{ paddingLeft: `${(heading.level - minLevel) * 12 + 8}px` }}
               >

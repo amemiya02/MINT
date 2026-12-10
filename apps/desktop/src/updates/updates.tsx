@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { reasonOf } from "../errors.ts";
 import { useT } from "../i18n/index.ts";
 import type { AvailableUpdate, Platform } from "../platform/platform.ts";
 import { useSettingsStore } from "../settings/useSettings.ts";
@@ -68,10 +69,6 @@ export function useUpdates(platform: Platform): Updates {
   const dismiss = useCallback(() => setState({ kind: "idle" }), []);
 
   return { state, check, install, dismiss };
-}
-
-function reasonOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 /** A full-width strip: the kit's notice without its corners, ruled off from the window below. */

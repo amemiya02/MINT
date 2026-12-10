@@ -1,4 +1,5 @@
 import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from "react";
+import { reasonOf } from "../errors.ts";
 import { type MessageKey, useT } from "../i18n/index.ts";
 import type { Platform } from "../platform/platform.ts";
 import { useDialect } from "../settings/useDialect.ts";
@@ -12,8 +13,8 @@ import {
   MaterialPlanPreview,
   useMaterialCapacity,
 } from "./MaterialCapacity.tsx";
-import { MaterialRequestNotice, useMaterialRequests } from "./MaterialRequest.tsx";
-import { useModelVision, VisionControl, type VisionTarget } from "./ModelVision.tsx";
+import { useMaterialRequests } from "./MaterialRequest.tsx";
+import { useModelVision, type VisionTarget } from "./ModelVision.tsx";
 import { isLocalModelOffline, modelEndpoint, modelWritingSender } from "./model.ts";
 import { recordWritingResult } from "./record-writing-result.ts";
 import {
@@ -35,10 +36,10 @@ import {
   type SourcePassage,
 } from "./source-passages.ts";
 import { materialDropHandlers, TaskContextChecklist, useNamedMaterials } from "./TaskContext.tsx";
-import { TemporarySessionClose } from "./TemporarySessionClose.tsx";
+import { useTemporarySessionClose } from "./useTemporarySessionClose.tsx";
+import { RetryRecipientPicker, useWritingRecipients } from "./useWritingRecipients.tsx";
 import {
   useWritingCallLimit,
-  WritingCallPause,
   WritingCallPlan,
   WritingReportedUsage,
   WritingRetryEstimate,
@@ -48,11 +49,11 @@ import {
   useWritingPreferences,
   WritingPreferences,
 } from "./WritingPreferences.tsx";
+import { StopWritingButton, WritingApprovalStack } from "./WritingRunControls.tsx";
 import { WritingSkillDetails } from "./WritingSkillPlan.tsx";
 import { useWritingTask, WritingTaskMaterials } from "./WritingTasks.tsx";
 import {
   useWritingToolPicker,
-  WritingToolNotice,
   WritingToolOutcome,
   WritingToolPicker,
   type WritingToolPlan,
@@ -67,12 +68,11 @@ import {
 } from "./writing-attempt.ts";
 import {
   effectiveWritingRecipient,
-  loadWritingRecipients,
-  type WritingRecipient,
   writingConnectionId,
   writingRecipientLabel,
 } from "./writing-recipients.ts";
 import {
+  allowedMaterials,
   hasTaskImages,
   type NamedMaterial,
   type TaskContext,
@@ -147,12 +147,8 @@ export function DraftComposer({
   const retryConnection = useRef<DraftConnection | null>(null);
   const mounted = useRef(true);
   const [temporary, setTemporary] = useState(false);
-  const [confirmClose, setConfirmClose] = useState(false);
-  const [closing, setClosing] = useState(false);
-  const [cleanupFailed, setCleanupFailed] = useState(false);
   const [revertConflict, setRevertConflict] = useState(false);
   const temporaryCopies = useRef(new Set<string>());
-  const closeGuard = useRef<((confirmed: boolean) => void) | null>(null);
   const dialect = useDialect();
   const [collapsed, setCollapsed] = useState(false);
   const [attempt, setAttempt] = useState<DraftAttempt | null>(null);
@@ -165,7 +161,10 @@ export function DraftComposer({
   const [address, setAddress] = useState("");
   const [model, setModel] = useState("");
   const [key, setKey] = useState("");
-  const [recipients, setRecipients] = useState<readonly WritingRecipient[] | null>(null);
+  const { recipients, loadFailed: recipientsLoadFailed } = useWritingRecipients(
+    platform,
+    settingsOpen,
+  );
   const [choice, setChoice] = useState<string | null>(null);
   const { settings } = useSettings();
   const busy = writingAttemptBusy(attempt?.status);
@@ -238,26 +237,6 @@ export function DraftComposer({
     if (store.getState().activeId === tabId && !collapsed && !settingsOpen) input.current?.focus();
   }, [collapsed, settingsOpen, store, tabId]);
 
-  const hasAttempt = attempt !== null;
-  useEffect(() => {
-    if (!temporary) return;
-    const unregister = store.registerCloseGuard(tabId, () => {
-      if (!hasAttempt) return Promise.resolve(true);
-      if (closeGuard.current) return Promise.resolve(false);
-      store.activate(tabId);
-      setCollapsed(false);
-      setConfirmClose(true);
-      return new Promise((resolve) => {
-        closeGuard.current = resolve;
-      });
-    });
-    return () => {
-      unregister();
-      closeGuard.current?.(false);
-      closeGuard.current = null;
-    };
-  }, [hasAttempt, store, tabId, temporary]);
-
   useEffect(() => {
     if (!appliedReply || temporary) return;
     const editor = store.editor(tabId);
@@ -269,17 +248,8 @@ export function DraftComposer({
   }, [appliedReply, onClose, store, tabId, temporary]);
 
   useEffect(() => {
-    if (settingsOpen) return;
-    let current = true;
-    void loadWritingRecipients(platform).then(({ available, failed }) => {
-      if (!current) return;
-      setRecipients(available);
-      if (failed) setError("writing.connectionsFailed");
-    });
-    return () => {
-      current = false;
-    };
-  }, [platform, settingsOpen]);
+    if (recipientsLoadFailed) setError("writing.connectionsFailed");
+  }, [recipientsLoadFailed]);
 
   const checkVision = useModelVision(platform.sendModelMessage);
   const inlineTarget: VisionTarget = useMemo(
@@ -398,9 +368,7 @@ export function DraftComposer({
     let partial = "";
     const dispatched: WritingRequest[] = [];
     let approved = (task.replayRequests ?? []).flatMap((request) =>
-      (request?.taskContext?.materialDecisions ?? []).flatMap((decision) =>
-        decision.outcome === "allowed" ? [decision.material] : [],
-      ),
+      allowedMaterials({ materialDecisions: request?.taskContext?.materialDecisions }),
     );
     let sentContext = task.request.taskContext;
     const passages: SourcePassage[] = [];
@@ -536,7 +504,7 @@ export function DraftComposer({
       else if (status === "interrupted" && isLocalModelOffline(connection.endpoint, error)) {
         setError("writing.localOffline");
       } else if (status === "failed") {
-        const code = error instanceof Error ? error.message : error;
+        const code = reasonOf(error);
         setError(
           code === "agentChanged" || code === "agentAccessRequired"
             ? "agent.reviewAgain"
@@ -572,6 +540,25 @@ export function DraftComposer({
     controller.current = null;
   }
 
+  const tempClose = useTemporarySessionClose({
+    store,
+    tabId,
+    temporary,
+    shouldPromptOnTabClose: attempt !== null,
+    busy,
+    canCleanup: () => !controller.current,
+    onBeforeGuardOpen: () => setCollapsed(false),
+    cleanup: async () => {
+      for (const id of temporaryCopies.current) {
+        await platform.writingTasks.removeTemporary(id);
+        temporaryCopies.current.delete(id);
+      }
+    },
+    onConfirmed: () => onClose(tabId),
+    onReview: applied ? () => setShowAppliedReply(true) : undefined,
+  });
+  const openTempConfirm = tempClose.openConfirm;
+
   const pause = materialRequests.paused;
   const pending = materialRequests.pending ?? toolApproval.pending;
   const report = useMemo(
@@ -604,7 +591,7 @@ export function DraftComposer({
           if (temporary) {
             store.activate(tabId);
             setCollapsed(false);
-            setConfirmClose(true);
+            openTempConfirm();
             return;
           }
           setAttempt(null);
@@ -626,6 +613,7 @@ export function DraftComposer({
       collapsed,
       name,
       onClose,
+      openTempConfirm,
       pause,
       pending,
       store,
@@ -638,7 +626,7 @@ export function DraftComposer({
   useWritingTask(report);
 
   function close() {
-    if (temporary && attempt) setConfirmClose(true);
+    if (temporary && attempt) tempClose.openConfirm();
     else if (!attempt || (!busy && attempt.status === "complete")) onClose(tabId);
     else {
       setCollapsed(true);
@@ -646,51 +634,7 @@ export function DraftComposer({
     }
   }
 
-  function resolveClose(confirmed: boolean) {
-    const finish = closeGuard.current;
-    closeGuard.current = null;
-    setConfirmClose(false);
-    if (confirmed) {
-      onClose(tabId);
-      if (!finish) requestAnimationFrame(() => store.editor(tabId)?.focus());
-    }
-    finish?.(confirmed);
-  }
-
-  async function closeTemporary() {
-    if (controller.current || closing) return;
-    setClosing(true);
-    setCleanupFailed(false);
-    try {
-      for (const id of temporaryCopies.current) {
-        await platform.writingTasks.removeTemporary(id);
-        temporaryCopies.current.delete(id);
-      }
-      resolveClose(true);
-    } catch {
-      setCleanupFailed(true);
-    } finally {
-      setClosing(false);
-    }
-  }
-
-  const closeDialog = confirmClose && (
-    <TemporarySessionClose
-      busy={busy}
-      closing={closing}
-      failed={cleanupFailed}
-      onCancel={() => resolveClose(false)}
-      onReview={
-        applied
-          ? () => {
-              resolveClose(false);
-              setShowAppliedReply(true);
-            }
-          : undefined
-      }
-      onConfirm={() => void closeTemporary()}
-    />
-  );
+  const closeDialog = tempClose.dialog;
   const retry =
     attempt && !busy && !attempt.capacityRejected && retryConnection.current
       ? { ...attempt, connection: retryConnection.current }
@@ -1015,27 +959,15 @@ export function DraftComposer({
             </details>
           )}
         </fieldset>
-        {pause && <WritingCallPause pause={pause} usage={materialRequests.usage} />}
-        {toolApproval.pending && (
-          <WritingToolNotice pending={toolApproval.pending} onDecision={toolApproval.decide} />
-        )}
-        <WritingToolOutcome outcome={toolApproval.outcome} />
-        {materialRequests.pending ? (
-          <MaterialRequestNotice
-            key={materialRequests.pending.id}
-            pending={materialRequests.pending}
-            platform={platform}
-            vision={checkVision(retryConnection.current?.visionTarget)}
-            onDecision={materialRequests.decide}
-          />
-        ) : (
-          busy &&
-          !pending &&
-          !materialRequests.paused && (
-            <p role="status">
-              <span className="mint-working">{t("draft.generating")}</span>
-            </p>
-          )
+        <WritingApprovalStack
+          materialRequests={materialRequests}
+          platform={platform}
+          vision={checkVision(retryConnection.current?.visionTarget)}
+        />
+        {!materialRequests.pending && busy && !pending && !materialRequests.paused && (
+          <p role="status">
+            <span className="mint-working">{t("draft.generating")}</span>
+          </p>
         )}
         {attempt && (
           <WritingTaskMaterials
@@ -1044,16 +976,7 @@ export function DraftComposer({
             folder={attempt.task.folder}
           />
         )}
-        {busy && (
-          <button
-            type="button"
-            className="mint-btn self-start"
-            onClick={() => controller.current?.abort()}
-          >
-            <Icon name="stop" size={14} />
-            {t("writing.task.stop")}
-          </button>
-        )}
+        {busy && <StopWritingButton onStop={() => controller.current?.abort()} />}
         {retry && (
           <div className="mint-panel space-y-2">
             <p role="status" className="font-medium">
@@ -1065,30 +988,20 @@ export function DraftComposer({
             <WritingRetryEstimate usage={materialRequests.usage} />
             {alternatives.length > 0 && (
               <div className="space-y-2 border-t border-(--mint-line) pt-2">
-                <label className={`${labelled} max-w-sm`}>
-                  <span className="mint-label">{t("writing.task.retryConnection")}</span>
-                  <select
-                    className="mint-field w-full"
-                    value={retryId}
-                    onChange={(event) => setRetryId(event.target.value)}
-                  >
-                    <option value="">{t("writing.chooseRecipient")}</option>
-                    {alternatives.map(({ id, label }) => (
-                      <option key={id} value={id}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                {alternate && retryPlan && (
-                  <MaterialPlanPreview plan={retryPlan} recipient={alternate.label} />
-                )}
-                {retryHasImages && alternateVision && <VisionControl check={alternateVision} />}
-                {retryHasImages && alternate && !alternateVision && (
-                  <p role="alert" className="mint-notice mint-notice-error">
-                    {t("materials.visionRequired")}
-                  </p>
-                )}
+                <RetryRecipientPicker
+                  options={alternatives}
+                  value={retryId}
+                  onChange={setRetryId}
+                  labelClassName={`${labelled} mint-label max-w-sm`}
+                  selectClassName="mint-field w-full font-normal"
+                  hasImages={retryHasImages}
+                  selected={!!alternate}
+                  vision={alternateVision}
+                >
+                  {alternate && retryPlan && (
+                    <MaterialPlanPreview plan={retryPlan} recipient={alternate.label} />
+                  )}
+                </RetryRecipientPicker>
                 <button
                   type="button"
                   className="mint-btn"

@@ -2,6 +2,7 @@ import { redo, undo } from "@codemirror/commands";
 import { syntaxTree } from "@codemirror/language";
 import type { ChangeSpec, EditorState } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType } from "@codemirror/view";
+import { boundedCache } from "../live-preview/helpers.ts";
 import { previewFragment } from "../live-preview/images.ts";
 import type { PreviewRenderer } from "../live-preview/preview.ts";
 import { type TableAction, tableEdit } from "./commands.ts";
@@ -150,28 +151,30 @@ function focusedTable(view: EditorView) {
 /** Renders Markdown to HTML the way the export does (dialect included). */
 export type MarkdownToHtml = (markdown: string) => string;
 
+/** Plain cell content without inline Markdown/HTML/autolink syntax needs no Markdown pipeline. */
+const cellMarkupHint = /[*_`~[\]<\\&$^=]|https?:|www\.|@/i;
+
 /**
- * Each cell's content rendered by the export pipeline, so that a table looks
- * the same in the editor and in the export; null where it can't be matched up.
+ * Render one table cell's Markdown to sanitized HTML matching GFM table cell
+ * semantics (including `\|` unescaping), or `null` when plain text suffices.
  */
-function renderCells(table: Table, toHtml: MarkdownToHtml): (string | null)[][] {
-  const source = [table.rows[0], table.delimiter, ...table.rows.slice(1)]
-    .map((row) => row?.source ?? "")
-    .join("\n");
+function renderSingleCell(cellText: string, toHtml: MarkdownToHtml): string | null {
+  if (!cellText || !cellMarkupHint.test(cellText)) return null;
+  const html = toHtml(`| ${cellText} |\n| --- |`);
+  const start = html.indexOf("<th>");
+  const end = start >= 0 ? html.indexOf("</th>", start + 4) : -1;
+  if (start >= 0 && end >= 0) return html.slice(start + 4, end);
   const template = document.createElement("template");
-  template.innerHTML = toHtml(source);
-  const rows = [...template.content.querySelectorAll("table > thead > tr, table > tbody > tr")];
-  return table.rows.map((_, r) => {
-    const cells = rows.length === table.rows.length ? rows[r]?.children : undefined;
-    return Array.from({ length: table.columns }, (_, c) => cells?.[c]?.innerHTML ?? null);
-  });
+  template.innerHTML = html;
+  return template.content.querySelector("table > thead > tr > th")?.innerHTML ?? null;
 }
 
 class TableController {
   readonly dom: HTMLElement;
   private readonly grid: HTMLTableElement;
   private table: Table;
-  private html: (string | null)[][];
+  /** Direct element matrix indexed by `[row][column]`, avoiding `querySelectorAll` on updates. */
+  private cells: HTMLElement[][] = [];
   /** What each cell element shows now, so unchanged cells are not redrawn. */
   private readonly showing = new WeakMap<HTMLElement, string>();
   /** The cell the toolbar acts on: the focused one, or the last one that had focus. */
@@ -184,7 +187,6 @@ class TableController {
     readonly toHtml: MarkdownToHtml,
   ) {
     this.table = table;
-    this.html = renderCells(table, toHtml);
     this.dom = document.createElement("div");
     this.dom.className = "cm-mint-table";
     this.dom.contentEditable = "false";
@@ -247,10 +249,12 @@ class TableController {
     const focused = this.focusedAddress();
     const caret = focused ? this.caretOffset() : null;
     this.grid.replaceChildren();
+    this.cells = [];
     const head = this.grid.createTHead();
     const body = this.grid.createTBody();
     table.rows.forEach((_, r) => {
       const tr = (r === 0 ? head : body).insertRow();
+      const rowCells: HTMLElement[] = [];
       for (let c = 0; c < table.columns; c++) {
         const td = document.createElement(r === 0 ? "th" : "td");
         const align = table.alignments[c];
@@ -263,35 +267,46 @@ class TableController {
         this.showRendered(cell, { row: r, column: c });
         td.append(cell);
         tr.append(td);
+        rowCells.push(cell);
       }
+      this.cells.push(rowCells);
     });
     if (focused) this.focus(clamp(focused, table), caret ?? "end");
   }
 
-  /** Bring the grid up to date with a new version of the table's source. */
+  /** Bring the grid up to date with a new version of the table's source in O(changed cells). */
   update(table: Table) {
     const old = this.table;
     this.table = table;
-    this.html = renderCells(table, this.toHtml);
     const sameShape =
       old.rows.length === table.rows.length &&
       old.columns === table.columns &&
       old.alignments.join() === table.alignments.join();
     if (!sameShape) return this.render();
     const focused = this.focusedAddress();
-    for (const element of this.grid.querySelectorAll<HTMLElement>("[data-mint-cell]")) {
-      const address = this.addressOf(element);
-      if (!address) continue;
-      if (focused?.row !== address.row || focused.column !== address.column) {
-        this.showRendered(element, address);
-        continue;
-      }
-      // The focused cell may hold what the user is typing (say, a trailing
-      // space) that the source holds normalized; leave it alone then.
-      const text = this.sourceOf(address);
-      if (sanitizeCellText(element.textContent ?? "") !== text) {
-        this.showSource(element, address, true);
-        this.placeCaret(element, "end");
+    for (let r = 0; r < table.rows.length; r++) {
+      const oldRow = old.rows[r];
+      const newRow = table.rows[r];
+      if (oldRow && newRow && oldRow.source === newRow.source && focused?.row !== r) continue;
+      const rowElements = this.cells[r];
+      if (!rowElements) continue;
+      for (let c = 0; c < table.columns; c++) {
+        const element = rowElements[c];
+        if (!element) continue;
+        const address = { row: r, column: c };
+        if (focused?.row !== r || focused.column !== c) {
+          if (oldRow?.cells[c]?.text !== newRow?.cells[c]?.text) {
+            this.showRendered(element, address);
+          }
+          continue;
+        }
+        // The focused cell may hold what the user is typing (say, a trailing
+        // space) that the source holds normalized; leave it alone then.
+        const text = this.sourceOf(address);
+        if (sanitizeCellText(element.textContent ?? "") !== text) {
+          this.showSource(element, address, true);
+          this.placeCaret(element, "end");
+        }
       }
     }
   }
@@ -311,10 +326,11 @@ class TableController {
   }
 
   private showRendered(element: HTMLElement, address: CellAddress) {
-    const html = this.html[address.row]?.[address.column] ?? null;
-    const key = html === null ? `text:${this.sourceOf(address)}` : `html:${html}`;
+    const text = this.sourceOf(address);
+    const html = renderSingleCell(text, this.toHtml);
+    const key = html === null ? `text:${text}` : `html:${html}`;
     if (this.showing.get(element) === key) return;
-    if (html === null) element.textContent = this.sourceOf(address);
+    if (html === null) element.textContent = text;
     else element.replaceChildren(previewFragment(this.view, html));
     this.showing.set(element, key);
   }
@@ -322,7 +338,7 @@ class TableController {
   // -- focus and caret --------------------------------------------------------
 
   private cellElement({ row, column }: CellAddress): HTMLElement | null {
-    return this.grid.querySelector<HTMLElement>(`[data-mint-cell="${row}:${column}"]`);
+    return this.cells[row]?.[column] ?? null;
   }
 
   private addressOf(target: EventTarget | null): CellAddress | null {
@@ -597,26 +613,17 @@ class TableWidget extends WidgetType {
  * table expands to its source while the selection is on one of its lines.
  */
 export function tableRenderer(render: MarkdownToHtml): PreviewRenderer {
-  // Tables are redrawn on every edit; most of them did not change.
-  const cache = new Map<string, string>();
-  const toHtml = (markdown: string) => {
-    let html = cache.get(markdown);
-    if (html === undefined) {
-      html = render(markdown);
-      if (cache.size >= 64) cache.delete(cache.keys().next().value as string);
-      cache.set(markdown, html);
-    }
-    return html;
-  };
+  // Cache rendered cell Markdown across edits (LRU eviction).
+  const toHtml = boundedCache<string, string>(512, render);
   return {
     nodes: ["Table"],
     scope: "block",
     render(node, cx) {
-      const table = tableFromNode(cx.state, node);
-      if (!table) return false;
       const from = cx.state.doc.lineAt(node.from).from;
       // Revealed: the source shows, with whatever renders inside it (e.g. math).
       if (cx.touchesSelectedLines(from, node.to)) return true;
+      const table = tableFromNode(cx.state, node);
+      if (!table) return false;
       const source = cx.state.doc.sliceString(from, node.to);
       const widget = new TableWidget(table, source, toHtml);
       cx.add(from, node.to, Decoration.replace({ widget, block: true }));
@@ -628,47 +635,74 @@ export function tableRenderer(render: MarkdownToHtml): PreviewRenderer {
 export const tableTheme = EditorView.baseTheme({
   ".cm-mint-table": {
     position: "relative",
-    margin: "0.5em 0",
+    margin: "0.65em 0",
     overflowX: "auto",
   },
   ".cm-mint-table table": {
-    borderCollapse: "collapse",
+    borderCollapse: "separate",
+    borderSpacing: "0",
+    border: "1px solid var(--mint-border, rgba(127, 127, 127, 0.35))",
+    borderRadius: "8px",
+    overflow: "hidden",
   },
   ".cm-mint-table th, .cm-mint-table td": {
-    border: "1px solid var(--mint-border, rgba(127, 127, 127, 0.35))",
+    borderRight: "1px solid var(--mint-line, var(--mint-border, rgba(127, 127, 127, 0.25)))",
+    borderBottom: "1px solid var(--mint-line, var(--mint-border, rgba(127, 127, 127, 0.25)))",
     padding: "0",
-    minWidth: "3em",
+    minWidth: "3.5em",
     verticalAlign: "top",
   },
+  ".cm-mint-table th:last-child, .cm-mint-table td:last-child": {
+    borderRight: "none",
+  },
+  ".cm-mint-table tbody tr:last-child td": {
+    borderBottom: "none",
+  },
+  ".cm-mint-table thead tr:last-child th": {
+    borderBottom: "1px solid var(--mint-border, rgba(127, 127, 127, 0.35))",
+  },
   ".cm-mint-table th": {
-    fontWeight: "bold",
-    backgroundColor: "var(--mint-hover, rgba(127, 127, 127, 0.08))",
+    fontWeight: "600",
+    backgroundColor: "var(--mint-surface, var(--mint-hover, rgba(127, 127, 127, 0.08)))",
+  },
+  ".cm-mint-table tbody tr:hover td": {
+    backgroundColor: "color-mix(in srgb, var(--mint-fg, currentColor) 2%, transparent)",
   },
   ".cm-mint-table-cell": {
-    padding: "0.25em 0.6em",
+    padding: "0.4em 0.75em",
     outline: "none",
-    minHeight: "1.4em",
+    minHeight: "1.5em",
     whiteSpace: "pre-wrap",
   },
   ".cm-mint-table-cell:focus": {
     boxShadow: "inset 0 0 0 2px var(--mint-accent, #2f7d6d)",
   },
   ".cm-mint-table-toolbar": {
-    display: "flex",
+    display: "inline-flex",
     gap: "2px",
     visibility: "hidden",
-    fontSize: "0.8em",
-    marginBottom: "2px",
+    fontFamily: "var(--mint-font-ui, sans-serif)",
+    fontSize: "0.78em",
+    marginBottom: "6px",
+    padding: "2px",
+    borderRadius: "6px",
+    backgroundColor: "var(--mint-raised, var(--mint-bg, Canvas))",
+    boxShadow: "var(--mint-shadow-pop, 0 0 0 1px rgba(127, 127, 127, 0.25))",
   },
   ".cm-mint-table:focus-within .cm-mint-table-toolbar, .cm-mint-table:hover .cm-mint-table-toolbar":
     { visibility: "visible" },
   ".cm-mint-table-toolbar button": {
     font: "inherit",
-    border: "1px solid var(--mint-border, rgba(127, 127, 127, 0.35))",
-    borderRadius: "3px",
+    border: "none",
+    borderRadius: "4px",
     background: "transparent",
-    color: "inherit",
-    padding: "0 0.4em",
+    color: "var(--mint-muted, inherit)",
+    padding: "2px 7px",
     cursor: "pointer",
+    transition: "background-color 100ms ease, color 100ms ease",
+    "&:hover": {
+      backgroundColor: "var(--mint-hover, rgba(127, 127, 127, 0.14))",
+      color: "var(--mint-fg, inherit)",
+    },
   },
 });

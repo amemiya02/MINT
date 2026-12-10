@@ -25,6 +25,7 @@ export function selectionEdits(before: string, proposal: string): SelectionEdit[
   const original = rawLines(before);
   const proposed = rawLines(after);
   const normalized = (line: string) => line.replace(/\r\n?/g, "\n");
+  const crlfOnly = before.includes("\r\n") && !/(?<!\r)\n/.test(before);
   const edits: SelectionEdit[] = [];
   let left = 0;
   let right = 0;
@@ -38,11 +39,13 @@ export function selectionEdits(before: string, proposal: string): SelectionEdit[
     const originalBreak = /(?:\r\n|\r|\n)$/.exec(before.slice(from, to))?.[0];
     const newBreak = /(?:\r\n|\r|\n)$/.exec(replacement)?.[0];
     const end = originalBreak && newBreak ? to - originalBreak.length : to;
+    const rawAfter =
+      originalBreak && newBreak ? replacement.slice(0, -newBreak.length) : replacement;
     edits.push({
       from,
       to: end,
       before: before.slice(from, end),
-      after: originalBreak && newBreak ? replacement.slice(0, -newBreak.length) : replacement,
+      after: crlfOnly ? rawAfter.replace(/\r\n|\r|\n/g, "\r\n") : rawAfter,
     });
     replacement = "";
   }

@@ -1,8 +1,7 @@
 import { createContext, useContext, useEffect, useId, useRef, useState } from "react";
 import { type Translate, useT } from "../i18n/index.ts";
 import { Icon, type IconName } from "../ui/Icon.tsx";
-import { materialLabel } from "./material-display.ts";
-import { MaterialPreview } from "./TaskContext.tsx";
+import { MaterialDisclosureList } from "./MaterialDisclosureList.tsx";
 import type { AttemptStatus } from "./writing-attempt.ts";
 import type { NamedMaterial, WritingRequest } from "./writing-sender.ts";
 
@@ -272,13 +271,7 @@ export function WritingTaskMaterials({
           {folder}
         </p>
       )}
-      {materials.map((material, position) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: The material list is append-only and names may repeat.
-        <details key={`${material.name}:${position}`} className="mint-disclosure ms-3">
-          <summary>{materialLabel(material, t)}</summary>
-          <MaterialPreview material={material} />
-        </details>
-      ))}
+      <MaterialDisclosureList materials={materials} className="mint-disclosure ms-3" />
     </details>
   );
 }

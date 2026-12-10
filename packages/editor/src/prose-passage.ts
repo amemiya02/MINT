@@ -1,6 +1,6 @@
 import { syntaxTree } from "@codemirror/language";
 import type { EditorState } from "@codemirror/state";
-import { fileText, toFileOffset } from "./file-text.ts";
+import { sliceFileText, toFileOffset } from "./file-text.ts";
 
 export interface ProsePassage {
   /** Offset in the file text, including its original line endings and any BOM. */
@@ -28,7 +28,7 @@ export function prosePassageAtCursor(state: EditorState): ProsePassage | null {
   }
   if (to - from > 2000 || from === to) return null;
   const offset = toFileOffset(state, from);
-  const source = fileText(state).slice(offset, toFileOffset(state, to));
+  const source = sliceFileText(state, from, to);
   const text = source.trim();
   return /\p{L}/u.test(text)
     ? { from: offset + source.length - source.trimStart().length, text }

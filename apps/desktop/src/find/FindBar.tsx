@@ -124,42 +124,57 @@ export function FindBar({ mode, request, editorKey, getEditor, onClose }: FindBa
     <search
       aria-label={t("find.label")}
       onKeyDown={onKeyDown}
-      className="flex flex-col gap-1.5 border-b border-(--mint-line) bg-(--mint-bg) px-3 py-1.5 text-[13px]"
+      className="flex flex-col gap-1.5 border-b border-(--mint-line) bg-(--mint-surface) px-3 py-2 text-[13px]"
     >
-      <div className="flex items-center gap-1.5">
-        <input
-          ref={searchField}
-          type="text"
-          aria-label={t("find.label")}
-          placeholder={t("find.label")}
-          aria-invalid={search !== "" && !status.valid}
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          onKeyDown={onSearchKeyDown}
-          spellCheck={false}
-          className="mint-field w-64 aria-invalid:border-(--mint-error-fg)"
-        />
-        <Toggle pressed={caseSensitive} onChange={setCaseSensitive} label={t("find.caseSensitive")}>
-          Aa
-        </Toggle>
-        <Toggle pressed={wholeWord} onChange={setWholeWord} label={t("find.wholeWord")}>
-          <span className="underline decoration-dotted underline-offset-2">ab</span>
-        </Toggle>
-        <Toggle pressed={regexp} onChange={setRegexp} label={t("find.regexp")}>
-          .*
-        </Toggle>
-        <output aria-live="polite" className="mint-hint min-w-24 px-1">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <div className="relative">
+          <Icon
+            name="search"
+            size={14}
+            className="pointer-events-none absolute start-2.5 top-1/2 -translate-y-1/2 text-(--mint-muted)"
+          />
+          <input
+            ref={searchField}
+            type="text"
+            aria-label={t("find.label")}
+            placeholder={t("find.label")}
+            aria-invalid={search !== "" && !status.valid}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            onKeyDown={onSearchKeyDown}
+            spellCheck={false}
+            className="mint-field w-64 bg-(--mint-bg) ps-8 aria-invalid:border-(--mint-error-fg)"
+          />
+        </div>
+        <div className="flex items-center gap-0.5 rounded-(--mint-radius-s) border border-(--mint-line) bg-(--mint-bg) p-0.5">
+          <Toggle
+            pressed={caseSensitive}
+            onChange={setCaseSensitive}
+            label={t("find.caseSensitive")}
+          >
+            Aa
+          </Toggle>
+          <Toggle pressed={wholeWord} onChange={setWholeWord} label={t("find.wholeWord")}>
+            <span className="underline decoration-dotted underline-offset-2">ab</span>
+          </Toggle>
+          <Toggle pressed={regexp} onChange={setRegexp} label={t("find.regexp")}>
+            .*
+          </Toggle>
+        </div>
+        <output aria-live="polite" className="mint-hint min-w-20 px-1.5 tabular-nums">
           {message}
         </output>
-        <IconButton label={t("find.previous")} onClick={() => run("findPrevious")}>
-          <Icon name="arrowUp" />
-        </IconButton>
-        <IconButton label={t("find.next")} onClick={() => run("findNext")}>
-          <Icon name="arrowUp" className="rotate-180" />
-        </IconButton>
-        <IconButton label={t("find.close")} onClick={close}>
-          <Icon name="close" />
-        </IconButton>
+        <div className="ml-auto flex items-center gap-0.5">
+          <IconButton label={t("find.previous")} onClick={() => run("findPrevious")}>
+            <Icon name="arrowUp" />
+          </IconButton>
+          <IconButton label={t("find.next")} onClick={() => run("findNext")}>
+            <Icon name="arrowUp" className="rotate-180" />
+          </IconButton>
+          <IconButton label={t("find.close")} onClick={close}>
+            <Icon name="close" />
+          </IconButton>
+        </div>
       </div>
       {mode === "replace" && (
         <div className="flex items-center gap-1.5">
@@ -171,7 +186,7 @@ export function FindBar({ mode, request, editorKey, getEditor, onClose }: FindBa
             onChange={(e) => setReplace(e.target.value)}
             onKeyDown={onReplaceKeyDown}
             spellCheck={false}
-            className="mint-field w-64"
+            className="mint-field w-64 bg-(--mint-bg)"
           />
           <TextButton onClick={() => run("replaceNext")} disabled={status.total === 0}>
             {t("find.replace")}

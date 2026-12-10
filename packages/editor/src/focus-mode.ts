@@ -7,7 +7,7 @@ import {
   ViewPlugin,
   type ViewUpdate,
 } from "@codemirror/view";
-import type { SyntaxNode } from "@lezer/common";
+import { findAncestor } from "./live-preview/helpers.ts";
 
 /**
  * Focus mode: only the paragraph with the cursor stays in full contrast. The
@@ -44,12 +44,10 @@ const focusedLine = Decoration.line({ class: "cm-mint-focused" });
 /** The range of the paragraph with the main cursor; just its line when it is in no paragraph. */
 function currentParagraph(state: EditorState): { from: number; to: number } {
   const { head } = state.selection.main;
-  const tree = syntaxTree(state);
-  for (const side of [1, -1] as const) {
-    for (let node: SyntaxNode | null = tree.resolveInner(head, side); node; node = node.parent) {
-      if (paragraphs.has(node.name)) return { from: node.from, to: node.to };
-    }
-  }
+  const hit = findAncestor(state, head, (node) =>
+    paragraphs.has(node.name) ? { from: node.from, to: node.to } : null,
+  );
+  if (hit) return hit;
   const line = state.doc.lineAt(head);
   return { from: line.from, to: line.to };
 }

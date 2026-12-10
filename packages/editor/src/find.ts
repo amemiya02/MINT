@@ -8,7 +8,13 @@ import {
   StateEffect,
   StateField,
 } from "@codemirror/state";
-import { Decoration, type DecorationSet, EditorView } from "@codemirror/view";
+import {
+  Decoration,
+  type DecorationSet,
+  EditorView,
+  ViewPlugin,
+  type ViewUpdate,
+} from "@codemirror/view";
 
 /**
  * Find and replace within the current document.
@@ -54,38 +60,126 @@ export interface FindCommands {
   replaceAll: [];
 }
 
+interface Match {
+  readonly from: number;
+  readonly to: number;
+  readonly groups: RegExpExecArray | null;
+}
+
+interface FindState {
+  readonly query: SearchQuery | null;
+  readonly matches: readonly Match[];
+}
+
 const setQuery = StateEffect.define<SearchQuery | null>();
 
-const queryField = StateField.define<SearchQuery | null>({
-  create: () => null,
-  update(query, tr) {
-    for (const effect of tr.effects) if (effect.is(setQuery)) query = effect.value;
-    return query;
+function collectMatches(state: EditorState, query: SearchQuery | null): readonly Match[] {
+  if (!query?.valid) return [];
+  const found: Match[] = [];
+  const cursor = query.getCursor(state, 0, state.doc.length) as Iterator<{
+    from: number;
+    to: number;
+    match?: RegExpExecArray;
+  }>;
+  for (let next = cursor.next(); !next.done; next = cursor.next()) {
+    const { from, to, match } = next.value;
+    if (from < to) found.push({ from, to, groups: match ?? null });
+  }
+  return found;
+}
+
+const queryField = StateField.define<FindState>({
+  create: () => ({ query: null, matches: [] }),
+  update(prev, tr) {
+    let query = prev.query;
+    let queryChanged = false;
+    for (const effect of tr.effects) {
+      if (effect.is(setQuery)) {
+        query = effect.value;
+        queryChanged = true;
+      }
+    }
+    if (!queryChanged && !tr.docChanged) return prev;
+    return { query, matches: collectMatches(tr.state, query) };
   },
-  provide: (field) =>
-    EditorView.decorations.compute([field, "doc", "selection"], (state) =>
-      matchDecorations(state, state.field(field)),
-    ),
 });
 
 const matchMark = Decoration.mark({ class: "mint-find-match" });
 const currentMark = Decoration.mark({ class: "mint-find-match mint-find-match-current" });
 
-/** At most this many matches are highlighted, so a one-letter query on a huge file stays cheap. */
+/** At most this many matches are highlighted per viewport, keeping one-letter queries cheap. */
 const MAX_HIGHLIGHTS = 5000;
 
-function matchDecorations(state: EditorState, query: SearchQuery | null): DecorationSet {
-  if (!query?.valid) return Decoration.none;
+/** First index in `matches` with `matches[i].to > pos` (or `matches.length`). */
+function firstEndingAfter(matches: readonly Match[], pos: number): number {
+  let lo = 0;
+  let hi = matches.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if ((matches[mid] as Match).to <= pos) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/** First index in `matches` with `matches[i].from >= pos` (or `matches.length`). */
+function firstStartingAt(matches: readonly Match[], pos: number): number {
+  let lo = 0;
+  let hi = matches.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if ((matches[mid] as Match).from < pos) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+function findExactMatchIndex(matches: readonly Match[], from: number, to: number): number {
+  const idx = firstStartingAt(matches, from);
+  const m = matches[idx];
+  return m && m.from === from && m.to === to ? idx : -1;
+}
+
+function buildVisibleMatchDecorations(view: EditorView): DecorationSet {
+  const { query, matches } = view.state.field(queryField);
+  if (!query?.valid || matches.length === 0) return Decoration.none;
   const builder = new RangeSetBuilder<Decoration>();
-  const { from: selFrom, to: selTo } = state.selection.main;
+  const { from: selFrom, to: selTo } = view.state.selection.main;
   let count = 0;
-  for (const { from, to } of matches(state, query)) {
-    if (from === to) continue;
-    builder.add(from, to, from === selFrom && to === selTo ? currentMark : matchMark);
-    if (++count >= MAX_HIGHLIGHTS) break;
+  let lastTo = -1;
+  for (const range of view.visibleRanges) {
+    for (let i = firstEndingAfter(matches, range.from); i < matches.length; i++) {
+      const m = matches[i] as Match;
+      if (m.from > range.to) break;
+      if (m.from < lastTo) continue;
+      builder.add(m.from, m.to, m.from === selFrom && m.to === selTo ? currentMark : matchMark);
+      lastTo = m.to;
+      if (++count >= MAX_HIGHLIGHTS) return builder.finish();
+    }
   }
   return builder.finish();
 }
+
+const findHighlights = ViewPlugin.fromClass(
+  class {
+    decorations: DecorationSet;
+    constructor(view: EditorView) {
+      this.decorations = buildVisibleMatchDecorations(view);
+    }
+    update(update: ViewUpdate) {
+      const prevState = update.startState.field(queryField);
+      const nextState = update.state.field(queryField);
+      if (
+        prevState !== nextState ||
+        update.viewportChanged ||
+        (nextState.matches.length > 0 && update.selectionSet)
+      ) {
+        this.decorations = buildVisibleMatchDecorations(update.view);
+      }
+    }
+  },
+  { decorations: (plugin) => plugin.decorations },
+);
 
 // Created once: a theme per editor would add a new style module for every instance.
 const findTheme = EditorView.baseTheme({
@@ -94,7 +188,7 @@ const findTheme = EditorView.baseTheme({
 });
 
 export function findReplace(): Extension {
-  return [queryField, findTheme];
+  return [queryField, findHighlights, findTheme];
 }
 
 function toSearchQuery(query: FindQuery): SearchQuery {
@@ -107,27 +201,6 @@ function toSearchQuery(query: FindQuery): SearchQuery {
     // What the user types is what is searched for: `\n` is two characters, not a line break.
     literal: true,
   });
-}
-
-interface Match {
-  readonly from: number;
-  readonly to: number;
-  readonly groups: RegExpExecArray | null;
-}
-
-function* matches(state: EditorState, query: SearchQuery, from = 0, to = state.doc.length) {
-  const cursor = query.getCursor(state, from, to) as Iterator<{
-    from: number;
-    to: number;
-    match?: RegExpExecArray;
-  }>;
-  for (let next = cursor.next(); !next.done; next = cursor.next()) {
-    yield { from: next.value.from, to: next.value.to, groups: next.value.match ?? null } as Match;
-  }
-}
-
-function allMatches(state: EditorState, query: SearchQuery): Match[] {
-  return [...matches(state, query)].filter((m) => m.from < m.to);
 }
 
 function replacementFor(query: SearchQuery, match: Match): string {
@@ -148,12 +221,11 @@ function replacementFor(query: SearchQuery, match: Match): string {
 }
 
 export function findStatus(state: EditorState): FindStatus {
-  const query = state.field(queryField, false) ?? null;
-  if (!query?.valid) return { total: 0, current: 0, valid: false };
+  const found = state.field(queryField, false);
+  if (!found?.query?.valid) return { total: 0, current: 0, valid: false };
   const { from, to } = state.selection.main;
-  const found = allMatches(state, query);
-  const index = found.findIndex((m) => m.from === from && m.to === to);
-  return { total: found.length, current: index + 1, valid: true };
+  const index = findExactMatchIndex(found.matches, from, to);
+  return { total: found.matches.length, current: index + 1, valid: true };
 }
 
 function select(view: EditorView, match: Match | undefined): boolean {
@@ -170,12 +242,12 @@ export function findCommands(view: EditorView): {
   [C in keyof FindCommands]: (...args: FindCommands[C]) => boolean;
 } {
   const current = () => {
-    const query = view.state.field(queryField, false) ?? null;
-    return query?.valid ? query : null;
+    const found = view.state.field(queryField, false);
+    return found?.query?.valid ? found : null;
   };
-  const next = (query: SearchQuery, after: number) => {
-    const found = allMatches(view.state, query);
-    return found.find((m) => m.from >= after) ?? found[0];
+  const nextAfter = (matches: readonly Match[], after: number): Match | undefined => {
+    const idx = firstStartingAt(matches, after);
+    return matches[idx] ?? matches[0];
   };
 
   return {
@@ -184,45 +256,46 @@ export function findCommands(view: EditorView): {
       return true;
     },
     findNext() {
-      const query = current();
-      if (!query) return false;
+      const found = current();
+      if (!found || found.matches.length === 0) return false;
       const { from, to } = view.state.selection.main;
       // Step past a selected match; otherwise a match may start right at the cursor.
-      const found = allMatches(view.state, query);
-      const match = found.find((m) =>
-        from === to ? m.from >= from : m.from >= to && m.from > from,
-      );
-      return select(view, match ?? found[0]);
+      let idx = firstStartingAt(found.matches, from === to ? from : to);
+      if (from !== to) {
+        while (idx < found.matches.length && (found.matches[idx] as Match).from <= from) idx++;
+      }
+      return select(view, found.matches[idx] ?? found.matches[0]);
     },
     findPrevious() {
-      const query = current();
-      if (!query) return false;
+      const found = current();
+      if (!found || found.matches.length === 0) return false;
       const { from } = view.state.selection.main;
-      const found = allMatches(view.state, query);
-      const match = found.findLast((m) => m.to <= from) ?? found.at(-1);
-      return select(view, match);
+      // Last match with m.to <= from (since matches are sorted by from, and non-overlapping matches also by to).
+      const idx = firstEndingAfter(found.matches, from) - 1;
+      return select(view, idx >= 0 ? found.matches[idx] : found.matches.at(-1));
     },
     replaceNext() {
-      const query = current();
-      if (!query) return false;
+      const found = current();
+      if (!found?.query || found.matches.length === 0) return false;
       const { from, to } = view.state.selection.main;
-      const selected = allMatches(view.state, query).find((m) => m.from === from && m.to === to);
-      if (!selected) return select(view, next(query, from));
-      const insert = view.state.toText(replacementFor(query, selected));
+      const idx = findExactMatchIndex(found.matches, from, to);
+      const selected = idx >= 0 ? found.matches[idx] : undefined;
+      if (!selected) return select(view, nextAfter(found.matches, from));
+      const insert = view.state.toText(replacementFor(found.query, selected));
       view.dispatch({
         changes: { from, to, insert },
         selection: EditorSelection.cursor(from + insert.length),
         userEvent: "input.replace",
       });
-      select(view, next(query, from + insert.length));
+      const updated = current();
+      if (updated) select(view, nextAfter(updated.matches, from + insert.length));
       return true;
     },
     replaceAll() {
-      const query = current();
-      if (!query) return false;
-      const found = allMatches(view.state, query);
-      if (found.length === 0) return false;
-      const changes: ChangeSpec[] = found.map((m) => ({
+      const found = current();
+      if (!found?.query || found.matches.length === 0) return false;
+      const query = found.query;
+      const changes: ChangeSpec[] = found.matches.map((m) => ({
         from: m.from,
         to: m.to,
         insert: view.state.toText(replacementFor(query, m)),

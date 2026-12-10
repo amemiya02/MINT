@@ -3,14 +3,12 @@ import { languages } from "@codemirror/language-data";
 import type { Parser } from "@lezer/common";
 import { highlightCode, tagHighlighter } from "@lezer/highlight";
 import type { Element, ElementContent, Root, RootContent } from "hast";
-import rehypeParse from "rehype-parse";
-import rehypeStringify from "rehype-stringify";
-import { unified } from "unified";
+import { toHtml } from "hast-util-to-html";
 import { SKIP, visit } from "unist-util-visit";
 import { codeTokenCss, codeTokens } from "./code-tokens.ts";
 import type { Dialect } from "./dialect.ts";
 import { documentCss } from "./document-styles.ts";
-import { renderExportHtml, renderHtml } from "./export.ts";
+import { renderHast } from "./export.ts";
 
 /**
  * The standalone HTML document a Markdown document exports to: one file with
@@ -51,16 +49,30 @@ export interface ExportImage {
   readonly type: string;
 }
 
+const languageCache = new Map<string, LanguageDescription | null>();
+function matchLanguage(language: string): LanguageDescription | null {
+  const key = language.toLowerCase();
+  let desc = languageCache.get(key);
+  if (desc === undefined) {
+    desc = LanguageDescription.matchLanguageName(languages, language, true);
+    languageCache.set(key, desc);
+  }
+  return desc;
+}
+
 /** Render Markdown to a standalone HTML document. */
 export async function exportHtml(markdown: string, options: ExportOptions): Promise<string> {
-  const tree = unified()
-    .use(rehypeParse, { fragment: true })
-    .parse((options.forPreview ? renderHtml : renderExportHtml)(markdown, options.dialect));
+  const tree = renderHast(markdown, options.dialect, options.forPreview ? "app" : "export");
 
   const work: Promise<void>[] = [];
+  const imageCache = options.loadImage ? new Map<string, Promise<string | null>>() : null;
   let math = false;
+  let title = "";
   visit(tree, "element", (node, index, parent) => {
-    if (classes(node).includes("katex")) {
+    if (title === "" && /^h[1-6]$/.test(node.tagName)) {
+      title = textOf(node).trim();
+    }
+    if (elementClasses(node).includes("katex")) {
       math = true;
       return SKIP;
     }
@@ -71,16 +83,16 @@ export async function exportHtml(markdown: string, options: ExportOptions): Prom
       if (code) work.push(codeBlock(node, code, options));
       return SKIP;
     }
-    if (node.tagName === "img" && options.loadImage) {
-      work.push(embedImage(node, options.loadImage));
+    if (node.tagName === "img" && options.loadImage && imageCache) {
+      work.push(embedImage(node, options.loadImage, imageCache));
     }
     return undefined;
   });
   await Promise.all(work);
 
   const katexCss = math ? (await import("./katex-assets.ts")).embeddedKatexCss() : "";
-  const body = unified().use(rehypeStringify, { allowDangerousHtml: true }).stringify(tree);
-  const title = firstHeading(tree) || (options.title ?? "");
+  const body = toHtml(tree, { allowDangerousHtml: true });
+  const documentTitle = title || (options.title ?? "");
   const styles = [documentCss, codeTokenCss(), katexCss, options.themeCss]
     .filter((css) => css !== "")
     .map((css) => `<style>\n${escapeStyle(css)}\n</style>`)
@@ -92,7 +104,7 @@ export async function exportHtml(markdown: string, options: ExportOptions): Prom
     '<meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
     '<meta name="generator" content="MINT">',
-    `<title>${escapeText(title)}</title>`,
+    `<title>${escapeText(documentTitle)}</title>`,
     styles,
     "</head>",
     "<body>",
@@ -105,7 +117,7 @@ export async function exportHtml(markdown: string, options: ExportOptions): Prom
   ].join("\n");
 }
 
-function classes(node: Element): string[] {
+export function elementClasses(node: Element): string[] {
   const value = node.properties.className;
   return Array.isArray(value) ? value.map(String) : [];
 }
@@ -116,20 +128,10 @@ function textOf(node: Root | RootContent | ElementContent): string {
   return "";
 }
 
-function firstHeading(tree: Root): string {
-  let title = "";
-  visit(tree, "element", (node) => {
-    if (!/^h[1-6]$/.test(node.tagName)) return undefined;
-    title = textOf(node).trim();
-    return false; // stop at the first heading
-  });
-  return title;
-}
-
 /** A fenced code block: a Mermaid diagram, or code highlighted like the editor highlights it. */
 async function codeBlock(pre: Element, code: Element, options: ExportOptions): Promise<void> {
   const language =
-    classes(code)
+    elementClasses(code)
       .find((c) => c.startsWith("language-"))
       ?.slice("language-".length) ?? "";
   const source = textOf(code);
@@ -139,7 +141,7 @@ async function codeBlock(pre: Element, code: Element, options: ExportOptions): P
   }
   if (language === "") return;
   pre.properties.dataLanguage = language;
-  const description = LanguageDescription.matchLanguageName(languages, language, true);
+  const description = matchLanguage(language);
   if (!description) return;
   let support: Awaited<ReturnType<LanguageDescription["load"]>>;
   try {
@@ -153,6 +155,15 @@ async function codeBlock(pre: Element, code: Element, options: ExportOptions): P
 const highlighter = tagHighlighter(
   codeTokens.map(({ tag, className }) => ({ tag, class: className })),
 );
+const splitClassCache = new Map<string, string[]>();
+function splitClasses(className: string): string[] {
+  let cached = splitClassCache.get(className);
+  if (!cached) {
+    cached = className.split(" ");
+    splitClassCache.set(className, cached);
+  }
+  return cached;
+}
 
 function highlight(source: string, parser: Parser): ElementContent[] {
   const out: ElementContent[] = [];
@@ -166,7 +177,7 @@ function highlight(source: string, parser: Parser): ElementContent[] {
           ? {
               type: "element",
               tagName: "span",
-              properties: { className: className.split(" ") },
+              properties: { className: splitClasses(className) },
               children: [{ type: "text", value: text }],
             }
           : { type: "text", value: text },
@@ -208,25 +219,28 @@ async function diagram(
 async function embedImage(
   img: Element,
   load: (src: string) => Promise<ExportImage | null>,
+  cache: Map<string, Promise<string | null>>,
 ): Promise<void> {
   const src = img.properties.src;
   if (typeof src !== "string" || src === "" || /^data:/i.test(src)) return;
-  let image: ExportImage | null;
-  try {
-    image = await load(src);
-  } catch {
-    image = null; // an unreadable image stays a reference
+  let pending = cache.get(src);
+  if (!pending) {
+    pending = load(src)
+      .then((image) => (image ? `data:${image.type};base64,${toBase64(image.data)}` : null))
+      .catch(() => null); // an unreadable image stays a reference
+    cache.set(src, pending);
   }
-  if (image) img.properties.src = `data:${image.type};base64,${toBase64(image.data)}`;
+  const dataUri = await pending;
+  if (dataUri) img.properties.src = dataUri;
 }
 
 function toBase64(data: Uint8Array): string {
-  let binary = "";
+  const chunks: string[] = [];
   const chunk = 0x8000;
   for (let i = 0; i < data.length; i += chunk) {
-    binary += String.fromCharCode(...data.subarray(i, i + chunk));
+    chunks.push(String.fromCharCode(...data.subarray(i, i + chunk)));
   }
-  return btoa(binary);
+  return btoa(chunks.join(""));
 }
 
 function escapeText(text: string): string {

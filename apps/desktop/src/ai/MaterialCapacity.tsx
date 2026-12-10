@@ -1,9 +1,10 @@
 import { markdownHeadings } from "@mint/markdown";
 import { useMemo, useState } from "react";
 import { useT } from "../i18n/index.ts";
+import { MaterialDisclosureList } from "./MaterialDisclosureList.tsx";
 import { materialLabel } from "./material-display.ts";
 import { sourceLines } from "./material-source.ts";
-import { type MaterialEntry, MaterialPreview } from "./TaskContext.tsx";
+import type { MaterialEntry } from "./TaskContext.tsx";
 import {
   contextMaterials,
   type NamedMaterial,
@@ -485,13 +486,7 @@ export function MaterialPlanPreview({
               })}
             </p>
           )}
-          {contextMaterials(context).map((material, position) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: Named sources may repeat.
-            <details key={position} className="mint-disclosure">
-              <summary>{materialLabel(material, t)}</summary>
-              <MaterialPreview material={material} />
-            </details>
-          ))}
+          <MaterialDisclosureList materials={contextMaterials(context)} />
         </div>
       ))}
     </section>

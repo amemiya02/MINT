@@ -42,21 +42,23 @@
    * Interface surfaces, derived from the colors above so a theme that only sets
    * those still gets matching panels, cards and buttons.
    */
-  --mint-surface: color-mix(in srgb, var(--mint-fg) 4%, var(--mint-bg));
+  --mint-surface: color-mix(in srgb, var(--mint-fg) 3.2%, var(--mint-bg));
   --mint-raised: var(--mint-bg);
-  --mint-line: color-mix(in srgb, var(--mint-fg) 9%, transparent);
+  --mint-line: color-mix(in srgb, var(--mint-fg) 8.5%, transparent);
   --mint-accent-soft: color-mix(in srgb, var(--mint-accent) 12%, transparent);
   --mint-primary: var(--mint-fg);
   --mint-on-primary: var(--mint-bg);
   --mint-radius-s: 6px;
   --mint-radius-m: 10px;
-  --mint-radius-l: 10px;
-  /* A hairline draws the edge; the drop is only a hint of lift. */
-  --mint-shadow-pop: 0 0 0 1px rgb(20 27 40 / 10%), 0 2px 4px rgb(20 27 40 / 6%);
-  --mint-shadow-dialog: 0 0 0 1px rgb(20 27 40 / 10%), 0 4px 12px rgb(20 27 40 / 8%);
+  --mint-radius-l: 12px;
+  /* Multi-layer editorial elevation: crisp hairline ring + soft ambient depth. */
+  --mint-shadow-pop:
+    0 0 0 1px rgb(20 27 40 / 8%), 0 2px 6px rgb(20 27 40 / 6%), 0 8px 20px rgb(20 27 40 / 7%);
+  --mint-shadow-dialog:
+    0 0 0 1px rgb(20 27 40 / 9%), 0 8px 24px rgb(20 27 40 / 10%), 0 24px 48px rgb(20 27 40 / 12%);
 
   /* Document */
-  --mint-caret: #1f2328;
+  --mint-caret: var(--mint-fg);
   --mint-selection: #cfe5df;
   --mint-heading-fg: #14171a;
   --mint-heading-weight: 650;
@@ -73,7 +75,7 @@
   --mint-code-bg: #eff1f3;
   --mint-quote-fg: #5b616a;
   --mint-highlight-bg: #fff0a6;
-  --mint-marker: #8a9099;
+  --mint-marker: var(--mint-muted);
   --mint-find-match: #ffe58a99;
   --mint-find-current: #ffb84d;
   --mint-focus-dimmed-opacity: 0.35;
@@ -97,11 +99,14 @@
   --mint-diff-removed-bg: #4a2420;
   --mint-diff-added-bg: #1f3d2a;
   --mint-success-fg: #6fcf97;
-  --mint-raised: color-mix(in srgb, var(--mint-fg) 5%, var(--mint-bg));
-  --mint-shadow-pop: 0 0 0 1px rgb(255 255 255 / 10%), 0 2px 4px rgb(0 0 0 / 30%);
-  --mint-shadow-dialog: 0 0 0 1px rgb(255 255 255 / 10%), 0 4px 12px rgb(0 0 0 / 35%);
+  --mint-raised: color-mix(in srgb, var(--mint-fg) 5.5%, var(--mint-bg));
+  --mint-shadow-pop:
+    0 0 0 1px rgb(255 255 255 / 9%), inset 0 1px 0 rgb(255 255 255 / 4%),
+    0 4px 12px rgb(0 0 0 / 34%), 0 12px 28px rgb(0 0 0 / 28%);
+  --mint-shadow-dialog:
+    0 0 0 1px rgb(255 255 255 / 10%), inset 0 1px 0 rgb(255 255 255 / 5%),
+    0 12px 32px rgb(0 0 0 / 42%), 0 28px 56px rgb(0 0 0 / 38%);
 
-  --mint-caret: #e4e6e9;
   --mint-selection: #2c4a44;
   --mint-heading-fg: #f1f3f5;
   --mint-link: #5fc2ac;
@@ -109,7 +114,6 @@
   --mint-code-bg: #2a2d31;
   --mint-quote-fg: #a3a9b1;
   --mint-highlight-bg: #5c4f1a;
-  --mint-marker: #6f757d;
   --mint-find-match: #8a6d0066;
   --mint-find-current: #b8741a;
 }

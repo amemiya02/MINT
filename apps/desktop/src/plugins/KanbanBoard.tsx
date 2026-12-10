@@ -2,11 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { useT } from "../i18n/index.ts";
 import { relativePath } from "../paths.ts";
 import { useTabStore } from "../tabs/context.ts";
+import { FolderPluginPane } from "./FolderPluginPane.tsx";
 import type { FolderViewProps } from "./folder-documents.ts";
 import { type FolderDocument, propertiesOf, useFolderProperties } from "./folder-properties.ts";
 import { canMoveCard, canReadFolder } from "./host.ts";
 import { columnOf, type KanbanColumn, kanbanColumns, withStatus } from "./kanban-status.ts";
-import { pluginName } from "./Plugins.tsx";
 
 function statusOf(card: Pick<FolderDocument, "properties">) {
   return typeof card.properties.status === "string" ? card.properties.status : "";
@@ -65,31 +65,26 @@ export function KanbanBoard(props: FolderViewProps) {
     }
   }
   return (
-    <aside
-      aria-label={pluginName(manifest, t)}
-      className="mint-scroll flex h-full w-[32rem] max-w-[60%] shrink-0 flex-col gap-2 overflow-auto border-r border-(--mint-line) bg-(--mint-sidebar-bg) p-2 text-[13px]"
+    <FolderPluginPane
+      manifest={manifest}
+      widthClass="w-[32rem] max-w-[60%]"
+      granted={granted}
+      folder={folder}
+      failed={failed}
+      loading={!documents}
+      empty={!documents?.length}
+      needFolderText={t("plugin.propertyFolder")}
+      loadingText={t("plugin.loadingProperties")}
+      emptyText={t("plugin.noDocuments")}
+      banner={
+        granted && error ? (
+          <p role="alert" className="mint-notice mint-notice-error">
+            {error}
+          </p>
+        ) : undefined
+      }
     >
-      <h2 className="mint-pane-title px-2 py-1">{pluginName(manifest, t)}</h2>
-      {granted && error && (
-        <p role="alert" className="mint-notice mint-notice-error">
-          {error}
-        </p>
-      )}
-      {!granted ? (
-        <p role="alert" className="mint-notice mint-notice-error">
-          {t("plugin.folderDenied")}
-        </p>
-      ) : !folder ? (
-        <p className="mint-hint px-2">{t("plugin.propertyFolder")}</p>
-      ) : failed ? (
-        <p role="alert" className="mint-notice mint-notice-error">
-          {t("plugin.folderError")}
-        </p>
-      ) : !documents ? (
-        <p className="mint-working px-2">{t("plugin.loadingProperties")}</p>
-      ) : !documents.length ? (
-        <p className="mint-hint px-2">{t("plugin.noDocuments")}</p>
-      ) : (
+      {folder && documents && (
         <>
           {!canWrite && <p className="mint-notice">{t("kanban.readOnly")}</p>}
           <div className="flex min-h-36 gap-2">
@@ -169,6 +164,6 @@ export function KanbanBoard(props: FolderViewProps) {
           </div>
         </>
       )}
-    </aside>
+    </FolderPluginPane>
   );
 }

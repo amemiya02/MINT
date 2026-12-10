@@ -117,7 +117,7 @@ export class FolderTree {
     for (const listener of this.listeners) listener();
   }
 
-  private async load(dir: string, opening = false) {
+  private async load(dir: string, opening = false, shouldPublish = true) {
     if (this.disposed) return;
     const request = Symbol();
     this.listed.set(dir, request);
@@ -132,7 +132,7 @@ export class FolderTree {
       this.children.delete(dir);
       this.expanded.delete(dir);
     }
-    this.publish();
+    if (shouldPublish) this.publish();
   }
 
   private changedOnDisk(paths: readonly string[]) {
@@ -147,7 +147,9 @@ export class FolderTree {
     for (const path of paths) this.changed.add(path);
     const dirs = affectedDirectories(new Set(this.listed.keys()), this.root, this.changed);
     this.changed.clear();
-    await Promise.all([...dirs].map((dir) => this.load(dir)));
+    if (dirs.size === 0) return;
+    await Promise.all([...dirs].map((dir) => this.load(dir, false, false)));
+    if (!this.disposed) this.publish();
   }
 
   async expand(dir: string) {

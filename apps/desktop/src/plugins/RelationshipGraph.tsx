@@ -6,9 +6,9 @@ import { useT } from "../i18n/index.ts";
 import { relativePath } from "../paths.ts";
 import type { DocumentLocation } from "../tabs/tab-store.ts";
 import { Icon } from "../ui/Icon.tsx";
+import { FolderPluginPane } from "./FolderPluginPane.tsx";
 import type { FolderViewProps } from "./folder-documents.ts";
 import { canReadFolder } from "./host.ts";
-import { pluginName } from "./Plugins.tsx";
 
 interface GraphProps extends FolderViewProps {
   tree: FolderTree | null;
@@ -119,26 +119,19 @@ export function RelationshipGraph({
   const node =
     "min-w-0 self-stretch break-all rounded-(--mint-radius-s) px-2 py-1 text-left text-[13px] hover:bg-(--mint-hover) focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--mint-accent)";
   return (
-    <aside
-      aria-label={pluginName(manifest, t)}
-      className="mint-scroll flex h-full w-72 shrink-0 flex-col gap-2 overflow-auto border-r border-(--mint-line) bg-(--mint-sidebar-bg) p-2 text-[13px]"
+    <FolderPluginPane
+      manifest={manifest}
+      widthClass="w-72"
+      granted={granted}
+      folder={folder}
+      failed={links === "error"}
+      loading={!links}
+      empty={!links || links === "error" || links.length === 0}
+      needFolderText={t("graph.needFolder")}
+      loadingText={t("search.searching")}
+      emptyText={t("graph.empty")}
     >
-      <h2 className="mint-pane-title px-2 py-1">{pluginName(manifest, t)}</h2>
-      {!granted ? (
-        <p role="alert" className="mint-notice mint-notice-error">
-          {t("plugin.folderDenied")}
-        </p>
-      ) : !folder ? (
-        <p className="mint-hint px-2">{t("graph.needFolder")}</p>
-      ) : links === "error" ? (
-        <p role="alert" className="mint-notice mint-notice-error">
-          {t("plugin.folderError")}
-        </p>
-      ) : !links ? (
-        <p className="mint-working px-2">{t("search.searching")}</p>
-      ) : !links.length ? (
-        <p className="mint-hint px-2">{t("graph.empty")}</p>
-      ) : (
+      {folder && Array.isArray(links) && (
         <>
           <DocumentNetwork links={links} folder={folder} onOpen={openDocument} />
           <h3 className="mint-group-title mt-1 px-2">{t("graph.references")}</h3>
@@ -180,6 +173,6 @@ export function RelationshipGraph({
           </ul>
         </>
       )}
-    </aside>
+    </FolderPluginPane>
   );
 }

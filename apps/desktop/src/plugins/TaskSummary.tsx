@@ -4,9 +4,9 @@ import { useFolderRows } from "../folder/useFolderRows.ts";
 import { useT } from "../i18n/index.ts";
 import { relativePath } from "../paths.ts";
 import { Icon } from "../ui/Icon.tsx";
+import { FolderPluginPane } from "./FolderPluginPane.tsx";
 import { type FolderViewProps, useFolderDocuments } from "./folder-documents.ts";
 import { canReadFolder } from "./host.ts";
-import { pluginName } from "./Plugins.tsx";
 
 function documentTasks(path: string, source: string) {
   return markdownTasks(source).map((task) => ({ ...task, path }));
@@ -19,26 +19,19 @@ export function TaskSummary(props: FolderViewProps & { tree: FolderTree | null }
   const { documents, failed } = useFolderDocuments(props, documentTasks, revision);
   const tasks = documents?.flat();
   return (
-    <aside
-      aria-label={pluginName(manifest, t)}
-      className="mint-scroll flex h-full w-72 max-w-[55%] shrink-0 flex-col gap-2 overflow-auto border-r border-(--mint-line) bg-(--mint-sidebar-bg) p-2 text-[13px]"
+    <FolderPluginPane
+      manifest={manifest}
+      widthClass="w-72 max-w-[55%]"
+      granted={granted}
+      folder={folder}
+      failed={failed}
+      loading={!tasks}
+      empty={!tasks?.length}
+      needFolderText={t("tasks.needFolder")}
+      loadingText={t("search.searching")}
+      emptyText={t("tasks.empty")}
     >
-      <h2 className="mint-pane-title px-2 py-1">{pluginName(manifest, t)}</h2>
-      {!granted ? (
-        <p role="alert" className="mint-notice mint-notice-error">
-          {t("plugin.folderDenied")}
-        </p>
-      ) : !folder ? (
-        <p className="mint-hint px-2">{t("tasks.needFolder")}</p>
-      ) : failed ? (
-        <p role="alert" className="mint-notice mint-notice-error">
-          {t("plugin.folderError")}
-        </p>
-      ) : !tasks ? (
-        <p className="mint-working px-2">{t("search.searching")}</p>
-      ) : tasks.length === 0 ? (
-        <p className="mint-hint px-2">{t("tasks.empty")}</p>
-      ) : (
+      {folder && tasks && (
         <ul className="flex flex-col gap-0.5">
           {tasks.map(({ path, location, checked, label }) => (
             <li key={JSON.stringify([path, location.line])}>
@@ -73,6 +66,6 @@ export function TaskSummary(props: FolderViewProps & { tree: FolderTree | null }
           ))}
         </ul>
       )}
-    </aside>
+    </FolderPluginPane>
   );
 }

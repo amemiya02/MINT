@@ -8,7 +8,7 @@ import { type WritingConnectionSetting, writingRecipients } from "../ai/writing-
 import { useT } from "../i18n/index.ts";
 import type { Platform } from "../platform/platform.ts";
 import { PluginSettings } from "../plugins/Plugins.tsx";
-import { findBuiltinTheme } from "../theme/catalog.ts";
+import { builtinThemes, findBuiltinTheme } from "../theme/catalog.ts";
 import { ThemeOptions } from "../theme/ThemeOptions.tsx";
 import { useTheme } from "../theme/useTheme.ts";
 import { Icon } from "../ui/Icon.tsx";
@@ -433,7 +433,16 @@ function SettingControl({
         </label>
         {control}
       </div>
-      {definition.kind === "text" && definition.optionsFrom === "themes" && <ThemeFolderHint />}
+      {definition.kind === "text" && definition.optionsFrom === "themes" && (
+        <>
+          <ThemeSwatchGallery
+            value={String(value)}
+            appearance={settings.appearance}
+            onChange={set}
+          />
+          <ThemeFolderHint />
+        </>
+      )}
       {help}
     </div>
   );
@@ -500,6 +509,76 @@ function ThemeSelect({
         <option value={value}>{t("settings.theme.missing", { name: value })}</option>
       )}
     </select>
+  );
+}
+
+function ThemeSwatchGallery({
+  value,
+  appearance,
+  onChange,
+}: {
+  readonly value: string;
+  readonly appearance: "system" | "light" | "dark";
+  readonly onChange: (id: string) => void;
+}) {
+  const activeId = findBuiltinTheme(value)?.id ?? value;
+  const isDark =
+    appearance === "dark" ||
+    (appearance === "system" &&
+      typeof document !== "undefined" &&
+      document.documentElement.dataset.appearance === "dark");
+  return (
+    <div className="mint-scroll mt-1.5 grid max-h-[214px] grid-cols-3 gap-1.5 overflow-y-auto p-1 sm:grid-cols-4">
+      {builtinThemes.map((theme) => {
+        const swatch = isDark ? theme.swatches.dark : theme.swatches.light;
+        const active = activeId === theme.id;
+        return (
+          <button
+            key={theme.id}
+            type="button"
+            aria-pressed={active}
+            title={theme.label}
+            onClick={() => onChange(theme.id)}
+            className={`group flex flex-col gap-1.5 rounded-(--mint-radius-s) border p-1.5 text-left transition-colors duration-100 focus-visible:outline-2 focus-visible:outline-(--mint-accent) ${
+              active
+                ? "border-(--mint-accent) bg-(--mint-accent-soft) ring-1 ring-(--mint-accent)"
+                : "border-(--mint-line) bg-(--mint-bg) hover:border-(--mint-border)"
+            }`}
+          >
+            <span
+              aria-hidden="true"
+              className="flex h-8 w-full overflow-hidden rounded-[4px] border"
+              style={{ backgroundColor: swatch.bg, borderColor: swatch.border }}
+            >
+              <span
+                className="h-full w-1/4 shrink-0 border-r"
+                style={{ backgroundColor: swatch.sidebarBg, borderColor: swatch.border }}
+              />
+              <span className="flex flex-1 flex-col justify-center gap-1 px-1.5">
+                <span
+                  className="h-1 w-3/4 rounded-full"
+                  style={{ backgroundColor: swatch.accent }}
+                />
+                <span
+                  className="h-[3px] w-full rounded-full opacity-60"
+                  style={{ backgroundColor: swatch.fg }}
+                />
+                <span
+                  className="h-[3px] w-2/3 rounded-full opacity-35"
+                  style={{ backgroundColor: swatch.fg }}
+                />
+              </span>
+            </span>
+            <span className="flex items-center justify-between gap-1 px-0.5">
+              <span className="truncate text-[11px] font-medium text-(--mint-fg)">
+                {theme.label}
+              </span>
+              {active && <Icon name="check" size={11} className="shrink-0 text-(--mint-accent)" />}
+            </span>
+          </button>
+        );
+      })}
+    </div>
   );
 }
 

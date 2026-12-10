@@ -1,7 +1,8 @@
 import { syntaxTree } from "@codemirror/language";
 import type { EditorState, Transaction } from "@codemirror/state";
 import type { SyntaxNode } from "@lezer/common";
-import { fileText, fromFileOffset, toFileOffset } from "./file-text.ts";
+import { fromFileOffset, sliceFileOffsets, toFileOffset } from "./file-text.ts";
+import { findAncestor } from "./live-preview/helpers.ts";
 import { type CellAddress, type Table, tableAt } from "./table/table-source.ts";
 
 export type AnnotationKind = "text" | "cell" | "formula" | "image";
@@ -29,12 +30,25 @@ export interface Annotation extends Omit<AnnotationTarget, "range"> {
   readonly range: AnnotationRange | null;
 }
 
-function annotationRange(text: string, from: number, to: number): AnnotationRange {
+function annotationRangeFromText(text: string, from: number, to: number): AnnotationRange {
   return {
     from,
     source: text.slice(from, to),
     before: text.slice(Math.max(0, from - 48), from),
     after: text.slice(to, to + 48),
+  };
+}
+
+function annotationRangeInState(
+  state: EditorState,
+  fileFrom: number,
+  fileTo: number,
+): AnnotationRange {
+  return {
+    from: fileFrom,
+    source: sliceFileOffsets(state, fileFrom, fileTo),
+    before: sliceFileOffsets(state, Math.max(0, fileFrom - 48), fileFrom),
+    after: sliceFileOffsets(state, fileTo, fileTo + 48),
   };
 }
 
@@ -44,7 +58,7 @@ export function textTarget(state: EditorState, from: number, to: number): Annota
 }
 
 function rangeInFile(state: EditorState, from: number, to: number): AnnotationRange {
-  return annotationRange(fileText(state), toFileOffset(state, from), toFileOffset(state, to));
+  return annotationRangeInState(state, toFileOffset(state, from), toFileOffset(state, to));
 }
 
 function objectKind(node: SyntaxNode): "image" | "formula" | null {
@@ -54,14 +68,12 @@ function objectKind(node: SyntaxNode): "image" | "formula" | null {
 }
 
 function objectAt(state: EditorState, from: number, to: number) {
-  const tree = syntaxTree(state);
-  for (const side of [1, -1] as const) {
-    for (let node: SyntaxNode | null = tree.resolveInner(from, side); node; node = node.parent) {
-      const kind = objectKind(node);
-      if (kind && node.from <= from && to <= node.to) return { kind, from: node.from, to: node.to };
-    }
-  }
-  return null;
+  return findAncestor(state, from, (node) => {
+    const kind = objectKind(node);
+    return kind && node.from <= from && to <= node.to
+      ? { kind, from: node.from, to: node.to }
+      : null;
+  });
 }
 
 export function markdownTarget(state: EditorState, from: number, to: number) {
@@ -115,7 +127,7 @@ function locate(range: AnnotationRange, text: string): AnnotationRange | null {
   const begin = text.indexOf(context);
   if (begin === -1 || text.indexOf(context, begin + 1) !== -1) return null;
   const start = begin + before.length;
-  return annotationRange(text, start, start + source.length);
+  return annotationRangeFromText(text, start, start + source.length);
 }
 
 function isRange(value: unknown): value is AnnotationRange {
@@ -203,14 +215,13 @@ export class DocumentAnnotations {
 
   record(tr: Transaction) {
     if (!this.items.some((item) => item.range)) return;
-    const text = fileText(tr.state);
     let changed = false;
     const items = this.items.map((item) => {
       const range = item.range;
       if (!range) return item;
       const from = fromFileOffset(tr.startState, range.from);
       const to = fromFileOffset(tr.startState, range.from + range.source.length);
-      const next = mapRange(item, tr, text, from, to);
+      const next = mapRange(item, tr, from, to);
       if (
         next &&
         range.from === next.from &&
@@ -227,14 +238,14 @@ export class DocumentAnnotations {
   }
 }
 
-function mapRange(item: Annotation, tr: Transaction, text: string, from: number, to: number) {
+function mapRange(item: Annotation, tr: Transaction, from: number, to: number) {
   let removed = false;
   tr.changes.iterChangedRanges((start, end, nextStart, nextEnd) => {
     if (start >= end || start > from || end < to) return;
     // Replacing the contents of one cell can leave the cell itself intact.
     removed ||= item.kind !== "cell" || start !== from || end !== to || nextStart === nextEnd;
   });
-  if (removed) return item.kind === "cell" ? cellAfterFormatting(item, tr, from, to, text) : null;
+  if (removed) return item.kind === "cell" ? cellAfterFormatting(item, tr, from, to) : null;
   let start = tr.changes.mapPos(from, 1);
   let end = Math.max(start, tr.changes.mapPos(to, -1));
   // Large documents can be partially parsed. In that case retain the mapped range.
@@ -251,17 +262,11 @@ function mapRange(item: Annotation, tr: Transaction, text: string, from: number,
       ({ from: start, to: end } = object);
     }
   }
-  return annotationRange(text, toFileOffset(tr.state, start), toFileOffset(tr.state, end));
+  return rangeInFile(tr.state, start, end);
 }
 
 /** Formatting rewrites rows in full. Keep a cell when its row contents and table shape survived. */
-function cellAfterFormatting(
-  item: Annotation,
-  tr: Transaction,
-  from: number,
-  to: number,
-  text: string,
-) {
+function cellAfterFormatting(item: Annotation, tr: Transaction, from: number, to: number) {
   const hit = annotationCellAt(tr.startState, from, to, item.implicitColumn);
   if (!hit) return null;
   const { table, address } = hit;
@@ -274,9 +279,5 @@ function cellAfterFormatting(
   for (let col = 0; col < next.columns; col++)
     if ((before.cells[col]?.text ?? "") !== (after.cells[col]?.text ?? "")) return null;
   const cell = after.cells[address.column];
-  return annotationRange(
-    text,
-    toFileOffset(tr.state, cell?.from ?? after.to),
-    toFileOffset(tr.state, cell?.to ?? after.to),
-  );
+  return rangeInFile(tr.state, cell?.from ?? after.to, cell?.to ?? after.to);
 }

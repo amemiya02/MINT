@@ -1,8 +1,10 @@
 import type { Annotation, MintEditor, SharedDocument } from "@mint/editor";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { ExternalAgentAccessNotice } from "../ai/ExternalAgentPanel.tsx";
 import { useMaterialRequests } from "../ai/MaterialRequest.tsx";
 import { isLocalModelOffline } from "../ai/model.ts";
 import { ProposedSelectionEdit } from "../ai/ProposedSelectionEdit.tsx";
+import { useWritingRecipients } from "../ai/useWritingRecipients.tsx";
 import {
   useWritingCallLimit,
   WritingCallPlan,
@@ -12,12 +14,12 @@ import { useWritingPreferences, WritingPreferences } from "../ai/WritingPreferen
 import { writingPreferenceFolder } from "../ai/writing-preferences.ts";
 import {
   effectiveWritingRecipient,
-  loadWritingRecipients,
   type WritingRecipient,
   writingConnectionChoice,
   writingRecipientLabel,
 } from "../ai/writing-recipients.ts";
 import type { WritingRequest } from "../ai/writing-sender.ts";
+import { type WritingAction, writingActions } from "../ai/writing-skills.ts";
 import { useT } from "../i18n/index.ts";
 import type { Platform } from "../platform/platform.ts";
 import { useSettings } from "../settings/useSettings.ts";
@@ -34,10 +36,19 @@ import {
 } from "./annotation-review.ts";
 
 const fieldLabel = "mint-label grid gap-1";
-const actions = ["comment", "preview", "direct"] as const;
-type ReviewAction = (typeof actions)[number];
 type Block = "disk" | "boundaries";
 export type AnnotationReviewKind = "batch" | "document";
+
+function findDocumentTab(
+  tabs: readonly { readonly id: number; readonly documentId: number }[],
+  activeId: number | null,
+  documentId: number,
+) {
+  return (
+    tabs.find((item) => item.id === activeId && item.documentId === documentId) ??
+    tabs.find((item) => item.documentId === documentId)
+  );
+}
 
 export function AnnotationReview({
   kind,
@@ -70,10 +81,14 @@ export function AnnotationReview({
   const { settings } = useSettings();
   const callLimit = useWritingCallLimit();
   const { send: sendWriting, usage } = useMaterialRequests();
-  const [recipients, setRecipients] = useState<readonly WritingRecipient[]>([]);
+  const isDocument = kind === "document";
+  const {
+    recipients: loadedRecipients,
+    loading,
+    loadFailed,
+  } = useWritingRecipients(platform, settingsOpen, isDocument ? "readOnly" : undefined);
+  const recipients = loadedRecipients ?? [];
   const [recipientId, setRecipientId] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [loadFailed, setLoadFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<
     | "annotationReview.emptyDocument"
@@ -84,23 +99,21 @@ export function AnnotationReview({
   >(null);
   const [results, setResults] = useState<readonly AnnotationResult[] | null>(null);
   const [findingCount, setFindingCount] = useState<number | null>(null);
-  const [action, setAction] = useState<ReviewAction>("preview");
-  const [sentAction, setSentAction] = useState<ReviewAction>("preview");
+  const [action, setAction] = useState<WritingAction>("preview");
+  const [sentAction, setSentAction] = useState<WritingAction>("preview");
   const [blocked, setBlocked] = useState<Readonly<Partial<Record<string, Block>>>>({});
   const [source, setSource] = useState(false);
   const mounted = useRef(false);
   const running = useRef(false);
   const tracked = useRef<ReturnType<MintEditor["trackRange"]>[]>([]);
   const origin = useRef<{ id: number; editor: MintEditor } | null>(null);
-  const isDocument = kind === "document";
   const { tabs, activeId } = useSyncExternalStore(store.subscribe, store.getState);
-  const tab =
-    tabs.find((item) => item.id === activeId && item.documentId === documentId) ??
-    tabs.find((item) => item.documentId === documentId);
+  const tab = findDocumentTab(tabs, activeId, documentId);
+  const tabWithPath = tabs.find((item) => item.id === tab?.id);
   const editor = tab && store.editor(tab.id);
   const preferences = useWritingPreferences(
     platform,
-    tab ? writingPreferenceFolder(folder, tab.path) : null,
+    tabWithPath ? writingPreferenceFolder(folder, tabWithPath.path) : null,
   );
   const selectedText = useSyncExternalStore(
     useCallback(
@@ -118,23 +131,6 @@ export function AnnotationReview({
     };
   }, []);
 
-  useEffect(() => {
-    if (settingsOpen) return;
-    let current = true;
-    setLoading(true);
-    void loadWritingRecipients(platform, isDocument ? "readOnly" : undefined).then(
-      ({ available, failed }) => {
-        if (!current) return;
-        setRecipients(available);
-        setLoading(false);
-        setLoadFailed(failed);
-      },
-    );
-    return () => {
-      current = false;
-    };
-  }, [platform, settingsOpen, isDocument]);
-
   const available = isDocument
     ? recipients.filter((item) => item.kind === "model" || item.access === "readOnly")
     : recipients;
@@ -142,6 +138,12 @@ export function AnnotationReview({
   const recipient = recipientId
     ? available.find(({ id }) => id === recipientId)
     : effectiveWritingRecipient(available, connectionChoice);
+  const canSend =
+    !!recipient &&
+    preferences.available &&
+    !loading &&
+    !callLimit.invalid &&
+    (isDocument || items.length > 0);
   function label(candidate: WritingRecipient) {
     return writingRecipientLabel(t, candidate);
   }
@@ -152,19 +154,9 @@ export function AnnotationReview({
   }
 
   async function send() {
-    if (
-      !recipient ||
-      !preferences.available ||
-      loading ||
-      callLimit.invalid ||
-      (!isDocument && !items.length) ||
-      running.current
-    )
-      return;
+    if (!canSend || !recipient || running.current) return;
     const { tabs, activeId } = store.getState();
-    const tab =
-      tabs.find((item) => item.id === activeId && item.documentId === documentId) ??
-      tabs.find((item) => item.documentId === documentId);
+    const tab = findDocumentTab(tabs, activeId, documentId);
     const editor = tab && store.editor(tab.id);
     if (!tab || !editor) return;
 
@@ -336,9 +328,9 @@ export function AnnotationReview({
               className="mint-field"
               value={action}
               disabled={busy}
-              onChange={(event) => setAction(event.currentTarget.value as ReviewAction)}
+              onChange={(event) => setAction(event.currentTarget.value as WritingAction)}
             >
-              {actions.map((value) => (
+              {writingActions.map((value) => (
                 <option key={value} value={value}>
                   {t(`writing.${value}`)}
                 </option>
@@ -376,11 +368,7 @@ export function AnnotationReview({
           <p className="mint-hint">{t("annotationReview.documentConnection")}</p>
         )}
         {recipient?.kind === "agent" && (
-          <p className="mint-hint">
-            {t("agent.processAccess")}{" "}
-            {t(recipient.access === "readOnly" ? "agent.readOnlyAccess" : "agent.configuredAccess")}{" "}
-            {t("agent.tools")} {t("agent.usesLogin")}
-          </p>
+          <ExternalAgentAccessNotice access={recipient.access} compact className="mint-hint" />
         )}
         <WritingPreferences preferences={preferences} disabled={busy} />
         {loadFailed && (
@@ -414,14 +402,7 @@ export function AnnotationReview({
             aria-label={submitLabel}
             title={submitLabel}
             className="mint-btn mint-btn-primary max-w-full shrink"
-            disabled={
-              !recipient ||
-              !preferences.available ||
-              (!isDocument && !items.length) ||
-              callLimit.invalid ||
-              loading ||
-              busy
-            }
+            disabled={!canSend || busy}
           >
             <Icon name="arrowUp" size={14} className="shrink-0" />
             {t("writing.send")}

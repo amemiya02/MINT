@@ -22,7 +22,7 @@ import {
 } from "../paths.ts";
 import type { DirectoryEntry } from "../platform/platform.ts";
 import { pluginIcon } from "../plugins/Plugins.tsx";
-import { Icon } from "../ui/Icon.tsx";
+import { Icon, type IconName } from "../ui/Icon.tsx";
 import type { FolderTree, TreeRow } from "./file-tree.ts";
 
 export type SidebarView = "files" | "outline";
@@ -40,54 +40,34 @@ export function NavigationRail({
 }) {
   const t = useT();
   const tools = [
-    { view: "files", label: t("sidebar.files"), icon: <path d="M1.5 4h5l1.5 2h6.5v7H1.5z" /> },
-    {
-      view: "search",
-      label: t("search.label"),
-      icon: (
-        <>
-          <circle cx="6.5" cy="6.5" r="4.5" />
-          <path d="m10 10 4 4" />
-        </>
-      ),
-    },
-    {
-      view: "backlinks",
-      label: t("backlinks.label"),
-      icon: <path d="M6 4 2 8l4 4M3 8h6a4 4 0 0 0 4-4V2" />,
-    },
-    {
-      view: "bookmarks",
-      label: t("bookmarks.label"),
-      icon: <path d="M4 2h8v12l-4-3-4 3z" />,
-    },
-    { view: "outline", label: t("sidebar.outline"), icon: <path d="M2 3h12M5 8h9M5 13h9" /> },
+    { view: "files", label: t("sidebar.files"), icon: "folder" },
+    { view: "search", label: t("search.label"), icon: "search" },
+    { view: "backlinks", label: t("backlinks.label"), icon: "backlinks" },
+    { view: "bookmarks", label: t("bookmarks.label"), icon: "bookmark" },
+    { view: "outline", label: t("sidebar.outline"), icon: "outline" },
   ] as const;
   return (
     <nav
       aria-label={t("sidebar.tools")}
-      className="flex w-10 shrink-0 flex-col items-center gap-1 border-r border-(--mint-line) bg-(--mint-sidebar-bg) py-1.5"
+      className="flex w-11 shrink-0 flex-col items-center gap-1 border-r border-(--mint-line) bg-(--mint-sidebar-bg) py-2"
     >
       {tools.map(({ view, label, icon }) => (
         <IconButton
           key={view}
           label={label}
+          icon={icon}
           pressed={active === view}
           onClick={() => onToggle(view)}
-        >
-          {icon}
-        </IconButton>
+        />
       ))}
       {plugins.map(({ id, label }) => (
         <IconButton
           key={id}
-          bare
           label={label}
+          icon={pluginIcon(id)}
           pressed={active === `plugin:${id}`}
           onClick={() => onToggle(`plugin:${id}`)}
-        >
-          <Icon name={pluginIcon(id)} size={16} />
-        </IconButton>
+        />
       ))}
     </nav>
   );
@@ -109,14 +89,11 @@ export function Sidebar(props: SidebarProps) {
       aria-label={t("sidebar.label")}
       className="flex h-full w-60 shrink-0 flex-col border-r border-(--mint-line) bg-(--mint-sidebar-bg)"
     >
-      <header className="flex h-8 shrink-0 items-center gap-0.5 border-b border-(--mint-line) pr-1 pl-3">
+      <header className="flex h-9 shrink-0 items-center gap-0.5 border-b border-(--mint-line) pr-1.5 pl-3">
         <span className="mint-pane-title flex-1 truncate">
           {t(view === "files" ? "sidebar.files" : "sidebar.outline")}
         </span>
-        <IconButton label={t("sidebar.hide")} onClick={onHide}>
-          <rect x="1.5" y="2.5" width="13" height="11" rx="1" />
-          <path d="M6 2.5v11M11 6.5 9.5 8l1.5 1.5" />
-        </IconButton>
+        <IconButton label={t("sidebar.hide")} icon="panelLeftClose" onClick={onHide} />
       </header>
       {view === "outline" ? (
         <Outline editor={editor} />
@@ -361,14 +338,16 @@ function FileTree(props: FileTreeProps) {
         <span className="flex-1 truncate text-[13px] font-medium" title={root}>
           {baseName(root)}
         </span>
-        <IconButton label={t("tree.newDocument")} onClick={() => void startCreate("file", root)}>
-          <path d="M9 1.5H4.5a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1V5L9 1.5Z" />
-          <path d="M9 1.5V5h3.5M8 7.5v4M6 9.5h4" />
-        </IconButton>
-        <IconButton label={t("tree.newFolder")} onClick={() => void startCreate("directory", root)}>
-          <path d="M1.5 4a1 1 0 0 1 1-1h3.5l1.5 1.5h6a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1V4Z" />
-          <path d="M8 6.5v4M6 8.5h4" />
-        </IconButton>
+        <IconButton
+          label={t("tree.newDocument")}
+          icon="filePlus"
+          onClick={() => void startCreate("file", root)}
+        />
+        <IconButton
+          label={t("tree.newFolder")}
+          icon="folderPlus"
+          onClick={() => void startCreate("directory", root)}
+        />
       </div>
       <div
         ref={treeRef}
@@ -435,11 +414,9 @@ function FileTree(props: FileTreeProps) {
 
 function IconButton(props: {
   readonly pressed?: boolean;
-  /** The child is a finished icon, not paths for the 16-unit frame. */
-  readonly bare?: boolean;
+  readonly icon: IconName;
   readonly label: string;
   readonly onClick: () => void;
-  readonly children: ReactNode;
 }) {
   return (
     <button
@@ -448,25 +425,13 @@ function IconButton(props: {
       aria-pressed={props.pressed}
       title={props.label}
       onClick={props.onClick}
-      className="mint-icon-btn size-6 [&[aria-pressed]]:size-7"
+      className={`mint-icon-btn relative size-6 [&[aria-pressed]]:size-8 ${
+        props.pressed
+          ? "before:absolute before:top-1.5 before:bottom-1.5 before:-left-1.5 before:w-[2.5px] before:rounded-r-full before:bg-(--mint-accent)"
+          : ""
+      }`}
     >
-      {props.bare ? (
-        props.children
-      ) : (
-        <svg
-          aria-hidden="true"
-          viewBox="0 0 16 16"
-          width="16"
-          height="16"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          {props.children}
-        </svg>
-      )}
+      <Icon name={props.icon} size={16} />
     </button>
   );
 }

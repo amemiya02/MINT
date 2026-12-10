@@ -1,6 +1,6 @@
 import { parser } from "@lezer/markdown";
 import { dialectParserExtensions, type EditorDialect } from "@mint/editor";
-import type { NamedMaterial, TaskContext } from "./writing-sender.ts";
+import { allowedMaterials, type NamedMaterial, type TaskContext } from "./writing-sender.ts";
 
 export interface SourceExcerpt
   extends Pick<NamedMaterial, "name" | "range" | "format" | "sourceFile"> {
@@ -17,12 +17,7 @@ export interface SourcePassage {
 }
 
 export function sourceMaterials(context?: TaskContext) {
-  return [
-    ...(context?.materials ?? []),
-    ...(context?.materialDecisions ?? []).flatMap((decision) =>
-      decision.outcome === "allowed" ? [decision.material] : [],
-    ),
-  ];
+  return allowedMaterials(context);
 }
 
 export function hasSourceMaterials(context?: TaskContext) {
@@ -32,11 +27,14 @@ export function hasSourceMaterials(context?: TaskContext) {
 function splitFrame(reply: string) {
   const start = /<source-passages>/i.exec(reply);
   if (!start) return { text: reply, frame: undefined };
+  const closing = /^([\s\S]*)<\/source-passages>\s*$/i.exec(
+    reply.slice(start.index + start[0].length),
+  );
+  // An unclosed `<source-passages>` mention is ordinary prose, not a trailing frame.
+  if (!closing) return { text: reply, frame: undefined };
   return {
     text: reply.slice(0, start.index).replace(/(?:\r\n|\r|\n){1,2}[\t ]*$/, ""),
-    frame: /^([\s\S]*)<\/source-passages>\s*$/i.exec(
-      reply.slice(start.index + start[0].length),
-    )?.[1],
+    frame: closing[1],
   };
 }
 
@@ -55,6 +53,39 @@ function readEntries(frame: string | undefined): readonly unknown[] {
 }
 
 const sentences = new Intl.Segmenter(undefined, { granularity: "sentence" });
+
+const parserCache = new Map<number, ReturnType<typeof parser.configure>>();
+function getPassageParser(dialect: EditorDialect) {
+  const key =
+    (dialect.gfm ? 1 : 0) |
+    (dialect.math ? 2 : 0) |
+    (dialect.frontMatter ? 4 : 0) |
+    (dialect.wikilinks ? 8 : 0) |
+    (dialect.extended.toc ? 16 : 0) |
+    (dialect.extended.highlight ? 32 : 0) |
+    (dialect.extended.superscript ? 64 : 0) |
+    (dialect.extended.subscript ? 128 : 0);
+  let cached = parserCache.get(key);
+  if (!cached) {
+    cached = parser.configure(dialectParserExtensions(dialect));
+    parserCache.set(key, cached);
+  }
+  return cached;
+}
+
+function lineNumberAt(text: string, index: number): number {
+  let line = 1;
+  for (let i = 0; i < index; i++) {
+    const ch = text.charCodeAt(i);
+    if (ch === 13 /* \r */) {
+      line++;
+      if (i + 1 < index && text.charCodeAt(i + 1) === 10 /* \n */) i++;
+    } else if (ch === 10 /* \n */) {
+      line++;
+    }
+  }
+  return line;
+}
 
 export function readDraftPassages(
   reply: string,
@@ -89,9 +120,11 @@ export function readDraftPassages(
       continue;
     }
     if (typeof quote !== "string" || !quote.trim()) continue;
-    const index = source.text.indexOf(quote);
-    if (index < 0 || source.text.indexOf(quote, index + 1) >= 0) continue;
-    const line = 1 + (source.text.slice(0, index).match(/\r\n|\r|\n/g)?.length ?? 0);
+    const normalizedSource = source.text.replace(/\r\n|\r/g, "\n");
+    const normalizedQuote = quote.replace(/\r\n|\r/g, "\n");
+    const index = normalizedSource.indexOf(normalizedQuote);
+    if (index < 0 || normalizedSource.indexOf(normalizedQuote, index + 1) >= 0) continue;
+    const line = lineNumberAt(normalizedSource, index);
     if (
       excerpts.some(
         (entry) =>
@@ -110,17 +143,21 @@ export function readDraftPassages(
   }
 
   const passages: SourcePassage[] = [];
-  parser
-    .configure(dialectParserExtensions(dialect))
-    .parse(text)
+  // Normalize CRLF before Lezer parses so front matter (`---\r\n...\r\n---`) is recognized cleanly.
+  const hasCr = text.includes("\r");
+  const parseText = hasCr ? text.replace(/\r\n|\r/g, "\n") : text;
+  const origOffsets = hasCr ? buildCrMap(text) : null;
+  getPassageParser(dialect)
+    .parse(parseText)
     .iterate({
       enter({ name, from, to }) {
         if (name !== "Paragraph" && name !== "TableCell") return;
-        for (const { segment, index } of sentences.segment(text.slice(from, to))) {
+        for (const { segment, index } of sentences.segment(parseText.slice(from, to))) {
           const claim = segment.trim();
           if (claim) {
+            const normFrom = from + index + segment.length - segment.trimStart().length;
             passages.push({
-              from: from + index + segment.length - segment.trimStart().length,
+              from: origOffsets ? (origOffsets[normFrom] ?? normFrom) : normFrom,
               claim,
               excerpts: byClaim.get(claim) ?? [],
             });
@@ -130,4 +167,14 @@ export function readDraftPassages(
       },
     });
   return { text, passages };
+}
+
+function buildCrMap(text: string): number[] {
+  const map: number[] = [];
+  for (let i = 0; i < text.length; i++) {
+    map.push(i);
+    if (text.charCodeAt(i) === 13 && text.charCodeAt(i + 1) === 10) i++;
+  }
+  map.push(text.length);
+  return map;
 }

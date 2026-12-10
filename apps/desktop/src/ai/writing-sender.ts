@@ -39,14 +39,18 @@ export interface TaskContext {
   readonly materialDecisions?: readonly MaterialDecision[];
 }
 
-export function contextMaterials(context?: TaskContext): NamedMaterial[] {
+/** Materials attached directly or approved during the task (excluding `currentDraft`). */
+export function allowedMaterials(context?: TaskContext): NamedMaterial[] {
   return [
-    ...(context?.currentDraft ? [context.currentDraft] : []),
     ...(context?.materials ?? []),
     ...(context?.materialDecisions ?? []).flatMap((decision) =>
       decision.outcome === "allowed" ? [decision.material] : [],
     ),
   ];
+}
+
+export function contextMaterials(context?: TaskContext): NamedMaterial[] {
+  return [...(context?.currentDraft ? [context.currentDraft] : []), ...allowedMaterials(context)];
 }
 
 /** Transform the materials at the outgoing boundary and omit local provenance. */

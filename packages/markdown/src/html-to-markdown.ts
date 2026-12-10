@@ -13,35 +13,65 @@ import rehypeRemark from "rehype-remark";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import remarkStringify from "remark-stringify";
-import { type PluggableList, unified } from "unified";
+import { type PluggableList, type Processor, unified } from "unified";
 import type { Dialect } from "./dialect.ts";
+import { elementClasses } from "./document.ts";
+// Pull in Superscript/Subscript mdast augmentations without redeclaring them.
+import "./syntax/sub-super.ts";
 
 /** Extended-syntax inline marks (`==…==`, `^…^`, `~…~`); only produced when the dialect enables them. */
 interface Mark extends Parent {
   type: "mark";
   children: PhrasingContent[];
 }
-interface Superscript extends Parent {
-  type: "superscript";
-  children: PhrasingContent[];
-}
-interface Subscript extends Parent {
-  type: "subscript";
-  children: PhrasingContent[];
-}
-type ExtendedMark = Mark | Superscript | Subscript;
+type ExtendedMark = Mark | import("mdast").Superscript | import("mdast").Subscript;
 
 declare module "mdast" {
   interface PhrasingContentMap {
     mark: Mark;
-    superscript: Superscript;
-    subscript: Subscript;
   }
   interface RootContentMap {
     mark: Mark;
-    superscript: Superscript;
-    subscript: Subscript;
   }
+}
+
+const stringifyOptions: StringifyOptions = {
+  bullet: "-",
+  emphasis: "*",
+  strong: "*",
+  rule: "-",
+  fences: true,
+  handlers: { mark: wrapIn("=="), superscript: wrapIn("^"), subscript: wrapIn("~") },
+};
+
+const htmlToMdCache = new Map<
+  number,
+  Processor<HastRoot, HastRoot, MdastNodes, MdastNodes, string>
+>();
+
+function getHtmlToMdProcessor(dialect: Dialect) {
+  const key =
+    (dialect.gfm ? 1 : 0) |
+    (dialect.math ? 2 : 0) |
+    (dialect.extended.highlight ? 4 : 0) |
+    (dialect.extended.superscript ? 8 : 0) |
+    (dialect.extended.subscript ? 16 : 0);
+  let cached = htmlToMdCache.get(key);
+  if (!cached) {
+    const syntax: PluggableList = [];
+    if (dialect.gfm) syntax.push(remarkGfm);
+    if (dialect.math) syntax.push(remarkMath);
+    cached = unified()
+      .use(rehypeParse, { fragment: true })
+      .use(() => cleanClipboardHtml)
+      .use(rehypeRemark, { handlers: handlersFor(dialect) })
+      .use(() => tightLists)
+      .use(syntax)
+      .use(remarkStringify, stringifyOptions)
+      .freeze() as unknown as Processor<HastRoot, HastRoot, MdastNodes, MdastNodes, string>;
+    htmlToMdCache.set(key, cached);
+  }
+  return cached;
 }
 
 /**
@@ -55,25 +85,7 @@ declare module "mdast" {
  * never used to rewrite existing document text.
  */
 export function htmlToMarkdown(html: string, dialect: Dialect): string {
-  const syntax: PluggableList = [];
-  if (dialect.gfm) syntax.push(remarkGfm);
-  if (dialect.math) syntax.push(remarkMath);
-  const stringify: StringifyOptions = {
-    bullet: "-",
-    emphasis: "*",
-    strong: "*",
-    rule: "-",
-    fences: true,
-    handlers: { mark: wrapIn("=="), superscript: wrapIn("^"), subscript: wrapIn("~") },
-  };
-  const processor = unified()
-    .use(rehypeParse, { fragment: true })
-    .use(() => cleanClipboardHtml)
-    .use(rehypeRemark, { handlers: handlersFor(dialect) })
-    .use(() => tightLists)
-    .use(syntax)
-    .use(remarkStringify, stringify);
-  const markdown = String(processor.processSync(html));
+  const markdown = String(getHtmlToMdProcessor(dialect).processSync(html));
   return markdown.trim() === "" ? "" : markdown;
 }
 
@@ -84,6 +96,19 @@ function wrapIn(marker: string): StringifyHandle {
       before: marker.slice(-1),
       after: marker[0] ?? "",
     });
+    if (inner === "") return "";
+    // Pandoc ^super^ / ~sub~ cannot contain whitespace and must escape inner markers.
+    if (marker.length === 1) {
+      if (/\s/.test(inner)) return inner;
+      let escaped = "";
+      let slash = false;
+      for (const ch of inner) {
+        if (ch === marker && !slash) escaped += "\\";
+        escaped += ch;
+        slash = !slash && ch === "\\";
+      }
+      return marker + escaped + marker;
+    }
     return marker + inner + marker;
   };
 }
@@ -117,7 +142,8 @@ function clean(parent: Parents): void {
       continue;
     }
     // The newline Safari/macOS appends to copied ranges.
-    if (child.tagName === "br" && classes(child).includes("Apple-interchange-newline")) continue;
+    if (child.tagName === "br" && elementClasses(child).includes("Apple-interchange-newline"))
+      continue;
     clean(child);
     // Google Docs wraps the whole copy in <b style="font-weight:normal" id="docs-internal-guid-…">.
     if (child.tagName === "b" && /^docs-internal-guid/.test(String(child.properties.id ?? ""))) {
@@ -131,14 +157,19 @@ function clean(parent: Parents): void {
 
 /** Word and Google Docs express formatting with inline styles on spans; turn them into elements. */
 function styledAsFormatting(element: Element): Element {
-  if (element.tagName !== "span") return element;
-  const style = String(element.properties.style ?? "").toLowerCase();
+  if (element.tagName !== "span" || !element.properties.style) return element;
+  const style = String(element.properties.style).toLowerCase();
   const wrappers: string[] = [];
-  if (/font-weight\s*:\s*(bold|[6-9]00)/.test(style)) wrappers.push("strong");
-  if (/font-style\s*:\s*italic/.test(style)) wrappers.push("em");
-  if (/text-decoration[\w-]*\s*:[^;]*line-through/.test(style)) wrappers.push("del");
-  if (/vertical-align\s*:\s*super/.test(style)) wrappers.push("sup");
-  if (/vertical-align\s*:\s*sub\b/.test(style)) wrappers.push("sub");
+  if (style.includes("font-weight") && /font-weight\s*:\s*(bold|[6-9]00)/.test(style))
+    wrappers.push("strong");
+  if (style.includes("font-style") && /font-style\s*:\s*italic/.test(style)) wrappers.push("em");
+  if (style.includes("line-through") && /text-decoration[\w-]*\s*:[^;]*line-through/.test(style))
+    wrappers.push("del");
+  if (style.includes("vertical-align")) {
+    if (/vertical-align\s*:\s*super/.test(style)) wrappers.push("sup");
+    if (/vertical-align\s*:\s*sub\b/.test(style)) wrappers.push("sub");
+  }
+  if (wrappers.length === 0) return element;
   return wrappers.reduceRight<Element>(
     (inner, tagName) => ({ type: "element", tagName, properties: {}, children: [inner] }),
     element,
@@ -185,7 +216,7 @@ function handlersFor(dialect: Dialect): Record<string, Handle> {
  * MathML with a TeX annotation, turned back into its TeX source.
  */
 function mathFrom(state: State, node: Element, dialect: Dialect) {
-  const cls = classes(node);
+  const cls = elementClasses(node);
   const display =
     cls.includes("katex-display") ||
     (node.tagName === "math" && node.properties.display === "block");
@@ -217,19 +248,25 @@ function annotation(node: Nodes): string | undefined {
   return undefined;
 }
 
-/** A table without the clipboard's styling attributes, for an HTML block. */
+const keptTableProps = new Set(["align", "colSpan", "rowSpan"]);
+const strippedTableElements = new Set(["script", "style", "iframe", "object", "embed"]);
+
+/** A table without the clipboard's styling attributes or active elements, for an HTML block. */
 function bareTable(node: Element): Element {
-  const keep = ["align", "colSpan", "rowSpan"];
+  const children: ElementContent[] = [];
+  for (const child of node.children) {
+    if (child.type === "element") {
+      if (strippedTableElements.has(child.tagName)) continue;
+      children.push(bareTable(child));
+    } else {
+      children.push(child);
+    }
+  }
   return {
     ...node,
     properties: Object.fromEntries(
-      Object.entries(node.properties).filter(([key]) => keep.includes(key)),
+      Object.entries(node.properties).filter(([key]) => keptTableProps.has(key)),
     ),
-    children: node.children.map((child) => (child.type === "element" ? bareTable(child) : child)),
+    children,
   };
-}
-
-function classes(node: Element): string[] {
-  const value = node.properties.className;
-  return Array.isArray(value) ? value.map(String) : [];
 }

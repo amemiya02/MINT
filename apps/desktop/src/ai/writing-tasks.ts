@@ -218,23 +218,47 @@ export function mapReviewRanges(before: string, after: string) {
       else if (line.kind === "added") added += afterLines[j++] ?? "";
       else {
         finish();
-        removed = beforeLines[i++] ?? "";
-        added = afterLines[j++] ?? "";
-        finish();
+        const prevLine = beforeLines[i++] ?? "";
+        const nextLine = afterLines[j++] ?? "";
+        // Fast-skip byte-identical lines without running prefix/suffix/diffSequence.
+        if (prevLine === nextLine) {
+          from += prevLine.length;
+          start += nextLine.length;
+        } else {
+          removed = prevLine;
+          added = nextLine;
+          finish();
+        }
       }
     }
     finish();
   }
 
   function point(offset: number, right: boolean) {
-    let delta = 0;
-    for (const { from, to, start, end } of changes) {
-      if (offset < from) break;
-      if (offset === from) return { offset: from === to && right ? end : start, located: true };
-      if (offset < to) return { offset: right ? start : end, located: false };
-      if (offset === to) return { offset: end, located: true };
-      delta = end - to;
+    // Binary search for the first change with `change.to >= offset` (O(log C)).
+    let lo = 0;
+    let hi = changes.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if ((changes[mid] as (typeof changes)[number]).to < offset) lo = mid + 1;
+      else hi = mid;
     }
+    // Check whether an insertion (from === to === offset) or range starts/covers `offset`.
+    for (let idx = lo; idx < changes.length; idx++) {
+      const {
+        from: cFrom,
+        to: cTo,
+        start: cStart,
+        end: cEnd,
+      } = changes[idx] as (typeof changes)[number];
+      if (offset < cFrom) break;
+      if (offset === cFrom)
+        return { offset: cFrom === cTo && right ? cEnd : cStart, located: true };
+      if (offset < cTo) return { offset: right ? cStart : cEnd, located: false };
+      if (offset === cTo) return { offset: cEnd, located: true };
+    }
+    const prev = lo > 0 ? changes[lo - 1] : undefined;
+    const delta = prev ? prev.end - prev.to : 0;
     return { offset: offset + delta, located: true };
   }
 

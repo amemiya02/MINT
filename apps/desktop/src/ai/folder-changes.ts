@@ -182,20 +182,36 @@ export async function writeFolderBatch(
   const applied = new Set(
     changes.filter(({ status }) => status === "applied").map(({ path }) => path),
   );
-  const pending = changes.flatMap(({ status }, index) => (status === "preview" ? [index] : []));
-  while (pending.length && !signal?.aborted) {
-    const ready = pending.findIndex((index) =>
-      changes[index]?.requires.every((path) => applied.has(path)),
-    );
-    if (ready === -1) {
-      for (const index of pending) {
-        const change = changes[index];
-        if (change) changes[index] = { ...change, result: "deferred" };
+  // Build O(C + E) dependency index: unmet prerequisite counts + reverse waiters.
+  const unmet = new Int32Array(changes.length);
+  const waiters = new Map<string, number[]>();
+  const pendingSet = new Set<number>();
+  const readyQueue: number[] = [];
+  for (let index = 0; index < changes.length; index++) {
+    const change = changes[index];
+    if (change?.status !== "preview") continue;
+    pendingSet.add(index);
+    let missing = 0;
+    for (const req of change.requires) {
+      if (!applied.has(req)) {
+        missing++;
+        const list = waiters.get(req);
+        if (list) list.push(index);
+        else waiters.set(req, [index]);
       }
-      break;
     }
-    const [index] = pending.splice(ready, 1);
+    unmet[index] = missing;
+    if (missing === 0) readyQueue.push(index);
+  }
+  while (readyQueue.length && !signal?.aborted) {
+    // Preserve deterministic earliest-index order matching the original `pending.findIndex`.
+    let bestPos = 0;
+    for (let i = 1; i < readyQueue.length; i++) {
+      if ((readyQueue[i] as number) < (readyQueue[bestPos] as number)) bestPos = i;
+    }
+    const index = readyQueue.splice(bestPos, 1)[0];
     if (index === undefined) break;
+    pendingSet.delete(index);
     const change = changes[index];
     if (!change) continue;
     const { path, from, before, text } = change;
@@ -232,9 +248,22 @@ export async function writeFolderBatch(
       changes[index] = written
         ? { ...change, status: "applied", result: undefined, current: undefined }
         : { ...change, result: "conflict" };
-      if (written) applied.add(path);
+      if (written) {
+        applied.add(path);
+        for (const waiter of waiters.get(path) ?? []) {
+          if (pendingSet.has(waiter) && --(unmet[waiter] as number) === 0) {
+            readyQueue.push(waiter);
+          }
+        }
+      }
     } catch {
       changes[index] = { ...change, result: "failed" };
+    }
+  }
+  if (!signal?.aborted) {
+    for (const index of pendingSet) {
+      const change = changes[index];
+      if (change) changes[index] = { ...change, result: "deferred" };
     }
   }
   return changes;
@@ -257,33 +286,56 @@ export async function revertFolderBatch(
   checkpoint?: FolderCheckpoint,
 ): Promise<FolderChange[]> {
   const changes = [...proposals];
-  const pending = changes.flatMap(({ status }, index) =>
-    status === "applied" && (position === undefined || index === position) ? [index] : [],
-  );
-  const isRequired = (path: string) =>
-    changes.some(
-      ({ status, requires }) =>
-        (status === "applied" || status === "kept") && requires.includes(path),
-    );
-  while (pending.length) {
-    const ready = pending.findIndex((index) => {
-      const change = changes[index];
-      return change && !isRequired(change.path);
-    });
-    if (ready === -1) {
-      for (const index of pending) {
-        const change = changes[index];
-        if (change) changes[index] = { ...change, undoResult: "deferred" };
-      }
-      break;
-    }
-    const [index] = pending.splice(ready, 1);
-    if (index === undefined) break;
+  // O(C + E) reverse dependency ref-count: how many applied/kept changes still require `path`.
+  const dependentsCount = new Map<string, number>();
+  const indexByPath = new Map<string, number>();
+  const pendingSet = new Set<number>();
+  for (let index = 0; index < changes.length; index++) {
     const change = changes[index];
-    if (change)
-      changes[index] = await revertFolderChange(platform, store, root, change, (edit) =>
-        checkpoint?.(changes, { ...edit, index }),
-      );
+    if (!change) continue;
+    if (change.status === "applied" || change.status === "kept") {
+      for (const req of change.requires) {
+        dependentsCount.set(req, (dependentsCount.get(req) ?? 0) + 1);
+      }
+    }
+    if (change.status === "applied" && (position === undefined || index === position)) {
+      pendingSet.add(index);
+      indexByPath.set(change.path, index);
+    }
+  }
+  const readyQueue: number[] = [];
+  for (const index of pendingSet) {
+    const change = changes[index];
+    if (change && (dependentsCount.get(change.path) ?? 0) === 0) readyQueue.push(index);
+  }
+  while (readyQueue.length) {
+    let bestPos = 0;
+    for (let i = 1; i < readyQueue.length; i++) {
+      if ((readyQueue[i] as number) < (readyQueue[bestPos] as number)) bestPos = i;
+    }
+    const index = readyQueue.splice(bestPos, 1)[0];
+    if (index === undefined) break;
+    pendingSet.delete(index);
+    const change = changes[index];
+    if (!change) continue;
+    const next = await revertFolderChange(platform, store, root, change, (edit) =>
+      checkpoint?.(changes, { ...edit, index }),
+    );
+    changes[index] = next;
+    if (next.status === "reverted") {
+      for (const req of change.requires) {
+        const remaining = (dependentsCount.get(req) ?? 1) - 1;
+        dependentsCount.set(req, remaining);
+        const waiter = indexByPath.get(req);
+        if (remaining === 0 && waiter !== undefined && pendingSet.has(waiter)) {
+          readyQueue.push(waiter);
+        }
+      }
+    }
+  }
+  for (const index of pendingSet) {
+    const change = changes[index];
+    if (change) changes[index] = { ...change, undoResult: "deferred" };
   }
   return changes;
 }

@@ -1,6 +1,7 @@
 import { type MintEditor, SharedDocument } from "@mint/editor";
 import { matchingHeadings } from "@mint/markdown";
 import { type FolderReference, locateCitation } from "../backlinks/references.ts";
+import { reasonOf } from "../errors.ts";
 import { isWithin, rebasePath } from "../paths.ts";
 import type { FolderDocumentEdit, Platform } from "../platform/platform.ts";
 
@@ -50,19 +51,40 @@ export interface LineRange {
 /** A folder text hit can move while the open draft is edited. Prefer its reported line,
  * then accept a unique occurrence of the same line in the draft. */
 function startOfMatch(text: string, range: LineRange): number | null {
+  const markdown = range.lineEndings === "markdown";
+  const expected = range.text;
+  const len = text.length;
   let start = 0;
+  let lineNumber = 1;
   let matches = 0;
   let candidate = 0;
-  const lines = range.lineEndings === "markdown" ? text.replace(/\r(?!\n)/g, "\n") : text;
-  for (const [index, line] of lines.split("\n").entries()) {
-    if (range.text === undefined || line.replace(/\r+$/, "") === range.text) {
-      if (index + 1 === range.line) return start;
+  for (;;) {
+    let end = text.indexOf("\n", start);
+    if (markdown) {
+      const cr = text.indexOf("\r", start);
+      if (cr !== -1 && (end === -1 || cr < end) && text.charCodeAt(cr + 1) !== 10) {
+        end = cr;
+      }
+    }
+    const lineEnd = end === -1 ? len : end;
+    let matched = expected === undefined;
+    if (expected !== undefined) {
+      let trimmedEnd = lineEnd;
+      while (trimmedEnd > start && text.charCodeAt(trimmedEnd - 1) === 13) trimmedEnd--;
+      if (trimmedEnd - start === expected.length) {
+        matched = expected.length === 0 || text.slice(start, trimmedEnd) === expected;
+      }
+    }
+    if (matched) {
+      if (lineNumber === range.line) return start;
       candidate = start;
       matches++;
     }
-    start += line.length + 1;
+    if (end === -1) break;
+    start = end + 1;
+    lineNumber++;
   }
-  return matches === 1 || range.text === undefined ? candidate : null;
+  return matches === 1 || expected === undefined ? candidate : null;
 }
 
 export type DocumentLocation =
@@ -720,7 +742,9 @@ export function createTabStore({ platform, askUnsaved, askSavePath }: TabStoreOp
           state.selected[tab.pane === "primary" ? "reference" : "primary"];
       }
       editors.delete(id);
-      if (lastView) {
+      // Re-check after async unsaved prompt/save in case a split view was opened meanwhile.
+      const stillOpen = tabs.some((t) => t.documentId === tab.documentId);
+      if (!stillOpen) {
         versions.delete(tab.documentId);
         cleanVersions.delete(tab.documentId);
         diskTexts.delete(tab.documentId);
@@ -870,8 +894,4 @@ export function createTabStore({ platform, askUnsaved, askSavePath }: TabStoreOp
     },
   };
   return store;
-}
-
-function reasonOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

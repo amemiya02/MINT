@@ -2,10 +2,10 @@ import { syntaxTree } from "@codemirror/language";
 import { type EditorState, type Extension, Facet } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import type { SyntaxNode, Tree } from "@lezer/common";
-import { parser } from "@lezer/markdown";
+import { type MarkdownParser, parser } from "@lezer/markdown";
 import { defaultDialect } from "@mint/markdown";
 import { dialectParserExtensions, type EditorDialect } from "./dialect.ts";
-import { parseFileText } from "./file-text.ts";
+import { findAncestor, safeDecode, unwrapDestination } from "./live-preview/helpers.ts";
 import { linkClass, urlOwners } from "./live-preview/inline-spans.ts";
 
 /** Where a link the user activated points. */
@@ -28,18 +28,21 @@ export type DocumentLink = Extract<LinkTarget, { kind: "document" }>;
 
 /** The link target at `pos`, if `pos` is inside a link MINT can open. */
 export function linkAt(state: EditorState, pos: number): LinkTarget | null {
-  const tree = syntaxTree(state);
-  for (const side of [1, -1] as const) {
-    for (let node: SyntaxNode | null = tree.resolveInner(pos, side); node; node = node.parent) {
-      if (node.name === "Wikilink") {
-        const target = node.getChild("WikilinkTarget");
-        return target ? wikilinkTarget(state.sliceDoc(target.from, target.to)) : null;
-      }
-      const href = hrefOf(state, node);
-      if (href !== undefined) return href === null ? null : classify(href);
+  let found: LinkTarget | null | undefined;
+  findAncestor(state, pos, (node) => {
+    if (node.name === "Wikilink") {
+      const target = node.getChild("WikilinkTarget");
+      found = target ? wikilinkTarget(state.sliceDoc(target.from, target.to)) : null;
+      return true;
     }
-  }
-  return null;
+    const href = hrefOf(state, node);
+    if (href !== undefined) {
+      found = href === null ? null : classify(href);
+      return true;
+    }
+    return null;
+  });
+  return found ?? null;
 }
 
 /** The raw destination of a link node; `undefined` if `node` is not a link. */
@@ -111,6 +114,25 @@ function destinationOf(node: SyntaxNode, slice: Slice, lookup: () => Map<string,
   return lookup().get(normalizeLabel(name));
 }
 
+const parserCache = new Map<number, MarkdownParser>();
+export function cachedMarkdownParser(dialect: EditorDialect): MarkdownParser {
+  const key =
+    (dialect.gfm ? 1 : 0) |
+    (dialect.math ? 2 : 0) |
+    (dialect.frontMatter ? 4 : 0) |
+    (dialect.wikilinks ? 8 : 0) |
+    (dialect.extended.toc ? 16 : 0) |
+    (dialect.extended.highlight ? 32 : 0) |
+    (dialect.extended.superscript ? 64 : 0) |
+    (dialect.extended.subscript ? 128 : 0);
+  let cached = parserCache.get(key);
+  if (!cached) {
+    cached = parser.configure(dialectParserExtensions(dialect));
+    parserCache.set(key, cached);
+  }
+  return cached;
+}
+
 /** Offsets address the original source, including its BOM and line endings. A
  * reference-style occurrence's destination range belongs to its definition. */
 export interface DocumentReference {
@@ -124,20 +146,69 @@ export interface DocumentReference {
   readonly context: string;
 }
 
+interface LineIndex {
+  readonly normStarts: readonly number[];
+  readonly origStarts: readonly number[];
+}
+
+function buildLineIndex(source: string, bom: number): LineIndex {
+  const normStarts = [0];
+  const origStarts = [bom];
+  let normPos = 0;
+  for (let i = bom; i < source.length; i++) {
+    const ch = source.charCodeAt(i);
+    if (ch === 13 /* \r */) {
+      if (source.charCodeAt(i + 1) === 10 /* \n */) i++;
+      normPos++;
+      normStarts.push(normPos);
+      origStarts.push(i + 1);
+    } else if (ch === 10 /* \n */) {
+      normPos++;
+      normStarts.push(normPos);
+      origStarts.push(i + 1);
+    } else {
+      normPos++;
+    }
+  }
+  return { normStarts, origStarts };
+}
+
+function lineIndexAt(starts: readonly number[], pos: number): number {
+  let lo = 0;
+  let hi = starts.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >>> 1;
+    if ((starts[mid] as number) <= pos) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
+}
+
 export function documentReferences(
   source: string,
   dialect: EditorDialect = defaultDialect,
 ): DocumentReference[] {
-  const { doc } = parseFileText(source);
-  const text = doc.toString();
-  const tree = parser.configure(dialectParserExtensions(dialect)).parse(text);
+  if (!source.includes("[")) return [];
+  const bom = source.startsWith("\uFEFF") ? 1 : 0;
+  const hasCr = source.includes("\r");
+  const text =
+    bom === 0 && !hasCr ? source : (bom ? source.slice(1) : source).replace(/\r\n|\r/g, "\n");
+  const tree = cachedMarkdownParser(dialect).parse(text);
   const slice = (from: number, to: number) => text.slice(from, to);
-  const urls = definitions(tree, slice);
-  const starts = [source.startsWith("\uFEFF") ? 1 : 0];
-  for (const br of source.matchAll(/\r\n|\n|\r/g)) starts.push(br.index + br[0].length);
+  let urls: Map<string, SyntaxNode> | undefined;
+  const getUrls = () => {
+    urls ??= definitions(tree, slice);
+    return urls;
+  };
+  let lines: LineIndex | undefined;
+  const ensureLines = () => {
+    lines ??= buildLineIndex(source, bom);
+    return lines;
+  };
   const offset = (pos: number) => {
-    const line = doc.lineAt(pos);
-    return (starts[line.number - 1] ?? 0) + pos - line.from;
+    const idx = ensureLines();
+    const li = lineIndexAt(idx.normStarts, pos);
+    return (idx.origStarts[li] as number) + (pos - (idx.normStarts[li] as number));
   };
   const references: DocumentReference[] = [];
   tree.iterate({
@@ -146,21 +217,25 @@ export function documentReferences(
       const wiki = ref.name === "Wikilink";
       const url = wiki
         ? ref.node.getChild("WikilinkTarget")
-        : destinationOf(ref.node, slice, () => urls);
+        : destinationOf(ref.node, slice, getUrls);
       if (!url) return;
       const destination = slice(url.from, url.to);
       const target = wiki ? wikilinkTarget(destination) : classify(destination);
       if (target?.kind !== "document") return;
-      const line = doc.lineAt(ref.from);
+      const idx = ensureLines();
+      const li = lineIndexAt(idx.normStarts, ref.from);
+      const lineStart = idx.normStarts[li] as number;
+      const nextStart =
+        li + 1 < idx.normStarts.length ? (idx.normStarts[li + 1] as number) - 1 : text.length;
       references.push({
         from: offset(ref.from),
         to: offset(ref.to),
         destinationFrom: offset(url.from),
         destinationTo: offset(url.to),
         target,
-        line: line.number,
-        column: ref.from - line.from + 1,
-        context: line.text,
+        line: li + 1,
+        column: ref.from - lineStart + 1,
+        context: text.slice(lineStart, nextStart),
       });
     },
   });
@@ -169,24 +244,20 @@ export function documentReferences(
 
 /** The target of a link destination as written (`<...>` allowed), or `null` if MINT cannot open it. */
 export function classify(rawHref: string): LinkTarget | null {
-  const href = rawHref.startsWith("<") && rawHref.endsWith(">") ? rawHref.slice(1, -1) : rawHref;
+  const unwrapped = unwrapDestination(rawHref);
+  // CommonMark backslash-escapes ASCII punctuation in link destinations; preserve Windows drive paths.
+  const href = /^[a-z]:\\/i.test(unwrapped)
+    ? unwrapped
+    : unwrapped.replace(/\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~])/g, "$1");
   // A scheme has at least two characters, so `C:\notes\a.md` is a path.
   if (/^[a-z][a-z0-9+.-]+:/i.test(href)) return { kind: "external", url: href };
-  const path = decode(href.replace(/[?#].*$/s, ""));
+  const path = safeDecode(href.replace(/[?#].*$/s, ""));
   const hash = href.indexOf("#");
-  const fragment = hash < 0 ? "" : decode(href.slice(hash + 1));
+  const fragment = hash < 0 ? "" : safeDecode(href.slice(hash + 1));
   if (/\.(md|markdown)$/i.test(path) || (href.startsWith("#") && fragment)) {
     return fragment ? { kind: "document", path, fragment } : { kind: "document", path };
   }
   return null;
-}
-
-function decode(path: string): string {
-  try {
-    return decodeURIComponent(path);
-  } catch {
-    return path;
-  }
 }
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
@@ -214,17 +285,20 @@ export function linkOpening(
         if (!(event.target instanceof Element) || !view.contentDOM.contains(event.target))
           return false;
         const label = event.target.closest(`.${linkClass}`);
-        if (event.button === 0 && event.altKey && preview) {
-          // Source mode has no label decoration; resolve the Markdown under the pointer.
-          const pos = label
+        const resolvePos = () =>
+          label
             ? view.posAtDOM(label, 0)
             : view.posAtCoords({ x: event.clientX, y: event.clientY });
+        if (event.button === 0 && event.altKey && preview) {
+          // Source mode has no label decoration; resolve the Markdown under the pointer.
+          const pos = resolvePos();
           const link = pos === null ? null : linkAt(view.state, pos);
           if (link?.kind !== "document") return false;
           preview(link);
         } else {
-          if (!label || !open || !isOpenLinkClick(event)) return false;
-          const link = linkAt(view.state, view.posAtDOM(label, 0));
+          if (!open || !isOpenLinkClick(event)) return false;
+          const pos = resolvePos();
+          const link = pos === null ? null : linkAt(view.state, pos);
           if (!link) return false;
           open(link);
         }

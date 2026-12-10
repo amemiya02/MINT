@@ -11,6 +11,7 @@ import {
   mcpEndpoint,
   sameJson,
 } from "./mcp.ts";
+import { usePendingDecision } from "./usePendingDecision.ts";
 import type { WritingReply, WritingSender } from "./writing-sender.ts";
 import type { WritingToolRecord } from "./writing-tasks.ts";
 
@@ -68,17 +69,14 @@ function streamWritingProgress(onDelta: (delta: string) => void) {
 }
 
 export function useWritingToolApproval() {
-  const [pending, setPending] = useState<PendingTool | null>(null);
+  const gate = usePendingDecision<PendingTool, boolean>(false);
   const [outcome, setOutcome] = useState<WritingToolRecord | null>(null);
   const recorded = useRef<WritingToolRecord | undefined>(undefined);
-  const decision = useRef<((allow: boolean) => void) | null>(null);
 
   return {
-    pending,
+    pending: gate.pending,
     outcome,
-    decide(allow: boolean) {
-      decision.current?.(allow);
-    },
+    decide: gate.decide,
     resetOutcome() {
       recorded.current = undefined;
       setOutcome(null);
@@ -137,18 +135,11 @@ export function useWritingToolApproval() {
         } else {
           const allowed =
             exact ||
-            (await new Promise<boolean>((resolve) => {
-              const onAbort = () => decision.current?.(false);
-              decision.current = (allow) => {
-                decision.current = null;
-                signal?.removeEventListener("abort", onAbort);
-                setPending(null);
-                resolve(allow);
-              };
-              signal?.addEventListener("abort", onAbort, { once: true });
-              setPending({ ...plan, id: crypto.randomUUID(), name: tool.name, args, recipient });
-              onApproval();
-            }));
+            (await gate.ask(
+              { ...plan, id: crypto.randomUUID(), name: tool.name, args, recipient },
+              signal,
+              onApproval,
+            ));
           signal?.throwIfAborted();
           if (!exact) onResume();
           if (allowed) {

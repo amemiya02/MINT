@@ -574,7 +574,7 @@ async fn match_search_labels(
 #[derive(Default)]
 struct Searches {
     next_id: AtomicU32,
-    running: Mutex<HashMap<u32, Arc<AtomicBool>>>,
+    running: Arc<Mutex<HashMap<u32, Arc<AtomicBool>>>>,
 }
 
 /// What a running search sends on its channel: each file with matches, then `done`.
@@ -601,8 +601,8 @@ async fn search_folder(
     let compiled = search::Search::new(&query)?;
     let id = searches.next_id.fetch_add(1, Ordering::Relaxed);
     let cancelled = Arc::new(AtomicBool::new(false));
-    searches
-        .running
+    let running = searches.running.clone();
+    running
         .lock()
         .map_err(|e| e.to_string())?
         .insert(id, cancelled.clone());
@@ -612,6 +612,9 @@ async fn search_folder(
                 cancelled.store(true, Ordering::Relaxed);
             }
         });
+        if let Ok(mut map) = running.lock() {
+            map.remove(&id);
+        }
         let _ = on_event.send(SearchEvent::Done(summary));
     });
     Ok(id)

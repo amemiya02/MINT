@@ -16,6 +16,7 @@ import { relaunch } from "@tauri-apps/plugin-process";
 import { check } from "@tauri-apps/plugin-updater";
 import { createModelSender, type ModelResponseEvent } from "../ai/model.ts";
 import type { WritingReply } from "../ai/writing-sender.ts";
+import { isMac } from "../keys.ts";
 import { type PrintJob, printEvents } from "../print/protocol.ts";
 import { pickBrowserFile } from "./pick-file.ts";
 import type {
@@ -66,35 +67,66 @@ function writingCancellation(signal?: AbortSignal) {
   };
 }
 
-const sendTauriModelMessage = createModelSender(async (request, receive, signal) => {
+async function runWritingChannel<E extends { kind: string }, R>(
+  signal: AbortSignal | undefined,
+  onMessage: (event: Exclude<E, { kind: "started" }>, finish: (result: R) => void) => void,
+  start: (onEvent: Channel<E>, requestId: string | undefined) => Promise<void>,
+): Promise<R> {
   if (signal?.aborted) throw "stopped";
   const cancellation = writingCancellation(signal);
-  let finish: (error: number | string | null) => void = () => {};
-  const completed = new Promise<number | string | null>((resolve) => {
+  let finish: (result: R) => void = () => {};
+  const completed = new Promise<R>((resolve) => {
     finish = resolve;
   });
-  const onEvent = new Channel<NativeModelEvent>((event) => {
-    if (event.kind === "started") {
-      cancellation.started();
-      return;
-    }
-    receive(event.kind === "data" ? { ...event, bytes: Uint8Array.from(event.bytes) } : event);
-    if (event.kind === "done") finish(event.error);
+  const onEvent = new Channel<E>((event) => {
+    if (event.kind === "started") cancellation.started();
+    else onMessage(event as Exclude<E, { kind: "started" }>, finish);
   });
   try {
-    const { requestId } = cancellation;
-    if ("connectionId" in request) {
-      await invoke<void>("send_connected_model_request", { ...request, onEvent, requestId });
-    } else {
-      await invoke<void>("send_model_request", { request, onEvent, requestId });
-    }
+    await start(onEvent, cancellation.requestId);
     // The invoke result can arrive before the ordered channel's last chunk.
-    const error = await completed;
-    if (error !== null) throw error;
+    return await completed;
   } finally {
     cancellation.dispose();
     onEvent.onmessage = () => {};
   }
+}
+
+async function watchChannel<T>(
+  command: "watch_file" | "watch_folder",
+  path: string,
+  onMessage: (payload: T) => void,
+): Promise<() => void> {
+  const channel = new Channel<T>();
+  channel.onmessage = onMessage;
+  const id = await invoke<number>(command, { path, onChange: channel });
+  return () => void invoke<void>("unwatch_folder", { id });
+}
+
+async function openWebviewWindow(
+  label: string,
+  options: ConstructorParameters<typeof WebviewWindow>[1],
+): Promise<void> {
+  const window = new WebviewWindow(label, options);
+  await new Promise<void>((resolve, reject) => {
+    void window.once("tauri://created", () => resolve());
+    void window.once("tauri://error", (e) => reject(new Error(String(e.payload))));
+  });
+}
+
+const sendTauriModelMessage = createModelSender(async (request, receive, signal) => {
+  const error = await runWritingChannel<NativeModelEvent, number | string | null>(
+    signal,
+    (event, finish) => {
+      receive(event.kind === "data" ? { ...event, bytes: Uint8Array.from(event.bytes) } : event);
+      if (event.kind === "done") finish(event.error);
+    },
+    (onEvent, requestId) =>
+      "connectionId" in request
+        ? invoke<void>("send_connected_model_request", { ...request, onEvent, requestId })
+        : invoke<void>("send_model_request", { request, onEvent, requestId }),
+  );
+  if (error !== null) throw error;
 });
 
 /** Platform implementation for the desktop app: Tauri IPC to the Rust backend. */
@@ -122,34 +154,24 @@ export function createTauriPlatform(): Platform {
       async send({ path, revision }, access, request, options) {
         const args = { path, revision, access, request, taskId: options?.taskId };
         if (!options?.signal && !options?.onDelta) return invoke("send_external_agent", args);
-        if (options.signal?.aborted) throw "stopped";
-        const cancellation = writingCancellation(options.signal);
         type AgentEvent =
           | { kind: "started" }
           | { kind: "text"; text: string }
           | { kind: "done"; reply: WritingReply | null; error: string | null };
-        let finish: (result: Extract<AgentEvent, { kind: "done" }>) => void = () => {};
-        const completed = new Promise<Extract<AgentEvent, { kind: "done" }>>((resolve) => {
-          finish = resolve;
-        });
-        const onEvent = new Channel<AgentEvent>((event) => {
-          if (event.kind === "started") cancellation.started();
-          else if (event.kind === "done") finish(event);
-          else if (!options.signal?.aborted) options.onDelta?.(event.text);
-        });
-        try {
-          await invoke("send_external_agent", {
-            ...args,
-            onEvent,
-            requestId: cancellation.requestId,
-          });
-          const { error, reply } = await completed;
-          if (error || !reply) throw error ?? "agentFailed";
-          return reply;
-        } finally {
-          cancellation.dispose();
-          onEvent.onmessage = () => {};
-        }
+        const { error, reply } = await runWritingChannel<
+          AgentEvent,
+          Extract<AgentEvent, { kind: "done" }>
+        >(
+          options.signal,
+          (event, finish) => {
+            if (event.kind === "done") finish(event);
+            else if (event.kind === "text" && !options.signal?.aborted)
+              options.onDelta?.(event.text);
+          },
+          (onEvent, requestId) => invoke("send_external_agent", { ...args, onEvent, requestId }),
+        );
+        if (error || !reply) throw error ?? "agentFailed";
+        return reply;
       },
     },
     sendMcpRequest: (request, signal) => {
@@ -172,12 +194,7 @@ export function createTauriPlatform(): Platform {
     readVersion: (path, id) => invoke<string>("read_version", { path, id }),
     readAnnotations: (path) => invoke("read_annotations", { path }),
     updateAnnotations: (path, changes) => invoke<void>("update_annotations", { path, changes }),
-    async watchFile(path, onChange) {
-      const channel = new Channel<null>();
-      channel.onmessage = () => onChange();
-      const id = await invoke<number>("watch_file", { path, onChange: channel });
-      return () => void invoke<void>("unwatch_folder", { id });
-    },
+    watchFile: (path, onChange) => watchChannel<null>("watch_file", path, () => onChange()),
     pickFile: pickBrowserFile,
     // A document dialog grants the directory of the file the user chooses.
     showOpenDialog: ({ title, filters }) =>
@@ -198,16 +215,12 @@ export function createTauriPlatform(): Platform {
         stop();
         deliver(emitTo(label, printEvents.document, job));
       });
-      const window = new WebviewWindow(label, {
-        url: "/print.html",
-        title,
-        width: 860,
-        height: 900,
-      });
       try {
-        await new Promise<void>((resolve, reject) => {
-          void window.once("tauri://created", () => resolve());
-          void window.once("tauri://error", (e) => reject(new Error(String(e.payload))));
+        await openWebviewWindow(label, {
+          url: "/print.html",
+          title,
+          width: 860,
+          height: 900,
         });
       } catch (e) {
         stop();
@@ -253,12 +266,7 @@ export function createTauriPlatform(): Platform {
     applyFolderDocumentEdit: (root, edit) => invoke<void>("apply_document_edit", { ...edit, root }),
     rename: (from, to) => invoke<void>("rename_path", { from, to }),
     moveToTrash: (path) => invoke<void>("move_to_trash", { path }),
-    async watchFolder(path, onChange) {
-      const channel = new Channel<string[]>();
-      channel.onmessage = onChange;
-      const id = await invoke<number>("watch_folder", { path, onChange: channel });
-      return () => void invoke<void>("unwatch_folder", { id });
-    },
+    watchFolder: (path, onChange) => watchChannel<string[]>("watch_folder", path, onChange),
     readAppData: (name) => invoke<string | null>("read_app_data", { name }),
     writeAppData: (name, text) => invoke<void>("write_app_data", { name, text }),
     compareAndWriteAppData: (name, expected, text) =>
@@ -297,8 +305,8 @@ export function createTauriPlatform(): Platform {
         await windowMenu.setAsWindowMenu(getCurrentWindow());
       }
     },
-    async openWindow() {
-      const window = new WebviewWindow(`window-${crypto.randomUUID()}`, {
+    openWindow: () =>
+      openWebviewWindow(`window-${crypto.randomUUID()}`, {
         url: "/",
         title: "MINT",
         width: 1000,
@@ -307,12 +315,7 @@ export function createTauriPlatform(): Platform {
         minHeight: 320,
         // Let files dropped on the window reach the page (image drops into the editor).
         dragDropEnabled: false,
-      });
-      await new Promise<void>((resolve, reject) => {
-        void window.once("tauri://created", () => resolve());
-        void window.once("tauri://error", (e) => reject(new Error(String(e.payload))));
-      });
-    },
+      }),
     closeWindow: () => getCurrentWindow().close(),
     onCloseRequested(handler) {
       // Tauri destroys the window after the listener unless it calls preventDefault().
@@ -362,7 +365,6 @@ export function createTauriPlatform(): Platform {
   };
 }
 
-const isMac = /Mac/.test(navigator.userAgent);
 let windowMenu: Menu | null = null;
 let followingFocus = false;
 

@@ -42,9 +42,11 @@ export const codeTokens: readonly CodeToken[] = [
   },
 ];
 
+let cachedCodeTokenCss: string | undefined;
+
 /** The token styles as a stylesheet. */
 export function codeTokenCss(): string {
-  return codeTokens
+  cachedCodeTokenCss ??= codeTokens
     .map(({ className, style }) => {
       const declarations = Object.entries(style)
         .map(
@@ -55,4 +57,5 @@ export function codeTokenCss(): string {
       return `.${className} { ${declarations} }`;
     })
     .join("\n");
+  return cachedCodeTokenCss;
 }

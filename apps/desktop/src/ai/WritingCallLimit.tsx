@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useT } from "../i18n/index.ts";
 import { Icon } from "../ui/Icon.tsx";
 import { materialBytes } from "./MaterialCapacity.tsx";
+import { usePendingDecision } from "./usePendingDecision.ts";
 import type { WritingRequest } from "./writing-sender.ts";
 
 export const largeWritingSelection = 8_192;
@@ -129,9 +130,9 @@ export function WritingRetryEstimate({ usage }: { readonly usage: WritingCallUsa
 }
 
 export function useWritingCallBudget() {
-  const [paused, setPaused] = useState<CallPause | null>(null);
+  const gate = usePendingDecision<CallPause, boolean>(false);
   return {
-    paused,
+    paused: gate.pending,
     start(
       limit: number | undefined,
       signal: AbortSignal | undefined,
@@ -142,17 +143,11 @@ export function useWritingCallBudget() {
       return async (recipient: string, completed: string) => {
         signal?.throwIfAborted();
         if (limit !== undefined && calls >= limit) {
-          const allowed = await new Promise<boolean>((resolve) => {
-            const decide = (allow: boolean) => {
-              signal?.removeEventListener("abort", abort);
-              resolve(allow);
-            };
-            const abort = () => decide(false);
-            signal?.addEventListener("abort", abort, { once: true });
-            setPaused({ recipient, calls, completed, decide });
-            onPause?.(completed);
-          });
-          setPaused(null);
+          const allowed = await gate.ask(
+            { recipient, calls, completed, decide: gate.decide },
+            signal,
+            () => onPause?.(completed),
+          );
           signal?.throwIfAborted();
           if (!allowed) throw "callLimit";
           limit++;

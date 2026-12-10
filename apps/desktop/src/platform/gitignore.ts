@@ -56,10 +56,22 @@ function depth(dir: string): number {
   return dir === "" ? 0 : dir.split("/").length;
 }
 
+function trimTrailingSpaces(raw: string): string {
+  let end = raw.length;
+  while (end > 0 && (raw.charCodeAt(end - 1) === 32 || raw.charCodeAt(end - 1) === 9)) {
+    // A space preceded by an odd number of backslashes is escaped and kept.
+    let slashes = 0;
+    while (end - 1 - slashes > 0 && raw.charCodeAt(end - 2 - slashes) === 92) slashes++;
+    if ((slashes & 1) === 1) break;
+    end--;
+  }
+  return raw.slice(0, end);
+}
+
 function parse({ dir, text }: IgnoreFile): Rule[] {
   const rules: Rule[] = [];
   for (const raw of text.split(/\r?\n/)) {
-    let pattern = raw.replace(/(?<!\\)\s+$/, "");
+    let pattern = trimTrailingSpaces(raw);
     if (pattern === "" || pattern.startsWith("#")) continue;
     const negate = pattern.startsWith("!");
     if (negate) pattern = pattern.slice(1);
@@ -91,6 +103,20 @@ function globToRegex(glob: string): string {
       out += "[^/]*";
     } else if (c === "?") {
       out += "[^/]";
+    } else if (c === "[") {
+      const close = findClosingBracket(glob, i + 1);
+      if (close > i + 1) {
+        let content = glob.slice(i + 1, close);
+        const negated = content.startsWith("!") || content.startsWith("^");
+        if (negated) content = content.slice(1);
+        // Never allow character classes to match `/`.
+        out += negated
+          ? `(?!/)[${"^"}${content.replaceAll("/", "")}]`
+          : `[${content.replaceAll("/", "")}]`;
+        i = close;
+      } else {
+        out += escapeChar(c);
+      }
     } else if (c === "\\" && i + 1 < glob.length) {
       i++;
       out += escapeChar(glob.charAt(i));
@@ -99,6 +125,17 @@ function globToRegex(glob: string): string {
     }
   }
   return out;
+}
+
+function findClosingBracket(glob: string, from: number): number {
+  let i = from;
+  if (glob.charAt(i) === "!" || glob.charAt(i) === "^") i++;
+  if (glob.charAt(i) === "]") i++;
+  for (; i < glob.length; i++) {
+    if (glob.charAt(i) === "\\") i++;
+    else if (glob.charAt(i) === "]") return i;
+  }
+  return -1;
 }
 
 function escapeChar(c: string): string {

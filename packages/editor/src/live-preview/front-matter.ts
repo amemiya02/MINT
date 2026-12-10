@@ -1,6 +1,7 @@
-import { EditorSelection, type EditorState, type Extension, StateField } from "@codemirror/state";
+import { type EditorState, type Extension, StateField } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
+import { revealOnClick } from "./helpers.ts";
 import { type PreviewContext, type PreviewRenderer, previewRenderer } from "./preview.ts";
 
 /** Top-level YAML keys of the front matter, in order: the summary of a folded block. */
@@ -27,12 +28,6 @@ function foldPosition(state: EditorState, node: SyntaxNode): number | undefined 
   return closing.number < state.doc.lines ? closing.to + 1 : undefined;
 }
 
-function moveSelection(view: EditorView, event: Event, anchor: number) {
-  event.preventDefault();
-  view.dispatch({ selection: EditorSelection.cursor(anchor), scrollIntoView: true });
-  view.focus();
-}
-
 /** The folded block: names its fields; pressing it unfolds the block for editing. */
 class FoldedFrontMatter extends WidgetType {
   constructor(
@@ -57,7 +52,7 @@ class FoldedFrontMatter extends WidgetType {
     const fields = block.appendChild(document.createElement("span"));
     fields.className = "cm-mint-front-matter-fields";
     fields.textContent = this.fields.join(", ");
-    block.addEventListener("mousedown", (event) => moveSelection(view, event, this.unfoldAt));
+    revealOnClick(block, view, { anchor: this.unfoldAt });
     return block;
   }
   override ignoreEvent() {
@@ -78,7 +73,7 @@ class FoldButton extends WidgetType {
     button.className = "cm-mint-front-matter-fold";
     button.title = "Fold Front Matter";
     button.textContent = "▾";
-    button.addEventListener("mousedown", (event) => moveSelection(view, event, this.foldAt));
+    revealOnClick(button, view, { anchor: this.foldAt });
     return button;
   }
   override ignoreEvent() {
@@ -139,18 +134,26 @@ export const frontMatterBlock: PreviewRenderer = {
 const frontMatterTheme = EditorView.baseTheme({
   ".cm-mint-front-matter": {
     display: "flex",
-    gap: "0.5em",
-    alignItems: "baseline",
-    padding: "2px 8px",
-    borderRadius: "4px",
+    gap: "0.6em",
+    alignItems: "center",
+    padding: "5px 10px",
+    borderRadius: "6px",
+    border: "1px solid var(--mint-line, rgba(127, 127, 127, 0.16))",
     cursor: "pointer",
     color: "var(--mint-marker, #8a9099)",
-    backgroundColor: "var(--mint-code-bg, rgba(127, 127, 127, 0.1))",
-    fontFamily: "var(--mint-font-code, monospace)",
-    fontSize: "0.9em",
+    backgroundColor: "var(--mint-surface, var(--mint-code-bg, rgba(127, 127, 127, 0.08)))",
+    fontFamily: "var(--mint-font-ui, sans-serif)",
+    fontSize: "0.82em",
+    transition: "border-color 110ms ease, background-color 110ms ease",
+    "&:hover": {
+      borderColor: "var(--mint-border, rgba(127, 127, 127, 0.3))",
+      backgroundColor: "var(--mint-hover, rgba(127, 127, 127, 0.12))",
+    },
   },
-  ".cm-mint-front-matter-label": { fontWeight: "bold" },
+  ".cm-mint-front-matter-label": { fontWeight: "600", color: "var(--mint-fg, inherit)" },
   ".cm-mint-front-matter-fields": {
+    fontFamily: "var(--mint-font-code, monospace)",
+    fontSize: "0.92em",
     overflow: "hidden",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",

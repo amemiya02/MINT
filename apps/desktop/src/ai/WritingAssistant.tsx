@@ -18,6 +18,7 @@ import { useSettings, useShortcut } from "../settings/useSettings.ts";
 import { useTabStore } from "../tabs/context.ts";
 import { Icon } from "../ui/Icon.tsx";
 import { useModalDialog } from "../window/useModalDialog.ts";
+import { ExternalAgentAccessNotice } from "./ExternalAgentPanel.tsx";
 import { FocusedWritingReview, type ReviewEntry } from "./FocusedWritingReview.tsx";
 import { FolderWritingReview } from "./FolderWritingReview.tsx";
 import {
@@ -31,9 +32,9 @@ import {
   MaterialPlanPreview,
   useMaterialCapacity,
 } from "./MaterialCapacity.tsx";
-import { MaterialRequestNotice, useMaterialRequests } from "./MaterialRequest.tsx";
+import { MaterialDisclosureList } from "./MaterialDisclosureList.tsx";
+import { useMaterialRequests } from "./MaterialRequest.tsx";
 import { useModelVision, VisionControl } from "./ModelVision.tsx";
-import { materialLabel } from "./material-display.ts";
 import { isLocalModelOffline } from "./model.ts";
 import { ProposedSelectionEdit } from "./ProposedSelectionEdit.tsx";
 import { ReplyExcerpt } from "./ReplyExcerpt.tsx";
@@ -56,17 +57,12 @@ import {
   writingSkillMaterials,
 } from "./saved-writing-skills.ts";
 import { type SelectionEdit, selectionEdits } from "./selection-edits.ts";
-import {
-  MaterialPreview,
-  materialDropHandlers,
-  TaskContextChecklist,
-  useNamedMaterials,
-} from "./TaskContext.tsx";
-import { TemporarySessionClose } from "./TemporarySessionClose.tsx";
+import { materialDropHandlers, TaskContextChecklist, useNamedMaterials } from "./TaskContext.tsx";
+import { useTemporarySessionClose } from "./useTemporarySessionClose.tsx";
+import { RetryRecipientPicker, useWritingRecipients } from "./useWritingRecipients.tsx";
 import {
   largeWritingSelection,
   useWritingCallLimit,
-  WritingCallPause,
   WritingCallPlan,
   WritingReportedUsage,
   WritingRetryEstimate,
@@ -76,11 +72,11 @@ import {
   useWritingPreferences,
   WritingPreferences,
 } from "./WritingPreferences.tsx";
+import { StopWritingButton, WritingApprovalStack } from "./WritingRunControls.tsx";
 import { useWritingSkillAction, WritingSkillPlan } from "./WritingSkillPlan.tsx";
 import { useWritingTask, WritingTaskMaterials } from "./WritingTasks.tsx";
 import {
   useWritingToolPicker,
-  WritingToolNotice,
   WritingToolOutcome,
   WritingToolPicker,
   type WritingToolPlan,
@@ -96,13 +92,13 @@ import {
 import { writingPreferenceFolder } from "./writing-preferences.ts";
 import {
   effectiveWritingRecipient,
-  loadWritingRecipients,
   type WritingRecipient,
   writingConnectionChoice,
   writingRecipientLabel,
 } from "./writing-recipients.ts";
 import { captureWritingSelection, type WritingSelection } from "./writing-selection.ts";
 import {
+  allowedMaterials,
   contextMaterials,
   hasTaskImages,
   type NamedMaterial,
@@ -466,7 +462,7 @@ export function WritingAssistant({
     >
       <div className="min-h-0 min-w-0">{children}</div>
       {!placement && active && (hasSelection || origin || hasSavedTasks) && (
-        <div className="mint-popover absolute right-4 bottom-4 z-10 flex max-w-[calc(100%-2rem)] flex-wrap items-center justify-end gap-1 border border-(--mint-line) p-1">
+        <div className="mint-popover absolute right-4 bottom-4 z-10 flex max-w-[calc(100%-2rem)] flex-wrap items-center justify-end gap-1 p-1">
           {hasSavedTasks && (
             <button type="button" className="mint-btn mint-btn-ghost" onClick={onTasks}>
               <Icon name="history" size={14} />
@@ -645,21 +641,20 @@ function Composer({
   const toolPicker = useWritingToolPicker(platform.sendMcpRequest);
   const toolApproval = materialRequests.externalTool;
   const [includeHistory, setIncludeHistory] = useState(true);
-  const [recipients, setRecipients] = useState<readonly WritingRecipient[]>([]);
+  const {
+    recipients: loadedRecipients,
+    loading,
+    loadFailed,
+  } = useWritingRecipients(platform, settingsOpen);
+  const recipients = loadedRecipients ?? [];
   const [recipientId, setRecipientId] = useState<string | null>(
     (restored?.task.pending?.alternativeTo ? undefined : restored?.task.pending?.recipientId) ??
       restored?.task.turns.findLast((turn) => !turn.alternativeTo)?.recipientId ??
       null,
   );
-  const [loading, setLoading] = useState(true);
-  const [loadFailed, setLoadFailed] = useState(false);
   const [turns, setTurns] = useState<readonly Turn[]>([]);
   const [title, setTitle] = useState(restored?.task.title ?? "");
-  const [confirmTemporaryClose, setConfirmTemporaryClose] = useState(false);
-  const [closingTemporary, setClosingTemporary] = useState(false);
-  const [temporaryCleanupFailed, setTemporaryCleanupFailed] = useState(false);
   const temporaryAgentCopy = useRef(false);
-  const finishTabClose = useRef<((allow: boolean) => void) | null>(null);
   const savedAt = useRef(restored?.task.updatedAt);
   const [ready, setReady] = useState(!restored);
   const [saveFailed, setSaveFailed] = useState(false);
@@ -1002,25 +997,6 @@ function Composer({
   }, [busy, onBusyChange, origin.id]);
 
   useEffect(() => {
-    if (!temporary && !origin.folder) return;
-    const unregister = store.registerCloseGuard(tabId, () => {
-      if (!temporary) return Promise.resolve(!writingBatch.current);
-      if (finishTabClose.current) return Promise.resolve(false);
-      store.activate(tabId);
-      setPlacement("sidebar");
-      setConfirmTemporaryClose(true);
-      return new Promise((resolve) => {
-        finishTabClose.current = resolve;
-      });
-    });
-    return () => {
-      unregister();
-      finishTabClose.current?.(false);
-      finishTabClose.current = null;
-    };
-  }, [origin.folder, setPlacement, store, tabId, temporary]);
-
-  useEffect(() => {
     if (!active || !placement) return;
     const unregister = registerTaskCheckpoint(platform.writingTasks, () => saveCheckpoint());
     const unsubscribe = origin.editor.subscribe(({ type }) => {
@@ -1056,22 +1032,6 @@ function Composer({
     });
   }, [buildingSkill, origin]);
 
-  useEffect(() => {
-    if (settingsOpen) return;
-    let current = true;
-    setLoading(true);
-    setLoadFailed(false);
-    void loadWritingRecipients(platform).then(({ available, failed }) => {
-      if (!current) return;
-      setRecipients(available);
-      setLoadFailed(failed);
-      setLoading(false);
-    });
-    return () => {
-      current = false;
-    };
-  }, [platform, settingsOpen]);
-
   const focusComposer = useEffectEvent((restored: RestoredReview | null) => {
     if (preferenceRequest) return;
     if (openingChanges.current) {
@@ -1098,39 +1058,31 @@ function Composer({
     setPlacement("sidebar");
   }
 
+  const latestTurn = turns.at(-1);
+  const tempClose = useTemporarySessionClose({
+    store,
+    tabId,
+    temporary,
+    guardWhenNonTemporary: origin.folder ? () => !writingBatch.current : undefined,
+    busy,
+    canCleanup: () => !controller.current && !checkingDisk.current,
+    onBeforeGuardOpen: () => setPlacement("sidebar"),
+    cleanup: async () => {
+      if (temporaryAgentCopy.current) await platform.writingTasks.removeTemporary(origin.id);
+    },
+    onConfirmed: onEndTemporary,
+    onReview:
+      placement !== "sidebar" && latestTurn?.suggestions?.length ? () => viewChanges() : undefined,
+  });
+
   function close() {
     if (temporary) {
-      setConfirmTemporaryClose(true);
+      tempClose.openConfirm();
       return;
     }
     persist();
     setPlacement(null);
     origin.editor.focus();
-  }
-
-  function finishTemporaryClose(confirmed: boolean) {
-    const finish = finishTabClose.current;
-    finishTabClose.current = null;
-    setConfirmTemporaryClose(false);
-    if (confirmed) {
-      onEndTemporary();
-      if (!finish) requestAnimationFrame(() => store.editor(tabId)?.focus());
-    }
-    finish?.(confirmed);
-  }
-
-  async function endTemporarySession() {
-    if (controller.current || checkingDisk.current || closingTemporary) return;
-    setClosingTemporary(true);
-    setTemporaryCleanupFailed(false);
-    try {
-      if (temporaryAgentCopy.current) await platform.writingTasks.removeTemporary(origin.id);
-      finishTemporaryClose(true);
-    } catch {
-      setTemporaryCleanupFailed(true);
-    } finally {
-      setClosingTemporary(false);
-    }
   }
 
   function openFocusedReview(returnToTab = tabId) {
@@ -1620,25 +1572,23 @@ function Composer({
     }
   }
 
+  const canSubmit =
+    canSendInstruction &&
+    preferences.available &&
+    !toolPicker.incomplete &&
+    !!recipient &&
+    !!capacity.plan &&
+    !(showCallPlan && callLimit.invalid) &&
+    !loading &&
+    !named.loading &&
+    !named.unconfirmed &&
+    !(named.hasImages && !vision?.verified) &&
+    !(scope === "folder" && (folderCopy ? !folderPaths : !searchFolder)) &&
+    !(folderBatch && (!writeTargets.length || invalidWriteTargets));
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (
-      !canSendInstruction ||
-      !preferences.available ||
-      toolPicker.incomplete ||
-      !recipient ||
-      !capacity.plan ||
-      (showCallPlan && callLimit.invalid) ||
-      busy ||
-      loading ||
-      named.loading ||
-      named.unconfirmed ||
-      (named.hasImages && !vision?.verified) ||
-      (scope === "folder" && (folderCopy ? !folderPaths : !searchFolder)) ||
-      (folderBatch && (!writeTargets.length || invalidWriteTargets)) ||
-      checkingDisk.current
-    )
-      return;
+    if (!canSubmit || !recipient || !capacity.plan || busy || checkingDisk.current) return;
     let folderDocuments: WritingRequest["folderDocuments"];
     const folderDiskBaselines = new Map<string, string>();
     if (folderCopy && folderPaths) {
@@ -1820,9 +1770,7 @@ function Composer({
     let text = "";
     let approved: NamedMaterial[] =
       task.fixedRequests?.flatMap(({ taskContext }) =>
-        (taskContext?.materialDecisions ?? []).flatMap((decision) =>
-          decision.outcome === "allowed" ? [decision.material] : [],
-        ),
+        allowedMaterials({ materialDecisions: taskContext?.materialDecisions }),
       ) ?? [];
     let status: AttemptStatus;
     let trialReply: WritingReply | undefined;
@@ -2281,23 +2229,7 @@ function Composer({
       <span className="sr-only">{closeLabel}</span>
     </button>
   );
-  const closeConfirmation = confirmTemporaryClose && (
-    <TemporarySessionClose
-      busy={busy}
-      closing={closingTemporary}
-      failed={temporaryCleanupFailed}
-      onCancel={() => finishTemporaryClose(false)}
-      onReview={
-        !sidebar && latest?.suggestions?.length
-          ? () => {
-              finishTemporaryClose(false);
-              viewChanges();
-            }
-          : undefined
-      }
-      onConfirm={() => void endTemporarySession()}
-    />
-  );
+  const closeConfirmation = tempClose.dialog;
   if (focusedReview) {
     const entries = turns
       .flatMap((turn, index) =>
@@ -2405,7 +2337,7 @@ function Composer({
     return (
       <section
         aria-label={t("writing.ask")}
-        className="mint-popover absolute right-3 bottom-3 z-10 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-1.5 border border-(--mint-line) p-1.5 ps-3 text-[13px]"
+        className="mint-popover absolute right-3 bottom-3 z-10 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-1.5 p-1.5 ps-3 text-[13px]"
       >
         <Icon name="check" className="shrink-0 text-(--mint-success-fg)" />
         <span role="status" className="me-1.5 font-medium">
@@ -2485,13 +2417,7 @@ function Composer({
             {t("writing.tasks.searchedFolder", { folder: searchFolder ?? "" })}
           </p>
         )}
-        {materials.map((material, index) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: A turn keeps its original material order, including duplicates.
-          <details key={`${index}:${material.name}`} className="mint-disclosure wrap-anywhere">
-            <summary>{materialLabel(material, t)}</summary>
-            <MaterialPreview material={material} />
-          </details>
-        ))}
+        <MaterialDisclosureList materials={materials} className="mint-disclosure wrap-anywhere" />
         {context?.materialDecisions?.map((decision) =>
           decision.outcome === "skipped" ? (
             <p key={decision.name}>{t("writing.tasks.skippedMaterial", { name: decision.name })}</p>
@@ -2748,114 +2674,108 @@ function Composer({
             <legend>{t("writing.compare.retry")}</legend>
             <p className="whitespace-pre-wrap wrap-anywhere">{turn.instruction}</p>
             {turn.preferences && <AppliedWritingPreferences preferences={turn.preferences} />}
-            <label className="mint-label grid gap-1">
-              {t("writing.task.retryConnection")}
-              <select
-                className="mint-field"
-                value={retryId}
-                onChange={(event) => setRetryId(event.target.value)}
-              >
-                <option value="">{t("writing.chooseRecipient")}</option>
-                {alternatives.map((candidate) => (
-                  <option key={candidate.id} value={candidate.id}>
-                    {labelFor(candidate)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {connection && (
-              <>
-                <WritingCallPlan
-                  recipient={labelFor(connection)}
-                  requests={baseline.requests}
-                  limit={comparisonLimit}
-                  folderFileCount={first.folderDocuments?.length}
-                  fixed
-                />
-                {renderAgentAccess(connection)}
-                <p className="mint-hint">
-                  {t(
-                    first.responseFormat === "replacement" || folderCopy
-                      ? "writing.preview"
-                      : "writing.comment",
-                  )}
-                  {" · "}
-                  {t(`writing.scope.${baseline.scope}`)}
-                </p>
-                {renderWriteTargets(first.folderWriteTargets ?? [])}
-                {first.selectedText !== undefined && (
-                  <details className="mint-disclosure mint-hint">
-                    <summary>{t("writing.scope.selection")}</summary>
-                    <pre className={`max-h-24 ps-3.5 ${quotedText}`}>{first.selectedText}</pre>
-                  </details>
-                )}
-                {baseline.requests.map(
-                  ({ taskContext, instruction, history, folderDocuments }, index) => (
-                    // biome-ignore lint/suspicious/noArrayIndexKey: The saved requests are in fixed send order.
-                    <div key={index} className="space-y-1">
-                      {baseline.requests.length > 1 && (
-                        <p className="mint-label">
-                          {t("materials.capacity.batchNumber", {
-                            number: String(index + 1),
-                            count: String(baseline.requests.length),
-                          })}
-                        </p>
-                      )}
-                      {renderSentContext(taskContext, turn.searchFolder, folderDocuments)}
-                      {instruction !== turn.instruction && (
-                        <details className="mint-disclosure mint-hint">
-                          <summary>{t("writing.compare.instructions")}</summary>
-                          <pre className={`max-h-32 ps-3.5 ${quotedText}`}>{instruction}</pre>
-                        </details>
-                      )}
-                      {renderSentHistory(history)}
-                    </div>
-                  ),
-                )}
-                {hasImages && check && <VisionControl check={check} />}
-                {hasImages && !check && (
-                  <p role="alert" className="mint-notice mint-notice-error">
-                    {t("materials.visionRequired")}
+            <RetryRecipientPicker
+              options={alternatives.map((candidate) => ({
+                id: candidate.id,
+                label: labelFor(candidate),
+              }))}
+              value={retryId}
+              onChange={setRetryId}
+              labelClassName="mint-label grid gap-1"
+              hasImages={hasImages}
+              selected={!!connection}
+              vision={check}
+            >
+              {connection && (
+                <>
+                  <WritingCallPlan
+                    recipient={labelFor(connection)}
+                    requests={baseline.requests}
+                    limit={comparisonLimit}
+                    folderFileCount={first.folderDocuments?.length}
+                    fixed
+                  />
+                  {renderAgentAccess(connection)}
+                  <p className="mint-hint">
+                    {t(
+                      first.responseFormat === "replacement" || folderCopy
+                        ? "writing.preview"
+                        : "writing.comment",
+                    )}
+                    {" · "}
+                    {t(`writing.scope.${baseline.scope}`)}
                   </p>
-                )}
-                <button
-                  type="button"
-                  className="mint-btn mint-btn-primary mint-btn-wrap min-w-0 shrink"
-                  disabled={
-                    busy ||
-                    loading ||
-                    comparisonLimit.invalid ||
-                    (hasImages && !check?.verified) ||
-                    (folderCopy && !folderPaths)
-                  }
-                  onClick={() =>
-                    void runTask(
-                      {
-                        request: first,
-                        authorInstruction: turn.instruction,
-                        folderPaths: folderCopy ? folderPaths : undefined,
-                        documentBaseline:
-                          baseline.scope === "document" && first.responseFormat === "replacement"
-                            ? first.taskContext?.currentDraft?.text
-                            : undefined,
-                        action:
-                          first.responseFormat === "replacement" || folderCopy
-                            ? "preview"
-                            : "comment",
-                        scope: baseline.scope,
-                        searchFolder: turn.searchFolder ?? null,
-                        seen: new Set(),
-                        alternativeTo: id,
-                        fixedRequests: baseline.requests,
-                        callLimit: comparisonLimit.limit,
-                      },
-                      connection,
-                    )
-                  }
-                >
-                  {t("writing.compare.send", { recipient: labelFor(connection) })}
-                </button>
-              </>
+                  {renderWriteTargets(first.folderWriteTargets ?? [])}
+                  {first.selectedText !== undefined && (
+                    <details className="mint-disclosure mint-hint">
+                      <summary>{t("writing.scope.selection")}</summary>
+                      <pre className={`max-h-24 ps-3.5 ${quotedText}`}>{first.selectedText}</pre>
+                    </details>
+                  )}
+                  {baseline.requests.map(
+                    ({ taskContext, instruction, history, folderDocuments }, index) => (
+                      // biome-ignore lint/suspicious/noArrayIndexKey: The saved requests are in fixed send order.
+                      <div key={index} className="space-y-1">
+                        {baseline.requests.length > 1 && (
+                          <p className="mint-label">
+                            {t("materials.capacity.batchNumber", {
+                              number: String(index + 1),
+                              count: String(baseline.requests.length),
+                            })}
+                          </p>
+                        )}
+                        {renderSentContext(taskContext, turn.searchFolder, folderDocuments)}
+                        {instruction !== turn.instruction && (
+                          <details className="mint-disclosure mint-hint">
+                            <summary>{t("writing.compare.instructions")}</summary>
+                            <pre className={`max-h-32 ps-3.5 ${quotedText}`}>{instruction}</pre>
+                          </details>
+                        )}
+                        {renderSentHistory(history)}
+                      </div>
+                    ),
+                  )}
+                </>
+              )}
+            </RetryRecipientPicker>
+            {connection && (
+              <button
+                type="button"
+                className="mint-btn mint-btn-primary mint-btn-wrap min-w-0 shrink"
+                disabled={
+                  busy ||
+                  loading ||
+                  comparisonLimit.invalid ||
+                  (hasImages && !check?.verified) ||
+                  (folderCopy && !folderPaths)
+                }
+                onClick={() =>
+                  void runTask(
+                    {
+                      request: first,
+                      authorInstruction: turn.instruction,
+                      folderPaths: folderCopy ? folderPaths : undefined,
+                      documentBaseline:
+                        baseline.scope === "document" && first.responseFormat === "replacement"
+                          ? first.taskContext?.currentDraft?.text
+                          : undefined,
+                      action:
+                        first.responseFormat === "replacement" || folderCopy
+                          ? "preview"
+                          : "comment",
+                      scope: baseline.scope,
+                      searchFolder: turn.searchFolder ?? null,
+                      seen: new Set(),
+                      alternativeTo: id,
+                      fixedRequests: baseline.requests,
+                      callLimit: comparisonLimit.limit,
+                    },
+                    connection,
+                  )
+                }
+              >
+                {t("writing.compare.send", { recipient: labelFor(connection) })}
+              </button>
             )}
           </fieldset>
         )}
@@ -2864,14 +2784,9 @@ function Composer({
   }
 
   function renderAgentAccess(candidate: WritingRecipient) {
-    if (candidate.kind !== "agent") return null;
-    return (
-      <p className="mint-notice mint-notice-warn text-xs">
-        {t("agent.processAccess")} {t(`agent.${candidate.access}Access`)}{" "}
-        {t(candidate.access === "taskCopy" ? "agent.taskCopyTools" : "agent.tools")}{" "}
-        {t(candidate.access === "taskCopy" ? "agent.taskCopyLogin" : "agent.usesLogin")}
-      </p>
-    );
+    return candidate.kind === "agent" ? (
+      <ExternalAgentAccessNotice access={candidate.access} compact />
+    ) : null;
   }
 
   const alternateIndex = turns.findIndex((turn) => turn.id === comparisonId);
@@ -2886,10 +2801,10 @@ function Composer({
       className={`mint-scroll z-10 flex flex-col gap-3 overflow-auto p-3 text-[13px] ${
         sidebar
           ? "min-h-0 min-w-0 border-t border-(--mint-line) bg-(--mint-bg) md:border-s md:border-t-0"
-          : "mint-popover absolute right-3 bottom-3 max-h-[70%] w-[min(36rem,calc(100%-1.5rem))] border border-(--mint-line)"
+          : "mint-popover absolute right-3 bottom-3 max-h-[70%] w-[min(36rem,calc(100%-1.5rem))]"
       }`}
       onKeyDown={(event) => {
-        if (event.key === "Escape" && !confirmTemporaryClose && !event.nativeEvent.isComposing) {
+        if (event.key === "Escape" && !tempClose.confirmOpen && !event.nativeEvent.isComposing) {
           event.stopPropagation();
           close();
         }
@@ -3060,12 +2975,7 @@ function Composer({
             <WritingReportedUsage usage={materialRequests.usage} />
           )}
       </div>
-      {busy && (
-        <button type="button" className="mint-btn self-start" onClick={stop}>
-          <Icon name="stop" size={14} />
-          {t("writing.task.stop")}
-        </button>
-      )}
+      {busy && <StopWritingButton onStop={stop} />}
       {canRetry && (
         <div className="mint-panel flex flex-wrap items-end gap-2">
           {attempt.localOffline && (
@@ -3102,59 +3012,55 @@ function Composer({
           )}
           {otherRecipients.length > 0 && (
             <>
-              <label className="mint-label grid min-w-0 gap-1">
-                {t("writing.task.retryConnection")}
-                <select
-                  className="mint-field"
-                  value={retryId}
-                  onChange={(event) => setRetryId(event.target.value)}
-                >
-                  <option value="">{t("writing.chooseRecipient")}</option>
-                  {otherRecipients.map((candidate) => (
-                    <option key={candidate.id} value={candidate.id}>
-                      {labelFor(candidate)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {attempt.task.plan && otherConnection && (
-                <MaterialPlanPreview
-                  plan={
-                    attempt.task.fixedRequests
-                      ? {
-                          ...attempt.task.plan,
-                          contexts: attempt.task.fixedRequests.map(
-                            ({ taskContext }) => taskContext,
-                          ),
-                        }
-                      : attempt.task.plan
-                  }
-                  recipient={labelFor(otherConnection)}
-                />
-              )}
-              {otherConnection && (
-                <>
-                  {renderAgentAccess(otherConnection)}
-                  {renderWriteTargets(attempt.task.request.folderWriteTargets ?? [])}
-                  {renderSentContext(undefined, undefined, attempt.task.request.folderDocuments)}
-                  {(attempt.task.fixedRequests ?? [attempt.task.request]).map((request, index) => (
-                    // biome-ignore lint/suspicious/noArrayIndexKey: Requests are in send order.
-                    <div key={index} className="basis-full">
-                      <details className="mint-disclosure mint-hint">
-                        <summary>{t("writing.compare.instructions")}</summary>
-                        <pre className={`max-h-32 ps-3.5 ${quotedText}`}>{request.instruction}</pre>
-                      </details>
-                      {renderSentHistory(request.history)}
-                    </div>
-                  ))}
-                </>
-              )}
-              {retryHasImages && otherVision && <VisionControl check={otherVision} />}
-              {retryHasImages && otherConnection && !otherVision && (
-                <p role="alert" className="mint-notice mint-notice-error basis-full">
-                  {t("materials.visionRequired")}
-                </p>
-              )}
+              <RetryRecipientPicker
+                options={otherRecipients.map((candidate) => ({
+                  id: candidate.id,
+                  label: labelFor(candidate),
+                }))}
+                value={retryId}
+                onChange={setRetryId}
+                hasImages={retryHasImages}
+                selected={!!otherConnection}
+                vision={otherVision}
+                visionAlertClassName="mint-notice mint-notice-error basis-full"
+              >
+                {attempt.task.plan && otherConnection && (
+                  <MaterialPlanPreview
+                    plan={
+                      attempt.task.fixedRequests
+                        ? {
+                            ...attempt.task.plan,
+                            contexts: attempt.task.fixedRequests.map(
+                              ({ taskContext }) => taskContext,
+                            ),
+                          }
+                        : attempt.task.plan
+                    }
+                    recipient={labelFor(otherConnection)}
+                  />
+                )}
+                {otherConnection && (
+                  <>
+                    {renderAgentAccess(otherConnection)}
+                    {renderWriteTargets(attempt.task.request.folderWriteTargets ?? [])}
+                    {renderSentContext(undefined, undefined, attempt.task.request.folderDocuments)}
+                    {(attempt.task.fixedRequests ?? [attempt.task.request]).map(
+                      (request, index) => (
+                        // biome-ignore lint/suspicious/noArrayIndexKey: Requests are in send order.
+                        <div key={index} className="basis-full">
+                          <details className="mint-disclosure mint-hint">
+                            <summary>{t("writing.compare.instructions")}</summary>
+                            <pre className={`max-h-32 ps-3.5 ${quotedText}`}>
+                              {request.instruction}
+                            </pre>
+                          </details>
+                          {renderSentHistory(request.history)}
+                        </div>
+                      ),
+                    )}
+                  </>
+                )}
+              </RetryRecipientPicker>
               <button
                 type="button"
                 className="mint-btn"
@@ -3527,20 +3433,7 @@ function Composer({
                 aria-label={submitLabel}
                 title={submitLabel}
                 className="mint-btn mint-btn-primary min-w-0 shrink"
-                disabled={
-                  !recipient ||
-                  !capacity.plan ||
-                  (showCallPlan && callLimit.invalid) ||
-                  toolPicker.incomplete ||
-                  loading ||
-                  !canSendInstruction ||
-                  !preferences.available ||
-                  named.loading ||
-                  named.unconfirmed ||
-                  (named.hasImages && !vision?.verified) ||
-                  (folderBatch && (!writeTargets.length || invalidWriteTargets)) ||
-                  (scope === "folder" && (folderCopy ? !folderPaths : !searchFolder))
-                }
+                disabled={!canSubmit}
               >
                 <Icon name="arrowUp" size={14} className="shrink-0" />
                 {t(skillDraft ? "writing.skill.trialShort" : "writing.send")}
@@ -3568,23 +3461,16 @@ function Composer({
           <WritingToolOutcome outcome={toolApproval.outcome} />
         </fieldset>
       )}
-      {pause && <WritingCallPause pause={pause} usage={materialRequests.usage} />}
-      {toolApproval.pending && (
-        <WritingToolNotice pending={toolApproval.pending} onDecision={toolApproval.decide} />
-      )}
-      {busy && <WritingToolOutcome outcome={toolApproval.outcome} />}
-      {materialRequests.pending && (
-        <MaterialRequestNotice
-          key={materialRequests.pending.id}
-          pending={materialRequests.pending}
-          platform={platform}
-          vision={visionFor(recipients.find(({ id }) => id === attempt?.recipientId))}
-          onDecision={(decision) => {
-            materialRequests.decide(decision);
-            if (active && attempt?.task.action === "direct") origin.editor.focus();
-          }}
-        />
-      )}
+      <WritingApprovalStack
+        materialRequests={materialRequests}
+        platform={platform}
+        vision={visionFor(recipients.find(({ id }) => id === attempt?.recipientId))}
+        showOutcome={busy}
+        onMaterialDecision={(decision) => {
+          materialRequests.decide(decision);
+          if (active && attempt?.task.action === "direct") origin.editor.focus();
+        }}
+      />
       {closeConfirmation}
       {original && alternate && (
         <WritingComparison

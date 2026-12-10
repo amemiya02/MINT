@@ -26,6 +26,9 @@ function parseReference(cx: InlineContext, next: number, pos: number): number {
     if (ch === CLOSE_BRACKET || ch === OPEN_BRACKET || ch <= 32) break;
   }
   if (end === pos + 2 || cx.char(end) !== CLOSE_BRACKET) return -1;
+  // `[^foo](url)` or `[^foo][ref]` is a Markdown link, not a footnote reference.
+  const following = cx.char(end + 1);
+  if (following === 40 /* ( */ || following === OPEN_BRACKET) return -1;
   return cx.addElement(
     cx.elt("FootnoteReference", pos, end + 1, [
       cx.elt("FootnoteMark", pos, pos + 2),
@@ -36,6 +39,7 @@ function parseReference(cx: InlineContext, next: number, pos: number): number {
 }
 
 function parseDefinition(cx: BlockContext, line: Line): boolean {
+  if (line.indent >= 4 || line.text.charCodeAt(line.pos) !== OPEN_BRACKET) return false;
   const match = definitionStart.exec(line.text.slice(line.pos));
   if (!match) return false;
   const from = cx.lineStart + line.pos;

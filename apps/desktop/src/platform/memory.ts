@@ -8,6 +8,8 @@ import {
 } from "../ai/model.ts";
 import { readWritingPreferences, writingPreferencesFile } from "../ai/writing-preferences.ts";
 import { hasProposedEdits, type SavedWritingTask } from "../ai/writing-tasks.ts";
+import { imageMimeType } from "../assets/image-mime.ts";
+import { isMac } from "../keys.ts";
 import { baseName, isWithin, parentPath } from "../paths.ts";
 import { createIgnoreRules } from "./gitignore.ts";
 import { type MemoryExternalAgentOptions, memoryExternalAgent } from "./memory-external-agent.ts";
@@ -210,12 +212,16 @@ export function createMemoryPlatform(options: MemoryPlatformOptions = {}): Memor
   }
 
   // Without a native menu, accelerators are handled in the page.
-  window.addEventListener("keydown", (event) => {
-    const command = commands.find((c) => c.accelerator && matchesAccelerator(event, c.accelerator));
-    if (!command) return;
-    event.preventDefault();
-    command.run();
-  });
+  if (typeof window !== "undefined") {
+    window.addEventListener("keydown", (event) => {
+      const command = commands.find(
+        (c) => c.accelerator && matchesAccelerator(event, c.accelerator),
+      );
+      if (!command) return;
+      event.preventDefault();
+      command.run();
+    });
+  }
 
   const isDirectory = (path: string): boolean =>
     directories.has(path) || filePaths().some((f) => f.startsWith(`${path}/`));
@@ -651,11 +657,15 @@ export function createMemoryPlatform(options: MemoryPlatformOptions = {}): Memor
         notify(from);
         return;
       }
+      const rootDir = root.length > 1 ? root.replace(/[\\/]+$/, "") : root;
       const parents = [];
-      for (let parent = parentPath(to); parent !== root; parent = parentPath(parent)) {
+      for (let parent = parentPath(to); parent !== rootDir; ) {
         if (isFile(parent)) throw new Error(`Not a directory: ${parent}`);
         if (isDirectory(parent)) break;
         parents.push(parent);
+        const next = parentPath(parent);
+        if (next === parent) break;
+        parent = next;
       }
       for (const parent of parents) directories.add(parent);
       if (before !== undefined) {
@@ -738,7 +748,7 @@ export function createMemoryPlatform(options: MemoryPlatformOptions = {}): Memor
     },
     async setWindowTitle(title) {
       windowTitle = title;
-      document.title = title;
+      if (typeof document !== "undefined") document.title = title;
     },
     async setMenu(menu: readonly MenuSpec[]) {
       installedMenu = menu;
@@ -768,7 +778,7 @@ export function createMemoryPlatform(options: MemoryPlatformOptions = {}): Memor
       return () => settingsListeners.delete(listener);
     },
     // A window opened by another one (see `openWindow`) is not the main window.
-    isMainWindow: !window.opener,
+    isMainWindow: typeof window === "undefined" || !window.opener,
     get updatesInstalled() {
       return updatesInstalled;
     },
@@ -859,19 +869,8 @@ function fromBase64(base64: string): Uint8Array {
   return Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
 }
 
-const mimeTypes: Readonly<Record<string, string>> = {
-  png: "image/png",
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  gif: "image/gif",
-  webp: "image/webp",
-  svg: "image/svg+xml",
-};
-
 function mimeType(path: string): string {
-  return (
-    mimeTypes[path.slice(path.lastIndexOf(".") + 1).toLowerCase()] ?? "application/octet-stream"
-  );
+  return imageMimeType(path);
 }
 
 /** Like `parentPath`, but the parent of a root-level path is `""` rather than `/`. */
@@ -879,8 +878,6 @@ function parentOf(path: string): string {
   const parent = parentPath(path);
   return parent === "/" ? "" : parent;
 }
-
-const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 
 function matchesAccelerator(event: KeyboardEvent, accelerator: string): boolean {
   const parts = accelerator.split("+");

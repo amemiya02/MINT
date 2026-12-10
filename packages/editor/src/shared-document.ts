@@ -74,8 +74,18 @@ export class SharedDocument {
       last.effects.some((e) => e.is(historyOwner) && e.value !== source.state.facet(viewOwner)) &&
       (last.isUserEvent("undo") || last.isUserEvent("redo"))
     ) {
-      const selection = last.startState.selection.map(last.changes);
-      const scroll = source.scrollSnapshot().map(last.changes);
+      let totalChanges = transactions[0]?.changes ?? last.changes;
+      for (let i = 1; i < transactions.length; i++) {
+        const tx = transactions[i];
+        if (tx) totalChanges = totalChanges.compose(tx.changes);
+      }
+      let selection = last.startState.selection.map(last.changes);
+      const lastIndex = transactions.indexOf(last);
+      for (let i = lastIndex + 1; i < transactions.length; i++) {
+        const tx = transactions[i];
+        if (tx) selection = selection.map(tx.changes);
+      }
+      const scroll = source.scrollSnapshot().map(totalChanges);
       source.update([...transactions, final.state.update({ selection, effects: scroll })]);
     } else {
       source.update(transactions);

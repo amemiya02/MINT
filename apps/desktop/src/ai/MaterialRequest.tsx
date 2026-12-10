@@ -14,6 +14,7 @@ import {
   materialDropHandlers,
   useNamedMaterials,
 } from "./TaskContext.tsx";
+import { usePendingDecision } from "./usePendingDecision.ts";
 import { useWritingCallBudget, type WritingCallUsage } from "./WritingCallLimit.tsx";
 import { useWritingToolApproval, type WritingToolPlan } from "./WritingTool.tsx";
 import type {
@@ -71,29 +72,23 @@ export function useMaterialRequests(sendMcpRequest?: McpTransport) {
   const externalTool = useWritingToolApproval();
   const budget = useWritingCallBudget();
   const [usage, setUsage] = useState<WritingCallUsage | null>(null);
-  const [pending, setPending] = useState<PendingMaterial | null>(null);
+  const gate = usePendingDecision<PendingMaterial, MaterialDecision | null>(null);
   const sequence = useRef(0);
-  const decision = useRef<((value: MaterialDecision | null) => void) | null>(null);
 
   useEffect(
     () => () => {
       sequence.current++;
-      decision.current?.(null);
-      decision.current = null;
     },
     [],
   );
 
   return {
-    pending,
+    pending: gate.pending,
     paused: budget.paused,
     usage,
     externalTool,
     decide(value: MaterialDecision) {
-      const resolve = decision.current;
-      decision.current = null;
-      setPending(null);
-      resolve?.(value);
+      gate.decide(value);
     },
     async send(
       sender: WritingSender,
@@ -226,21 +221,12 @@ export function useMaterialRequests(sendMcpRequest?: McpTransport) {
           if (id !== sequence.current || previous.some(({ name }) => name === extra.name))
             throw new Error("unresolvedMaterialRequest");
 
-          const response = await new Promise<MaterialDecision | null>((resolve) => {
-            const abort = () => decision.current?.(null);
-            decision.current = (value) => {
-              signal?.removeEventListener("abort", abort);
-              resolve(value);
-            };
-            signal?.addEventListener("abort", abort, { once: true });
-            setPending({ ...extra, id: approvalId++, recipient, folder, remainingBytes });
-            onApproval?.(combined(""));
-          });
-          if (id === sequence.current) {
-            decision.current = null;
-            setPending(null);
-            onResume?.(response, combined(""));
-          }
+          const response = await gate.ask(
+            { ...extra, id: approvalId++, recipient, folder, remainingBytes },
+            signal,
+            () => onApproval?.(combined("")),
+          );
+          if (id === sequence.current) onResume?.(response, combined(""));
           if (!response || id !== sequence.current) throw "stopped";
           outbound = {
             ...outbound,

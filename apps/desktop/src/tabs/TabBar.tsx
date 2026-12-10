@@ -28,17 +28,17 @@ export function TabBar({ pane }: { readonly pane: Pane }) {
         .map((tab) => {
           const name = tabName(t, tab);
           const active = tab.id === selected[pane];
-          // Always in the page and clickable; only faint until the tab is current or pointed at.
-          const action = `mint-icon-btn size-5 focus-visible:opacity-100 group-hover:opacity-100 ${
-            active ? "" : "opacity-70"
+          // Always in the page and clickable; quiet until the tab is current, hovered, or focused.
+          const action = `mint-icon-btn size-5 transition-opacity duration-100 focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 ${
+            active ? "opacity-75 hover:opacity-100" : "opacity-0"
           }`;
           return (
             <div
               key={tab.id}
-              className={`group flex shrink-0 items-center border-r border-(--mint-line) pr-1.5 ${
+              className={`group relative flex shrink-0 items-center border-r border-(--mint-line) pr-1.5 transition-colors duration-100 ${
                 active
-                  ? "bg-(--mint-bg) text-(--mint-fg)"
-                  : "text-(--mint-muted) hover:text-(--mint-fg)"
+                  ? "bg-(--mint-bg) font-medium text-(--mint-fg) after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] after:bg-(--mint-accent)"
+                  : "text-(--mint-muted) hover:bg-(--mint-hover) hover:text-(--mint-fg)"
               }`}
             >
               <button

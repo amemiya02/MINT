@@ -1,6 +1,15 @@
 import { ChangeSet, type ChangeSpec, type Transaction } from "@codemirror/state";
 import type { MintEditor } from "./editor.ts";
-import { fileText, fromFileOffset, sharedFileEffects, toFileOffset } from "./file-text.ts";
+import {
+  fileText,
+  fileTextLength,
+  fromFileOffset,
+  sharedFileEffects,
+  sliceFileOffsets,
+  sliceFileText,
+  toFileOffset,
+} from "./file-text.ts";
+import { minimalDiff } from "./live-preview/helpers.ts";
 
 /** File offsets and exact text on both sides of one undecided edit. */
 export interface Revision {
@@ -56,25 +65,52 @@ export class ManualReview {
 
   record(tr: Transaction) {
     if (!this.revisions) return;
-    const before = fileText(tr.startState);
-    const after = fileText(tr.state);
-    if (before === after) return;
+    const hasFileEffects = sharedFileEffects(tr).length > 0;
+    if (!tr.docChanged && !hasFileEffects) return;
+
     const inverse: ChangeSpec[] = [];
+    let beforeLen: number;
+    let afterLen: number;
+    let afterFull: string | undefined;
+
     if (this.rejecting) {
+      beforeLen = fileTextLength(tr.startState);
+      afterLen = fileTextLength(tr.state);
       const { from, before: restored, after: replaced } = this.rejecting;
       inverse.push({ from, to: from + restored.length, insert: replaced });
+    } else if (!hasFileEffects) {
+      // Fast O(changed) path: avoid serializing the entire document twice on every keystroke.
+      beforeLen = fileTextLength(tr.startState);
+      afterLen = fileTextLength(tr.state);
+      let anyChange = false;
+      tr.changes.iterChangedRanges((fromA, toA, fromB, toB) => {
+        const oldStart = toFileOffset(tr.startState, fromA);
+        const oldEnd = toFileOffset(tr.startState, toA);
+        const newStart = toFileOffset(tr.state, fromB);
+        const newEnd = toFileOffset(tr.state, toB);
+        const oldSlice = sliceFileText(tr.startState, fromA, toA);
+        const newSlice = sliceFileText(tr.state, fromB, toB);
+        if (oldStart === newStart && oldEnd === newEnd && oldSlice === newSlice) return;
+        anyChange = true;
+        inverse.push({ from: newStart, to: newEnd, insert: oldSlice });
+      });
+      if (!anyChange) return;
     } else {
-      const hasFileEffects = sharedFileEffects(tr).length > 0;
+      const before = fileText(tr.startState);
+      const after = fileText(tr.state);
+      if (before === after) return;
+      beforeLen = before.length;
+      afterLen = after.length;
+      afterFull = after;
       let oldEnd = 0;
       let newEnd = 0;
       let changedGap = false;
       tr.changes.iterChangedRanges((fromA, toA, fromB, toB) => {
         const oldStart = toFileOffset(tr.startState, fromA);
         const newStart = toFileOffset(tr.state, fromB);
-        changedGap ||=
-          hasFileEffects && before.slice(oldEnd, oldStart) !== after.slice(newEnd, newStart);
+        changedGap ||= before.slice(oldEnd, oldStart) !== after.slice(newEnd, newStart);
         oldEnd = toFileOffset(tr.startState, toA);
-        newEnd = toFileOffset(tr.state, toB);
+        newEnd = toFileOffset(tr.startState, toB);
         inverse.push({
           from: newStart,
           to: newEnd,
@@ -82,18 +118,16 @@ export class ManualReview {
         });
       });
       // Reload and history can also change the BOM or terminators outside the edited ranges.
-      if (hasFileEffects && (changedGap || before.slice(oldEnd) !== after.slice(newEnd))) {
-        let from = 0;
-        while (from < before.length && before[from] === after[from]) from++;
-        let endA = before.length;
-        let endB = after.length;
-        while (endA > from && endB > from && before[endA - 1] === after[endB - 1]) {
-          endA--;
-          endB--;
-        }
-        inverse.splice(0, inverse.length, { from, to: endB, insert: before.slice(from, endA) });
+      if (changedGap || before.slice(oldEnd) !== after.slice(newEnd)) {
+        const { start, endBefore, endAfter } = minimalDiff(before, after);
+        inverse.splice(0, inverse.length, {
+          from: start,
+          to: endAfter,
+          insert: before.slice(start, endBefore),
+        });
       }
     }
+
     // Use LF explicitly so literal CR and CRLF occupy their original number of file offsets.
     const previous = ChangeSet.of(
       this.revisions.map((item) => ({
@@ -101,14 +135,16 @@ export class ManualReview {
         to: item.to,
         insert: item.before,
       })),
-      before.length,
+      beforeLen,
       "\n",
     );
-    const combined = ChangeSet.of(inverse, after.length, "\n").compose(previous);
+    const combined = ChangeSet.of(inverse, afterLen, "\n").compose(previous);
     const next: Revision[] = [];
     combined.iterChanges((from, to, _fromB, _toB, inserted) => {
       const original = inserted.toString();
-      const replacement = after.slice(from, to);
+      const replacement = afterFull
+        ? afterFull.slice(from, to)
+        : sliceFileOffsets(tr.state, from, to);
       if (original === replacement) return;
       const pos = fromFileOffset(tr.state, from);
       const line = tr.newDoc.lineAt(pos);

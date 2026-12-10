@@ -8,6 +8,7 @@ import {
   type Transaction,
   type TransactionSpec,
 } from "@codemirror/state";
+import { minimalDiff } from "./live-preview/helpers.ts";
 
 /**
  * The editor's document is the file text with two things lifted out of it,
@@ -21,7 +22,7 @@ import {
  * endings. New line breaks get the file's dominant terminator.
  */
 
-const BOM = "﻿";
+const BOM = "\uFEFF";
 const LINE_BREAK = /\r\n|\r|\n/g;
 
 interface LineEndings {
@@ -30,6 +31,24 @@ interface LineEndings {
   readonly fallback: string;
   /** Terminator after each line (index 0 = after line 1); `null` when every break uses `fallback`. */
   readonly breaks: readonly string[] | null;
+  /**
+   * Lazily built prefix sum of extra code units (`terminator.length - 1`) before
+   * each 1-based line (`prefixExtra[lineNumber - 1]`), used only when `breaks !== null`.
+   */
+  prefixExtra?: Int32Array;
+}
+
+function prefixExtraOf(endings: LineEndings): Int32Array {
+  if (endings.prefixExtra) return endings.prefixExtra;
+  const breaks = endings.breaks as readonly string[];
+  const prefix = new Int32Array(breaks.length + 1);
+  let sum = 0;
+  for (let i = 0; i < breaks.length; i++) {
+    sum += (breaks[i] as string).length - 1;
+    prefix[i + 1] = sum;
+  }
+  endings.prefixExtra = prefix;
+  return prefix;
 }
 
 export interface ParsedFileText {
@@ -57,17 +76,9 @@ export function replaceFileText(state: EditorState, raw: string): TransactionSpe
   const { doc, endings } = split(raw);
   const from = state.doc.toString();
   const to = doc.toString();
-  let start = 0;
-  const max = Math.min(from.length, to.length);
-  while (start < max && from.charCodeAt(start) === to.charCodeAt(start)) start++;
-  let end = 0;
-  while (
-    end < max - start &&
-    from.charCodeAt(from.length - 1 - end) === to.charCodeAt(to.length - 1 - end)
-  )
-    end++;
+  const { start, endBefore, endAfter } = minimalDiff(from, to);
   return {
-    changes: { from: start, to: from.length - end, insert: to.slice(start, to.length - end) },
+    changes: { from: start, to: endBefore, insert: to.slice(start, endAfter) },
     effects: resetEndings.of(endings),
     // A reload is its own undo step, never merged with the user's typing.
     annotations: isolateHistory.of("full"),
@@ -83,21 +94,23 @@ export function replacementLineEndings(
   const endings = state.field(lineEndingsField);
   const { fallback } = endings;
   const originalBreak = (line: number) => endings.breaks?.[line - 1] ?? fallback;
-  const edits = replacements.map(({ from, to, text }) => {
-    const start = state.doc.lineAt(from).number;
-    const end = state.doc.lineAt(to).number;
-    const inserted = text.match(LINE_BREAK) ?? [];
-    return {
-      from: start,
-      to: end,
-      breaks:
-        policy === "preserve"
-          ? inserted
-          : inserted.map((_, index) =>
-              end - start === inserted.length ? originalBreak(start + index) : fallback,
-            ),
-    };
-  });
+  const edits = replacements
+    .map(({ from, to, text }) => {
+      const start = state.doc.lineAt(from).number;
+      const end = state.doc.lineAt(to).number;
+      const inserted = text.match(LINE_BREAK) ?? [];
+      return {
+        from: start,
+        to: end,
+        breaks:
+          policy === "preserve"
+            ? inserted
+            : inserted.map((_, index) =>
+                end - start === inserted.length ? originalBreak(start + index) : fallback,
+              ),
+      };
+    })
+    .sort((a, b) => a.from - b.from);
   if (!edits.some(({ breaks }) => breaks.some((terminator) => terminator !== fallback))) return [];
 
   const breaks: string[] = [];
@@ -111,7 +124,7 @@ export function replacementLineEndings(
     line = edit.to;
   }
   appendUntil(state.doc.lines);
-  return [resetEndings.of({ ...endings, breaks })];
+  return [resetEndings.of({ bom: endings.bom, fallback, breaks })];
 }
 
 function split(raw: string): { doc: Text; endings: LineEndings } {
@@ -146,27 +159,117 @@ export function fileText(state: EditorState): string {
   return parts.join("");
 }
 
-/** Convert an editor position to an offset in {@link fileText}. */
-export function toFileOffset(state: EditorState, pos: number): number {
-  const { bom, breaks, fallback } = state.field(lineEndingsField);
-  const line = state.doc.lineAt(pos);
-  let extra = 0;
-  for (let i = 0; i < line.number - 1; i++) extra += (breaks?.[i] ?? fallback).length - 1;
-  return (bom ? 1 : 0) + pos + extra;
+/** Total UTF-16 length of {@link fileText} in O(1) without materializing the string. */
+export function fileTextLength(state: EditorState): number {
+  const endings = state.field(lineEndingsField);
+  const { bom, fallback, breaks } = endings;
+  const extra = breaks
+    ? (prefixExtraOf(endings)[state.doc.lines - 1] ?? 0)
+    : (state.doc.lines - 1) * (fallback.length - 1);
+  return (bom ? 1 : 0) + state.doc.length + extra;
 }
 
-/** Convert an offset in {@link fileText} to an editor position (offsets inside a CRLF snap to the line end). */
-export function fromFileOffset(state: EditorState, offset: number): number {
-  const { bom, breaks, fallback } = state.field(lineEndingsField);
-  let remaining = Math.max(0, offset - (bom ? 1 : 0));
-  for (let n = 1; ; n++) {
-    const line = state.doc.line(n);
-    if (remaining <= line.length || n === state.doc.lines)
-      return line.from + Math.min(remaining, line.length);
-    const terminator = breaks?.[n - 1] ?? fallback;
-    if (remaining < line.length + terminator.length) return line.to;
-    remaining -= line.length + terminator.length;
+/**
+ * Slice the file text between two editor positions (preserving exact line endings)
+ * in O(to - from) time instead of serializing the whole document.
+ */
+export function sliceFileText(state: EditorState, from: number, to: number): string {
+  if (to <= from) return "";
+  const { fallback, breaks } = state.field(lineEndingsField);
+  if (!breaks) return state.doc.sliceString(from, to, fallback);
+  const first = state.doc.lineAt(from);
+  const last = state.doc.lineAt(to);
+  if (first.number === last.number) return state.doc.sliceString(from, to);
+  const parts: string[] = [first.text.slice(from - first.from)];
+  for (let n = first.number; n < last.number; n++) {
+    parts.push(breaks[n - 1] ?? fallback);
+    if (n + 1 < last.number) parts.push(state.doc.line(n + 1).text);
   }
+  parts.push(last.text.slice(0, to - last.from));
+  return parts.join("");
+}
+
+/** Slice the file text between two file offsets (including BOM/CRLF) in O(to - from). */
+export function sliceFileOffsets(state: EditorState, fileFrom: number, fileTo: number): string {
+  const total = fileTextLength(state);
+  const start = Math.max(0, Math.min(fileFrom, total));
+  const end = Math.max(start, Math.min(fileTo, total));
+  if (start === end) return "";
+  const endings = state.field(lineEndingsField);
+  const bomLen = endings.bom ? 1 : 0;
+  let out = "";
+  let cur = start;
+  if (cur === 0 && bomLen === 1) {
+    out += BOM;
+    cur = 1;
+    if (cur === end) return out;
+  }
+  const fromPos = fromFileOffset(state, cur);
+  const toPos = fromFileOffset(state, end);
+  // If `cur` landed on the second char (`\n`) of a `\r\n`, include that trailing `\n` explicitly.
+  const firstLine = state.doc.lineAt(fromPos);
+  const firstFileEnd = toFileOffset(state, firstLine.to);
+  const lastLine = state.doc.lineAt(toPos);
+  const lastFileEnd = toFileOffset(state, lastLine.to);
+  let slice = sliceFileText(state, fromPos, toPos);
+  if (cur > firstFileEnd && firstLine.number < state.doc.lines) {
+    // cur started mid-CRLF (at the `\n`); sliceFileText started at firstLine.to so trim `\r`.
+    slice = slice.slice(cur - firstFileEnd);
+  }
+  if (end > lastFileEnd && lastLine.number < state.doc.lines) {
+    // end landed inside the CRLF after lastLine; append the prefix of that terminator.
+    const term = endings.breaks?.[lastLine.number - 1] ?? endings.fallback;
+    slice += term.slice(0, end - lastFileEnd);
+  }
+  return out + slice;
+}
+
+/** Convert an editor position to an offset in {@link fileText}. O(1) for LF, O(log L) otherwise. */
+export function toFileOffset(state: EditorState, pos: number): number {
+  const endings = state.field(lineEndingsField);
+  const bomOffset = endings.bom ? 1 : 0;
+  if (!endings.breaks) {
+    const extraPerLine = endings.fallback.length - 1;
+    if (extraPerLine === 0) return bomOffset + pos;
+    return bomOffset + pos + (state.doc.lineAt(pos).number - 1) * extraPerLine;
+  }
+  const line = state.doc.lineAt(pos);
+  return bomOffset + pos + (prefixExtraOf(endings)[line.number - 1] ?? 0);
+}
+
+/**
+ * Convert an offset in {@link fileText} to an editor position (offsets inside a CRLF
+ * snap to the line end). O(1) for uniform LF/CR, O(log L) for CRLF and mixed endings.
+ */
+export function fromFileOffset(state: EditorState, offset: number): number {
+  const endings = state.field(lineEndingsField);
+  const target = Math.max(0, offset - (endings.bom ? 1 : 0));
+  const doc = state.doc;
+  if (!endings.breaks) {
+    const extraPerLine = endings.fallback.length - 1;
+    if (extraPerLine === 0) return Math.min(target, doc.length);
+    let lo = 1;
+    let hi = doc.lines;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >>> 1;
+      const line = doc.line(mid);
+      if (line.from + (mid - 1) * extraPerLine <= target) lo = mid;
+      else hi = mid - 1;
+    }
+    const line = doc.line(lo);
+    return line.from + Math.min(target - (line.from + (lo - 1) * extraPerLine), line.length);
+  }
+  const prefix = prefixExtraOf(endings);
+  let lo = 1;
+  let hi = doc.lines;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >>> 1;
+    const line = doc.line(mid);
+    if (line.from + (prefix[mid - 1] ?? 0) <= target) lo = mid;
+    else hi = mid - 1;
+  }
+  const line = doc.line(lo);
+  return line.from + Math.min(target - (line.from + (prefix[lo - 1] ?? 0)), line.length);
 }
 
 function dominant(breaks: readonly string[]): string {
@@ -201,10 +304,14 @@ const lineEndingsField: StateField<LineEndings> = StateField.define<LineEndings>
     for (const effect of tr.effects) if (effect.is(resetEndings)) return effect.value;
     const restored = earliestSnapshot(tr);
     if (restored && restored.breaks.length === tr.newDoc.lines - 1) {
-      return { ...value, breaks: restored.breaks };
+      return { bom: value.bom, fallback: value.fallback, breaks: restored.breaks };
     }
     if (!tr.docChanged || !value.breaks) return value;
-    return { ...value, breaks: mapBreaks(value.breaks, value.fallback, tr) };
+    return {
+      bom: value.bom,
+      fallback: value.fallback,
+      breaks: mapBreaks(value.breaks, value.fallback, tr),
+    };
   },
   provide: () =>
     invertedEffects.of((tr) => {

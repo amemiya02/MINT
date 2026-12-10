@@ -37,7 +37,10 @@ pub fn list_dir(dir: &Path) -> io::Result<Vec<Entry>> {
     for item in fs::read_dir(dir)? {
         let item = item?;
         let path = item.path();
-        let is_dir = fs::metadata(&path).map(|m| m.is_dir()).unwrap_or(false);
+        let is_dir = match item.file_type() {
+            Ok(ft) if !ft.is_symlink() => ft.is_dir(),
+            _ => fs::metadata(&path).map(|m| m.is_dir()).unwrap_or(false),
+        };
         entries.push(Entry {
             name: item.file_name().to_string_lossy().into_owned(),
             path,

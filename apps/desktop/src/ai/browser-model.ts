@@ -1,3 +1,4 @@
+import { fetchSecure, readBoundedStream, readBoundedText } from "./browser-http.ts";
 import {
   type ModelRequest,
   type ModelResponseEvent,
@@ -10,9 +11,8 @@ export async function sendBrowserModelRequest(
   receive: (event: ModelResponseEvent) => void,
   signal?: AbortSignal,
 ) {
-  const timeout = AbortSignal.timeout(modelTimeoutMs);
   try {
-    const response = await fetch(url, {
+    const response = await fetchSecure(url, {
       method: "POST",
       headers: {
         "content-type": "application/json",
@@ -23,11 +23,8 @@ export async function sendBrowserModelRequest(
           ? { ...body, stream_options: { include_usage: true } }
           : body,
       ),
-      credentials: "omit",
-      redirect: "error",
-      cache: "no-store",
-      referrerPolicy: "no-referrer",
-      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      timeoutMs: modelTimeoutMs,
+      signal,
     });
     if (!response.ok) {
       if (response.status === 400 && (await rejectsContext(response))) throw "materialCapacity";
@@ -37,18 +34,10 @@ export async function sendBrowserModelRequest(
     receive({ kind: "headers", contentType: response.headers.get("content-type") ?? "" });
     const reader = response.body?.getReader();
     if (!reader) throw "invalidReply";
-    let bytes = 0;
-    try {
-      for (;;) {
-        const next = await reader.read();
-        if (next.done) break;
-        bytes += next.value.length;
-        if (bytes > modelResponseLimit) throw "invalidReply";
-        receive({ kind: "data", bytes: next.value });
-      }
-    } finally {
-      await reader.cancel().catch(() => {});
-    }
+    await readBoundedStream(reader, modelResponseLimit, "invalidReply", (bytes) => {
+      receive({ kind: "data", bytes });
+      return undefined;
+    });
     receive({ kind: "done" });
   } catch (error) {
     if (signal?.aborted) throw "stopped";
@@ -61,24 +50,11 @@ export async function sendBrowserModelRequest(
 // Some compatible endpoints use HTTP 400 for context-window errors. Match the structured
 // code and bound the amount of error data read just as we bound successful replies.
 async function rejectsContext(response: Response): Promise<boolean> {
-  const reader = response.body?.getReader();
-  if (!reader) return false;
-  const decoder = new TextDecoder();
-  let bytes = 0;
-  let body = "";
+  const body = await readBoundedText(response, 16 * 1024);
+  if (body === null) return false;
   try {
-    for (;;) {
-      const chunk = await reader.read();
-      if (chunk.done) break;
-      bytes += chunk.value.length;
-      if (bytes > 16 * 1024) return false;
-      body += decoder.decode(chunk.value, { stream: true });
-    }
-    return JSON.parse(body + decoder.decode())?.error?.code === "context_length_exceeded";
+    return JSON.parse(body)?.error?.code === "context_length_exceeded";
   } catch {
     return false;
-  } finally {
-    await reader.cancel().catch(() => {});
-    reader.releaseLock();
   }
 }

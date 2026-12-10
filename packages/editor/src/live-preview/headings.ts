@@ -11,10 +11,20 @@ const headingLine = levels.map((level) =>
   }),
 );
 
+const headingLevels: Readonly<Record<string, number>> = {
+  ATXHeading1: 1,
+  ATXHeading2: 2,
+  ATXHeading3: 3,
+  ATXHeading4: 4,
+  ATXHeading5: 5,
+  ATXHeading6: 6,
+  SetextHeading1: 1,
+  SetextHeading2: 2,
+};
+
 /** The heading level of an `ATXHeading1`–`6` / `SetextHeading1`–`2` node, or 0. */
 export function headingLevel(name: string): number {
-  const match = /^(?:ATX|Setext)Heading([1-6])$/.exec(name);
-  return match ? Number(match[1]) : 0;
+  return headingLevels[name] ?? 0;
 }
 
 function render(node: SyntaxNode, cx: PreviewContext) {
@@ -65,7 +75,8 @@ const renderer: PreviewRenderer = {
 
 // Sizes, color and weight come from the theme's heading classes on the text itself (theme.ts).
 const theme = EditorView.baseTheme({
-  ".cm-mint-heading": { fontWeight: "bold", lineHeight: "1.4" },
+  ".cm-mint-heading": { lineHeight: "1.35" },
+  ".cm-mint-h1, .cm-mint-h2": { letterSpacing: "-0.02em" },
   ".cm-mint-h6": { color: "var(--mint-muted, #6b7280)" },
 });
 

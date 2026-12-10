@@ -17,7 +17,7 @@
 
 use std::io;
 use std::path::{Component, Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::RwLock;
 
 use serde::{Deserialize, Serialize};
 
@@ -46,9 +46,9 @@ impl Grant {
 /// The granted roots of this run.
 pub struct Grants {
     /// Remembered across runs (the user's grants).
-    remembered: Mutex<Vec<Grant>>,
+    remembered: RwLock<Vec<Grant>>,
     /// For this run only (MINT's own files).
-    session: Mutex<Vec<Grant>>,
+    session: RwLock<Vec<Grant>>,
     store: Option<PathBuf>,
 }
 
@@ -57,8 +57,8 @@ impl Grants {
     #[cfg(test)]
     pub fn in_memory() -> Self {
         Self {
-            remembered: Mutex::new(Vec::new()),
-            session: Mutex::new(Vec::new()),
+            remembered: RwLock::new(Vec::new()),
+            session: RwLock::new(Vec::new()),
             store: None,
         }
     }
@@ -77,16 +77,16 @@ impl Grants {
             }
         };
         Self {
-            remembered: Mutex::new(remembered),
-            session: Mutex::new(Vec::new()),
+            remembered: RwLock::new(remembered),
+            session: RwLock::new(Vec::new()),
             store: Some(store),
         }
     }
 
     /// Every granted root, remembered ones first.
     pub fn all(&self) -> Vec<Grant> {
-        let mut all = lock(&self.remembered).clone();
-        all.extend(lock(&self.session).iter().cloned());
+        let mut all = read_lock(&self.remembered).clone();
+        all.extend(read_lock(&self.session).iter().cloned());
         all
     }
 
@@ -124,7 +124,7 @@ impl Grants {
         } else {
             Grant::File(resolved)
         };
-        let mut session = lock(&self.session);
+        let mut session = write_lock(&self.session);
         if !session.contains(&grant) {
             session.push(grant.clone());
         }
@@ -143,7 +143,15 @@ impl Grants {
             )
         };
         let resolved = resolve(path).map_err(|_| denied())?;
-        if self.all().iter().any(|g| g.covers(&resolved)) {
+        let allowed = read_lock(&self.remembered)
+            .iter()
+            .rev()
+            .any(|g| g.covers(&resolved))
+            || read_lock(&self.session)
+                .iter()
+                .rev()
+                .any(|g| g.covers(&resolved));
+        if allowed {
             Ok(resolved)
         } else {
             Err(denied())
@@ -151,7 +159,7 @@ impl Grants {
     }
 
     fn remember(&self, grants: &[Grant]) -> io::Result<()> {
-        let mut remembered = lock(&self.remembered);
+        let mut remembered = write_lock(&self.remembered);
         for grant in grants {
             remembered.retain(|g| g != grant);
             remembered.push(grant.clone());
@@ -169,9 +177,13 @@ impl Grants {
     }
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex
-        .lock()
+fn read_lock<T>(lock: &RwLock<T>) -> std::sync::RwLockReadGuard<'_, T> {
+    lock.read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn write_lock<T>(lock: &RwLock<T>) -> std::sync::RwLockWriteGuard<'_, T> {
+    lock.write()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
@@ -195,6 +207,11 @@ pub fn resolve(path: &Path) -> io::Result<PathBuf> {
         match std::fs::canonicalize(existing) {
             Ok(base) => break base,
             Err(_) => {
+                if std::fs::symlink_metadata(existing)
+                    .is_ok_and(|meta| meta.file_type().is_symlink())
+                {
+                    return Err(invalid("dangling symbolic link"));
+                }
                 let name = existing
                     .file_name()
                     .ok_or_else(|| invalid("unresolvable"))?;
@@ -333,6 +350,18 @@ mod tests {
 
         assert!(grants.check(&notes.join("escape").join("key.txt")).is_err());
         assert!(grants.check(&notes.join("key.md")).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_link_inside_a_granted_folder_is_rejected() {
+        let (_dir, notes, secret) = setup();
+        let dangling = notes.join("dangling.md");
+        std::os::unix::fs::symlink(secret.join("not-created-yet.md"), &dangling).unwrap();
+        let grants = Grants::in_memory();
+        grants.grant_folder(&notes).unwrap();
+
+        assert!(grants.check(&dangling).is_err());
     }
 
     #[cfg(unix)]

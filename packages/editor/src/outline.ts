@@ -1,5 +1,5 @@
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
-import type { EditorState } from "@codemirror/state";
+import type { EditorState, Text } from "@codemirror/state";
 import type { SyntaxNode, Tree } from "@lezer/common";
 import { headingLevel } from "./live-preview/headings.ts";
 import { urlOwners } from "./live-preview/inline-spans.ts";
@@ -17,10 +17,16 @@ export interface OutlineHeading {
 /** Blocks that hold headings; every other block is skipped without looking inside. */
 const containers = new Set(["Document", "Blockquote", "BulletList", "OrderedList", "ListItem"]);
 
+const outlineCache = new WeakMap<Tree, WeakMap<Text, OutlineHeading[]>>();
+
 /** Headings in document order, positions in editor (not file) offsets. */
 export function outline(state: EditorState, complete: boolean): OutlineHeading[] {
   const tree: Tree =
     (complete ? ensureSyntaxTree(state, state.doc.length, 1000) : null) ?? syntaxTree(state);
+  const byDoc = outlineCache.get(tree);
+  const cached = byDoc?.get(state.doc);
+  if (cached) return cached;
+
   const headings: OutlineHeading[] = [];
   tree.iterate({
     enter(ref) {
@@ -32,6 +38,12 @@ export function outline(state: EditorState, complete: boolean): OutlineHeading[]
       return containers.has(ref.name);
     },
   });
+  let nextByDoc = byDoc;
+  if (!nextByDoc) {
+    nextByDoc = new WeakMap<Text, OutlineHeading[]>();
+    outlineCache.set(tree, nextByDoc);
+  }
+  nextByDoc.set(state.doc, headings);
   return headings;
 }
 
@@ -47,6 +59,16 @@ function headingText(state: EditorState, heading: SyntaxNode): string {
     const underline = marks[marks.length - 1];
     if (underline) to = state.doc.lineAt(underline.from).from;
   }
+
+  // Fast path: headings with only HeaderMark children (no inline formatting nodes) need no subtree walk.
+  let hasInlineChild = false;
+  for (let child = heading.firstChild; child; child = child.nextSibling) {
+    if (child.name !== "HeaderMark") {
+      hasInlineChild = true;
+      break;
+    }
+  }
+  if (!hasInlineChild) return state.sliceDoc(from, to).replace(/\s+/g, " ").trim();
 
   // Drop markers and link destinations, keep what live preview shows.
   let text = "";

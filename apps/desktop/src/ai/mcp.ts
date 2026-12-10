@@ -28,18 +28,28 @@ export const mcpArgumentsLimit = 64 * 1024;
 
 const supportedVersions = ["2025-11-25", "2025-06-18", "2025-03-26"];
 
-export function mcpEndpoint(address: string): string {
-  const url = new URL(address.trim());
+export function validatedHttpUrl(address: string, trim = true): URL {
+  let url: URL;
+  try {
+    url = new URL(trim ? address.trim() : address);
+  } catch {
+    throw "invalidAddress";
+  }
   const loopback = /^(localhost|\[::1\]|127\.(\d+\.){2}\d+)$/.test(url.hostname);
   if (
     (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) ||
     url.username ||
     url.password ||
     url.hash ||
-    url.search
+    url.search ||
+    url.href.includes("?")
   )
     throw "invalidAddress";
-  return url.href;
+  return url;
+}
+
+export function mcpEndpoint(address: string): string {
+  return validatedHttpUrl(address, true).href;
 }
 
 export function jsonObject(value: unknown): value is JsonObject {

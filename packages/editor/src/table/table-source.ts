@@ -1,6 +1,6 @@
-import { syntaxTree } from "@codemirror/language";
 import type { ChangeSpec, EditorState } from "@codemirror/state";
 import type { SyntaxNode } from "@lezer/common";
+import { findAncestor, minimalDiff } from "../live-preview/helpers.ts";
 
 /**
  * A GFM table as it appears in the source, with the exact position of every
@@ -142,12 +142,9 @@ export function tableFromNode(state: EditorState, node: SyntaxNode): Table | nul
 
 /** The table whose source contains `pos`, if any. */
 export function tableAt(state: EditorState, pos: number): Table | null {
-  const tree = syntaxTree(state);
-  for (const side of [1, -1] as const) {
-    for (let node: SyntaxNode | null = tree.resolveInner(pos, side); node; node = node.parent)
-      if (node.name === "Table") return tableFromNode(state, node);
-  }
-  return null;
+  return findAncestor(state, pos, (node) =>
+    node.name === "Table" ? tableFromNode(state, node) : null,
+  );
 }
 
 /** The cell at `pos`: on the delimiter row, the header cell above it. */
@@ -179,10 +176,14 @@ export function sanitizeCellText(text: string): string {
   return out.trim();
 }
 
-const highSurrogate = /[\uD800-\uDBFF]/;
+/** Text that would start another block (list item, heading, quote, fence, math…) at the start of a line. */
+const blockStart = /^(?:[-*+>#=~`_<$]|\d+[.)])/;
 
-/** Text that would start another block (list item, heading, quote, fence…) at the start of a line. */
-const blockStart = /^(?:[-*+>#=~`_<]|\d+[.)])/;
+function endsWithUnescapedBackslash(text: string): boolean {
+  let count = 0;
+  for (let i = text.length - 1; i >= 0 && text.charCodeAt(i) === 92; i--) count++;
+  return (count & 1) === 1;
+}
 
 /** Replace a cell's content, changing only the part that differs. */
 export function setCellText(
@@ -202,6 +203,10 @@ export function setCellText(
   // without trailing pipe would read as one. Add the pipe in those cases.
   if (cell.from === row.from && !row.leadingPipe && (!text || blockStart.test(text)))
     changes.unshift({ from: row.from, insert: "|" });
+  // A trailing unescaped `\` directly before a pipe would escape that pipe and corrupt the row.
+  const followedByPipe = cell.to < row.to || row.trailingPipe;
+  if (cell.text && cell.textTo === cell.to && followedByPipe && endsWithUnescapedBackslash(text))
+    changes.push({ from: cell.to, insert: " " });
   if (cell.to === row.to && !row.trailingPipe && !text) changes.push({ from: row.to, insert: "|" });
   return changes;
 }
@@ -217,20 +222,14 @@ function cellChanges(cell: TableCell, text: string): ChangeSpec[] {
     const to = Math.min(cell.textFrom + displayWidth(text), cell.to - 1);
     return [{ from: cell.textFrom, to, insert: text }];
   }
-  let start = 0;
-  while (start < old.length && start < text.length && old[start] === text[start]) start++;
-  if (start > 0 && highSurrogate.test(old[start - 1] ?? "")) start--;
-  let end = 0;
-  while (
-    end < old.length - start &&
-    end < text.length - start &&
-    old[old.length - 1 - end] === text[text.length - 1 - end]
-  )
-    end++;
-  if (end > 0 && highSurrogate.test(old[old.length - end - 1] ?? "")) end--;
-  const from = cell.textFrom + start;
-  const to = cell.textTo - end;
-  return [{ from, to, insert: text.slice(start, text.length - end) }];
+  const { start, endBefore, endAfter } = minimalDiff(old, text);
+  return [
+    {
+      from: cell.textFrom + start,
+      to: cell.textFrom + endBefore,
+      insert: text.slice(start, endAfter),
+    },
+  ];
 }
 
 /** A row shorter than the header gets the missing cells up to `column`, which holds `text`. */
@@ -279,7 +278,10 @@ export function deleteColumn(table: Table, index: number): ChangeSpec[] | null {
     if (!cell) continue;
     const first = cell.from === row.from && !row.leadingPipe;
     const last = cell.to === row.to && !row.trailingPipe;
-    if (first || last) {
+    if (first && last) {
+      // A 0-pipe GFM body row cannot become blank or it would split the table.
+      changes.push({ from: cell.from, to: cell.to, insert: "|" });
+    } else if (first || last) {
       // At an edge without an outer pipe, the pipe next to the cell becomes
       // the outer pipe; removing it would merge a blank neighbour into it.
       changes.push({ from: cell.from, to: cell.to });

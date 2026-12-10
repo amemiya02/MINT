@@ -68,9 +68,8 @@ export function createAnnotationStorage(
           if (next === path) return;
           path = next;
           if (!path) return;
-          // A first save or Save As gives the open manuscript a new path.
+          // A first save or Save As carries only the open manuscript's live annotations.
           save(path, annotations.getSnapshot());
-          load(path);
         },
       };
       if (path) load(path);

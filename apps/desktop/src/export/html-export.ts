@@ -1,6 +1,7 @@
 import { renderMermaid } from "@mint/editor";
 import { type ExportImage, exportHtml } from "@mint/markdown";
 import { exportImagePath } from "../assets/image-host.ts";
+import { imageMimeType } from "../assets/image-mime.ts";
 import type { Platform } from "../platform/platform.ts";
 import { dialectOf } from "../settings/dialect.ts";
 import type { Settings } from "../settings/schema.ts";
@@ -64,21 +65,5 @@ async function loadImage(
   // Resolved exactly as the editor resolves the images it shows.
   const path = exportImagePath(documentPath, src);
   if (!path) return null;
-  return { data: new Uint8Array(await platform.readBinaryFile(path)), type: imageType(src) };
-}
-
-const imageTypes: Readonly<Record<string, string>> = {
-  png: "image/png",
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  gif: "image/gif",
-  webp: "image/webp",
-  svg: "image/svg+xml",
-  bmp: "image/bmp",
-  avif: "image/avif",
-};
-
-function imageType(src: string): string {
-  const extension = /\.(\w+)(?:[?#].*)?$/.exec(src)?.[1]?.toLowerCase() ?? "";
-  return imageTypes[extension] ?? "application/octet-stream";
+  return { data: new Uint8Array(await platform.readBinaryFile(path)), type: imageMimeType(src) };
 }

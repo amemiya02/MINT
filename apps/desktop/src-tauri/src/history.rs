@@ -15,6 +15,16 @@ pub fn directory(data: &Path, document: &Path) -> PathBuf {
     data.join("history").join(format!("{key:x}"))
 }
 
+fn parse_version_id(path: &Path) -> Option<u64> {
+    if path.extension().is_some_and(|ext| ext == "md") {
+        path.file_stem()
+            .and_then(|s| s.to_str())
+            .and_then(|s| s.parse().ok())
+    } else {
+        None
+    }
+}
+
 /// Millisecond timestamps also identify and order versions.
 pub fn versions(dir: &Path) -> io::Result<Vec<u64>> {
     let entries = match std::fs::read_dir(dir) {
@@ -23,19 +33,26 @@ pub fn versions(dir: &Path) -> io::Result<Vec<u64>> {
     };
     let mut ids = Vec::new();
     for entry in entries {
-        let path = entry?.path();
-        if path.extension().is_some_and(|ext| ext == "md") {
-            if let Some(id) = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .and_then(|s| s.parse().ok())
-            {
-                ids.push(id);
-            }
+        if let Some(id) = parse_version_id(&entry?.path()) {
+            ids.push(id);
         }
     }
     ids.sort_unstable();
     Ok(ids)
+}
+
+fn latest_version(dir: &Path) -> io::Result<Option<u64>> {
+    let entries = match std::fs::read_dir(dir) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        result => result?,
+    };
+    let mut latest = None;
+    for entry in entries {
+        if let Some(id) = parse_version_id(&entry?.path()) {
+            latest = Some(latest.map_or(id, |prev: u64| prev.max(id)));
+        }
+    }
+    Ok(latest)
 }
 
 pub fn read(dir: &Path, id: u64) -> io::Result<String> {
@@ -52,8 +69,15 @@ pub fn record(dir: &Path, text: &str) -> io::Result<()> {
         .duration_since(UNIX_EPOCH)
         .map_err(io::Error::other)?
         .as_millis() as u64;
-    if let Some(last) = versions(dir)?.last() {
-        if read(dir, *last)? == text {
+    if let Some(last) = latest_version(dir)? {
+        let latest_path = dir.join(format!("{last}.md"));
+        if std::fs::metadata(&latest_path)
+            .ok()
+            .is_some_and(|meta| meta.len() == text.len() as u64)
+            && std::fs::read(&latest_path)
+                .ok()
+                .is_some_and(|bytes| bytes == text.as_bytes())
+        {
             return Ok(());
         }
         id = id.max(
@@ -70,7 +94,9 @@ const ANNOTATIONS: &str = "annotations.json";
 
 pub fn read_annotations(dir: &Path) -> io::Result<Map<String, Value>> {
     match crate::app_data::read(dir, ANNOTATIONS)? {
-        Some(text) => serde_json::from_str(&text).map_err(io::Error::other),
+        Some(text) => Ok(serde_json::from_str(&text)
+            .inspect_err(|e| eprintln!("MINT: ignoring corrupted annotations: {e}"))
+            .unwrap_or_default()),
         None => Ok(Map::new()),
     }
 }

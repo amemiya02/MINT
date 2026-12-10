@@ -1,8 +1,9 @@
-import { type EditorState, type Extension, Prec } from "@codemirror/state";
-import { Decoration, EditorView, WidgetType } from "@codemirror/view";
-import type { SyntaxNode } from "@lezer/common";
+import { type Extension, Prec } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
 import type { Mermaid } from "mermaid";
-import { type PreviewRenderer, previewRenderer } from "./preview.ts";
+import { fencedCodePreview } from "./fenced-renderers.ts";
+import { boundedCache } from "./helpers.ts";
+import { previewRenderer } from "./preview.ts";
 
 /**
  * Mermaid block widget: a ` ```mermaid ` code block is shown as the diagram
@@ -17,19 +18,29 @@ import { type PreviewRenderer, previewRenderer } from "./preview.ts";
 type Diagram = { readonly svg: string } | { readonly error: string };
 
 let library: Promise<Mermaid> | undefined;
-function loadMermaid(): Promise<Mermaid> {
-  library ??= import("mermaid").then(({ default: mermaid }) => {
-    mermaid.initialize({ startOnLoad: false, securityLevel: "strict" });
-    return mermaid;
-  });
-  return library;
+let lastTheme: "dark" | "default" | undefined;
+
+function currentMermaidTheme(): "dark" | "default" {
+  return typeof document !== "undefined" && document.documentElement.dataset.appearance === "dark"
+    ? "dark"
+    : "default";
+}
+
+async function loadMermaid(theme: "dark" | "default"): Promise<Mermaid> {
+  library ??= import("mermaid").then(({ default: mermaid }) => mermaid);
+  const mermaid = await library;
+  if (lastTheme !== theme) {
+    mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme });
+    lastTheme = theme;
+  }
+  return mermaid;
 }
 
 let renders = 0;
-async function renderDiagram(source: string): Promise<Diagram> {
+async function renderDiagram(source: string, theme: "dark" | "default"): Promise<Diagram> {
   const id = `mint-mermaid-${++renders}`;
   try {
-    const mermaid = await loadMermaid();
+    const mermaid = await loadMermaid(theme);
     const { svg } = await mermaid.render(id, source);
     return { svg };
   } catch (error) {
@@ -40,20 +51,15 @@ async function renderDiagram(source: string): Promise<Diagram> {
   }
 }
 
-/** Rendered diagrams by source, so unchanged diagrams are not rendered again. */
-const cache = new Map<string, Promise<Diagram>>();
-const cacheLimit = 64;
-function diagramFor(source: string): Promise<Diagram> {
-  let diagram = cache.get(source);
-  if (diagram) {
-    cache.delete(source); // keep recently used entries last
-  } else {
-    diagram = renderDiagram(source);
-    const oldest = cache.keys().next();
-    if (cache.size >= cacheLimit && !oldest.done) cache.delete(oldest.value);
-  }
-  cache.set(source, diagram);
-  return diagram;
+/** Rendered diagrams by (theme, source), so unchanged diagrams are not rendered again. */
+const diagramForKey = boundedCache<string, Promise<Diagram>>(64, (key) => {
+  const sep = key.indexOf("\0");
+  const theme = key.slice(0, sep) as "dark" | "default";
+  return renderDiagram(key.slice(sep + 1), theme);
+});
+
+function diagramFor(source: string, theme: "dark" | "default" = currentMermaidTheme()) {
+  return diagramForKey(`${theme}\0${source}`);
 }
 
 /**
@@ -80,78 +86,36 @@ function show(dom: HTMLElement, diagram: Diagram) {
   }
 }
 
-class MermaidWidget extends WidgetType {
-  constructor(readonly source: string) {
-    super();
-  }
-
-  override eq(other: MermaidWidget): boolean {
-    return other.source === this.source;
-  }
-
-  override get estimatedHeight(): number {
-    return 160;
-  }
-
-  toDOM(view: EditorView): HTMLElement {
-    const dom = document.createElement("div");
-    dom.className = "cm-mint-mermaid";
-    dom.dataset.state = "loading";
-    void diagramFor(this.source).then((diagram) => {
-      show(dom, diagram);
-      view.requestMeasure();
-    });
-    // Clicking the diagram moves the cursor into the block: its source shows.
-    dom.addEventListener("mousedown", (event) => {
-      event.preventDefault();
-      view.dispatch({ selection: { anchor: view.posAtDOM(dom) } });
-      view.focus();
-    });
-    return dom;
-  }
-}
-
-function isMermaidBlock(node: SyntaxNode, state: EditorState): boolean {
-  const info = node.getChild("CodeInfo");
-  if (!info) return false;
-  const language = state.sliceDoc(info.from, info.to).trim().split(/\s/)[0] ?? "";
-  return language.toLowerCase() === "mermaid";
-}
-
-const renderer: PreviewRenderer = {
-  nodes: ["FencedCode"],
-  scope: "block",
-  matches: isMermaidBlock,
-  render(node, cx) {
-    const { doc } = cx.state;
-    // Block widgets replace whole lines; fences inside containers (lists,
-    // quotes) do not start their line and stay as source.
-    if (doc.lineAt(node.from).from !== node.from || doc.lineAt(node.to).to !== node.to) return;
-    if (cx.touchesSelectedLines(node.from, node.to)) return;
-    const code = node.getChild("CodeText");
-    const source = code ? cx.state.sliceDoc(code.from, code.to) : "";
-    cx.add(
-      node.from,
-      node.to,
-      Decoration.replace({ widget: new MermaidWidget(source), block: true }),
-    );
-    return false;
+const renderer = fencedCodePreview(
+  {
+    language: "mermaid",
+    render(source, view) {
+      const dom = document.createElement("div");
+      dom.className = "cm-mint-mermaid";
+      dom.dataset.state = "loading";
+      void diagramFor(source).then((diagram) => {
+        show(dom, diagram);
+        view.requestMeasure();
+      });
+      return dom;
+    },
   },
-};
+  { estimatedHeight: 160 },
+);
 
 const theme = EditorView.baseTheme({
   ".cm-mint-mermaid": {
     display: "flex",
     justifyContent: "center",
-    padding: "8px 0",
+    padding: "10px 0",
     cursor: "text",
   },
   ".cm-mint-mermaid[data-state=loading]": { minHeight: "80px" },
   ".cm-mint-mermaid svg": { maxWidth: "100%", height: "auto" },
   ".cm-mint-mermaid-error": {
     width: "100%",
-    padding: "8px 12px",
-    borderRadius: "4px",
+    padding: "10px 14px",
+    borderRadius: "6px",
     whiteSpace: "pre-wrap",
     fontFamily: "var(--mint-font-code, monospace)",
     fontSize: "0.85em",

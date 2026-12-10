@@ -195,6 +195,27 @@ const paths = {
       <path d="M4 9.500h16M9.5 9.500V20" />
     </>
   ),
+  backlinks: <path d="M9 6l-6 6 6 6M4.5 12h9a6 6 0 0 0 6-6V3" />,
+  bookmark: <path d="M6 3.5h12v17l-6-4.5-6 4.5z" />,
+  outline: <path d="M4 6h16M8 12h12M8 18h12" />,
+  panelLeftClose: (
+    <>
+      <rect x="3" y="4.5" width="18" height="15" rx="2.5" />
+      <path d="M9.5 4.5v15M16 9.5L13.5 12l2.5 2.5" />
+    </>
+  ),
+  filePlus: (
+    <>
+      <path d="M14 3.5H7a1 1 0 0 0-1 1v15a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-11L14 3.5z" />
+      <path d="M14 3.5v4.5h4M12 11.5v5M9.5 14h5" />
+    </>
+  ),
+  folderPlus: (
+    <>
+      <path d="M3.5 7a1.5 1.5 0 0 1 1.5-1.5h4l2 2.5h8a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 17.5z" />
+      <path d="M12 11v5M9.5 13.5h5" />
+    </>
+  ),
 } as const satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof paths;

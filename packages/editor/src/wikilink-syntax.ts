@@ -19,7 +19,15 @@ export const wikilinkSyntax: MarkdownConfig = {
           end++;
         }
         if (cx.char(end) !== 93 || cx.char(end + 1) !== 93) return -1;
-        const targetEnd = bar < 0 ? end : bar;
+        let targetEnd = bar < 0 ? end : bar;
+        if (bar >= 0) {
+          let slashes = 0;
+          while (targetEnd - 1 - slashes >= pos + 2 && cx.char(targetEnd - 1 - slashes) === 92) {
+            slashes++;
+          }
+          // Inside GFM tables, `[[note\|alias]]` escapes the pipe so the cell doesn't split.
+          if ((slashes & 1) === 1) targetEnd--;
+        }
         const target = cx.slice(pos + 2, targetEnd).trim();
         if (!target || target === "#") return -1;
         const children = [cx.elt("WikilinkTarget", pos + 2, targetEnd)];

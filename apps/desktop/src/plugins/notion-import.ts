@@ -1,5 +1,6 @@
 import { defaultDialect, headingAnchors, htmlToMarkdown } from "@mint/markdown";
 import { unzipSync } from "fflate";
+import { reasonOf } from "../errors.ts";
 import type { Translate } from "../i18n/index.ts";
 import { baseName, joinPath, parentPath } from "../paths.ts";
 import type { Platform } from "../platform/platform.ts";
@@ -160,9 +161,7 @@ export async function importNotion(
     checkGrant();
     await platform.rename(stage, destination).catch((error: unknown) => {
       // The platform words this in English with the full path; the writer chose only the name.
-      if (
-        /already exists|file exists/i.test(error instanceof Error ? error.message : String(error))
-      )
+      if (/already exists|file exists/i.test(reasonOf(error)))
         throw new NotionImportError(t("notion.exists", { name }));
       throw error;
     });

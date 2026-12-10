@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
+import { useZoteroLibrary, ZoteroPager } from "../ai/useZoteroLibrary.tsx";
 import { useT } from "../i18n/index.ts";
-import type { Platform, ZoteroPage } from "../platform/platform.ts";
+import type { Platform } from "../platform/platform.ts";
 import { Icon } from "../ui/Icon.tsx";
 import { useModalDialog } from "../window/useModalDialog.ts";
 import { canCite } from "./host.ts";
@@ -35,29 +36,18 @@ function Picker({ id, platform, granted, insert, onClose }: Props & { onClose():
   const t = useT();
   const { props, close } = useModalDialog(onClose);
   const [start, setStart] = useState(0);
-  const [page, setPage] = useState<ZoteroPage | null>(null);
-  const [error, setError] = useState<
-    "zotero.unavailable" | "zotero.denied" | "zotero.noDraft" | null
-  >(null);
+  const { results, failed, load, reset } = useZoteroLibrary(platform);
+  const [actionError, setActionError] = useState<"zotero.denied" | "zotero.noDraft" | null>(null);
   useEffect(() => {
-    let current = true;
-    setPage(null);
-    setError(null);
-    if (granted && canCite(id)) {
-      void platform.listZoteroItems(start).then(
-        (result) => {
-          if (current && canCite(id)) setPage(result);
-        },
-        () => {
-          if (current) setError("zotero.unavailable");
-        },
-      );
-    }
-    return () => {
-      current = false;
-    };
-  }, [id, platform, granted, start]);
-  const failure = granted ? error : "zotero.denied";
+    setActionError(null);
+    if (granted && canCite(id)) void load("", start, () => canCite(id));
+    else reset();
+    return reset;
+  }, [id, granted, start, load, reset]);
+  const failure = !granted
+    ? "zotero.denied"
+    : (actionError ?? (failed ? "zotero.unavailable" : null));
+  const page = results?.page ?? null;
   return (
     <dialog
       {...props}
@@ -82,12 +72,12 @@ function Picker({ id, platform, granted, insert, onClose }: Props & { onClose():
                   className="mint-list-item"
                   onClick={() => {
                     if (!canCite(id)) {
-                      setError("zotero.denied");
+                      setActionError("zotero.denied");
                       return;
                     }
                     const title = item.title.replace(/[\\[\]*_`<>~]/g, "\\$&");
                     if (insert(`[${title}](zotero://select/library/items/${item.key})`)) close();
-                    else setError("zotero.noDraft");
+                    else setActionError("zotero.noDraft");
                   }}
                 >
                   <Icon name="book" size={14} className="shrink-0 text-(--mint-muted)" />
@@ -96,24 +86,7 @@ function Picker({ id, platform, granted, insert, onClose }: Props & { onClose():
               </li>
             ))}
           </ul>
-          {start > 0 && (
-            <button
-              className="mint-btn mint-btn-sm mt-3 me-2"
-              type="button"
-              onClick={() => setStart(start - 50)}
-            >
-              {t("zotero.previous")}
-            </button>
-          )}
-          {page.next && (
-            <button
-              className="mint-btn mint-btn-sm mt-3"
-              type="button"
-              onClick={() => setStart(start + 50)}
-            >
-              {t("zotero.more")}
-            </button>
-          )}
+          <ZoteroPager start={start} hasNext={page.next} onNavigate={setStart} variant="outline" />
         </>
       )}
       <div className="mt-4 flex justify-end">

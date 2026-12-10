@@ -9,6 +9,7 @@ import {
 } from "../paths.ts";
 import type { Platform } from "../platform/platform.ts";
 import type { Settings } from "../settings/schema.ts";
+import { imageExtensionByMime } from "./image-mime.ts";
 
 /** The part of the editor's host adapter that deals with images. */
 export type ImageHost = Required<Pick<HostAdapter, "resolveImageUrl" | "saveImage">>;
@@ -125,16 +126,6 @@ function fileUrlPath(path: string): string | null {
   return /^\/[a-z]:\//i.test(local) ? local.slice(1) : local;
 }
 
-const extensions: Readonly<Record<string, string>> = {
-  "image/png": "png",
-  "image/jpeg": "jpg",
-  "image/gif": "gif",
-  "image/webp": "webp",
-  "image/svg+xml": "svg",
-  "image/bmp": "bmp",
-  "image/avif": "avif",
-};
-
 /**
  * The file name to save an image under. A dropped file keeps its name; a
  * pasted image (a screenshot, whose clipboard name is meaningless) is named
@@ -145,7 +136,8 @@ function assetName(file: ImageFile): string {
   const name = file.name.replace(/[\\/:*?"<>|\0]/g, "-").trim();
   if (file.origin === "drop" && name !== "" && !name.startsWith(".")) return name;
   const extension =
-    extensions[file.type] ?? (name.includes(".") ? name.slice(name.lastIndexOf(".") + 1) : "png");
+    imageExtensionByMime[file.type] ??
+    (name.includes(".") ? name.slice(name.lastIndexOf(".") + 1) : "png");
   return `image-${timestamp(new Date())}.${extension}`;
 }
 

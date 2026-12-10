@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use grep_matcher::Matcher;
+use grep_matcher::{LineTerminator, Matcher};
 use grep_regex::{RegexMatcher, RegexMatcherBuilder};
 use grep_searcher::sinks::UTF8;
 use grep_searcher::{BinaryDetection, Searcher, SearcherBuilder};
@@ -73,7 +73,7 @@ impl Search {
             .case_insensitive(!query.case_sensitive)
             .word(query.whole_word)
             .fixed_strings(!query.regexp)
-            .line_terminator(Some(b'\n'))
+            .crlf(true)
             .build(&query.pattern)
             .map_err(|e| e.to_string())?;
         Ok(Self { matcher })
@@ -93,11 +93,13 @@ impl Search {
     ) -> SearchSummary {
         let mut searcher = SearcherBuilder::new()
             .line_number(true)
+            .line_terminator(LineTerminator::crlf())
             // Keep a BOM in line 1 so offsets agree with the editor's text.
             .bom_sniffing(false)
             .binary_detection(BinaryDetection::quit(b'\0'))
             .build();
         let mut found = 0;
+        let mut truncated = false;
         for path in walk::list_files(root, extensions) {
             if cancelled.load(Ordering::Relaxed) {
                 break;
@@ -107,8 +109,13 @@ impl Search {
                 .and_then(|name| name.to_str())
                 .is_some_and(|name| self.matches_label(name));
             // Keep finding file names even after reaching the matching-line limit.
-            let lines = if found < MAX_LINES {
-                self.search_file(&mut searcher, &path, MAX_LINES - found, cancelled)
+            let lines = if !truncated {
+                let (file_lines, more) =
+                    self.search_file(&mut searcher, &path, MAX_LINES - found, cancelled);
+                if more {
+                    truncated = true;
+                }
+                file_lines
             } else {
                 Vec::new()
             };
@@ -121,9 +128,7 @@ impl Search {
                 });
             }
         }
-        SearchSummary {
-            truncated: found >= MAX_LINES,
-        }
+        SearchSummary { truncated }
     }
 
     fn search_file(
@@ -132,25 +137,30 @@ impl Search {
         path: &Path,
         limit: usize,
         cancelled: &AtomicBool,
-    ) -> Vec<LineMatch> {
+    ) -> (Vec<LineMatch>, bool) {
         let mut lines = Vec::new();
+        let mut more = false;
         let sink = UTF8(|line, text| {
             let text = text.trim_end_matches(['\n', '\r']);
             let ranges = self.ranges(text);
             if !ranges.is_empty() {
+                if lines.len() >= limit {
+                    more = true;
+                    return Ok(false);
+                }
                 lines.push(LineMatch {
                     line,
                     text: text.to_string(),
                     ranges,
                 });
             }
-            Ok(lines.len() < limit && !cancelled.load(Ordering::Relaxed))
+            Ok(!cancelled.load(Ordering::Relaxed))
         });
         if searcher.search_path(&self.matcher, path, sink).is_err() {
             // Not UTF-8 or unreadable: a document MINT cannot open anyway.
-            return Vec::new();
+            return (Vec::new(), false);
         }
-        lines
+        (lines, more)
     }
 
     /// File names and rendered headings follow the same rules as line hits.
@@ -166,9 +176,26 @@ impl Search {
     /// Non-empty matches in `text`, as UTF-16 offsets.
     fn ranges(&self, text: &str) -> Vec<[u32; 2]> {
         let mut ranges = Vec::new();
+        if text.is_ascii() {
+            let _ = self.matcher.find_iter(text.as_bytes(), |m| {
+                if !m.is_empty() {
+                    ranges.push([m.start() as u32, m.end() as u32]);
+                }
+                true
+            });
+            return ranges;
+        }
+        let mut byte_pos = 0usize;
+        let mut utf16_pos = 0u32;
         let _ = self.matcher.find_iter(text.as_bytes(), |m| {
             if !m.is_empty() {
-                ranges.push([utf16_len(&text[..m.start()]), utf16_len(&text[..m.end()])]);
+                if m.start() > byte_pos {
+                    utf16_pos += utf16_len(&text[byte_pos..m.start()]);
+                }
+                let start = utf16_pos;
+                utf16_pos += utf16_len(&text[m.start()..m.end()]);
+                byte_pos = m.end();
+                ranges.push([start, utf16_pos]);
             }
             true
         });
@@ -352,5 +379,33 @@ mod tests {
                 });
         assert_eq!(lines, MAX_LINES);
         assert!(summary.truncated);
+    }
+
+    #[test]
+    fn exact_line_limit_is_not_truncated() {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "a.md", &"x\n".repeat(MAX_LINES));
+        write(dir.path(), "b.md", "nothing\n");
+        let mut lines = 0;
+        let summary =
+            Search::new(&query("x"))
+                .unwrap()
+                .run(dir.path(), &[], &AtomicBool::new(false), |f| {
+                    lines += f.lines.len()
+                });
+        assert_eq!(lines, MAX_LINES);
+        assert!(!summary.truncated);
+    }
+
+    #[test]
+    fn crlf_end_anchor_matches_before_carriage_return() {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "a.md", "hello\r\nworld\n");
+        let regexp = SearchQuery {
+            regexp: true,
+            ..query("hello$")
+        };
+        let hits = search(dir.path(), &regexp);
+        assert_eq!(hits, vec![("a.md".to_string(), 1, vec![[0, 5]])]);
     }
 }

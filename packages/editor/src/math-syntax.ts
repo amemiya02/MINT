@@ -90,20 +90,25 @@ export const MathSyntax: MarkdownConfig = {
         let pos = start + 1;
         while (pos < cx.end && cx.char(pos) === dollar) pos++;
         const size = pos - start;
-        for (let run = 0; pos < cx.end; pos++) {
-          if (cx.char(pos) !== dollar) {
-            run = 0;
-            continue;
-          }
-          run++;
-          if (run === size && cx.char(pos + 1) !== dollar) {
+        const text = cx.text;
+        const offset = cx.offset;
+        const endIdx = cx.end - offset;
+        let idx = pos - offset;
+        while (idx < endIdx) {
+          const hit = text.indexOf("$", idx);
+          if (hit < 0 || hit >= endIdx) return -1;
+          let runEnd = hit + 1;
+          while (runEnd < endIdx && text.charCodeAt(runEnd) === dollar) runEnd++;
+          if (runEnd - hit === size) {
+            const closeEnd = offset + runEnd;
             return cx.addElement(
-              cx.elt("InlineMath", start, pos + 1, [
+              cx.elt("InlineMath", start, closeEnd, [
                 cx.elt("MathMark", start, start + size),
-                cx.elt("MathMark", pos + 1 - size, pos + 1),
+                cx.elt("MathMark", closeEnd - size, closeEnd),
               ]),
             );
           }
+          idx = runEnd;
         }
         return -1;
       },

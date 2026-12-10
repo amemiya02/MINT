@@ -1,18 +1,12 @@
-import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { EditorSelection, type EditorState, type Extension } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
+import { findAncestor } from "./helpers.ts";
 import { type PreviewContext, type PreviewRenderer, previewRenderer } from "./preview.ts";
 
 /** The fenced code block around `pos`, if any. */
 function fencedCodeAt(state: EditorState, pos: number): SyntaxNode | null {
-  const tree = ensureSyntaxTree(state, pos, 200) ?? syntaxTree(state);
-  for (const side of [1, -1] as const) {
-    for (let node: SyntaxNode | null = tree.resolveInner(pos, side); node; node = node.parent) {
-      if (node.name === "FencedCode") return node;
-    }
-  }
-  return null;
+  return findAncestor(state, pos, (node) => (node.name === "FencedCode" ? node : null), 200);
 }
 
 /** Where a block's language (info string) is, or would be inserted. */
@@ -67,6 +61,36 @@ class LanguageLabel extends WidgetType {
 
 export const codeBlockPhrases = ["Copy code block", "Copied", "Copy failed"] as const;
 
+function copySvg(copied: boolean): SVGSVGElement {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("width", "14");
+  svg.setAttribute("height", "14");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.75");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  if (copied) {
+    const poly = document.createElementNS(ns, "polyline");
+    poly.setAttribute("points", "20 6 9 17 4 12");
+    svg.append(poly);
+  } else {
+    const rect = document.createElementNS(ns, "rect");
+    rect.setAttribute("width", "14");
+    rect.setAttribute("height", "14");
+    rect.setAttribute("x", "8");
+    rect.setAttribute("y", "8");
+    rect.setAttribute("rx", "2");
+    const path = document.createElementNS(ns, "path");
+    path.setAttribute("d", "M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2");
+    svg.append(rect, path);
+  }
+  return svg;
+}
+
 class CopyCodeButton extends WidgetType {
   constructor(readonly writeClipboardText: (text: string) => Promise<void>) {
     super();
@@ -79,6 +103,7 @@ class CopyCodeButton extends WidgetType {
     button.type = "button";
     button.title = view.state.phrase("Copy code block");
     button.setAttribute("aria-label", button.title);
+    button.append(copySvg(false));
     const status = document.createElement("span");
     status.setAttribute("role", "status");
     control.append(button, status);
@@ -105,8 +130,10 @@ class CopyCodeButton extends WidgetType {
       if (current !== attempt || !control.isConnected) return;
       clearTimeout(timer);
       status.textContent = view.state.phrase(message);
+      if (message === "Copied") button.replaceChildren(copySvg(true));
       timer = setTimeout(() => {
         status.textContent = "";
+        button.replaceChildren(copySvg(false));
       }, 2000);
     });
     return control;
@@ -115,13 +142,22 @@ class CopyCodeButton extends WidgetType {
 
 const codeLine = Decoration.line({ class: "cm-mint-codeblock" });
 const openingLine = Decoration.line({ class: "cm-mint-codeblock cm-mint-codeblock-opening" });
+const closingLine = Decoration.line({ class: "cm-mint-codeblock cm-mint-codeblock-closing" });
+const singleLine = Decoration.line({
+  class: "cm-mint-codeblock cm-mint-codeblock-opening cm-mint-codeblock-closing",
+});
 
 function render(block: SyntaxNode, cx: PreviewContext, copyButton: Decoration) {
   const { doc } = cx.state;
   const first = doc.lineAt(block.from);
   const last = doc.lineAt(block.to);
-  cx.line(first.from, openingLine);
-  for (let n = first.number + 1; n <= last.number; n++) cx.line(doc.line(n).from, codeLine);
+  if (first.number === last.number) {
+    cx.line(first.from, singleLine);
+  } else {
+    cx.line(first.from, openingLine);
+    for (let n = first.number + 1; n < last.number; n++) cx.line(doc.line(n).from, codeLine);
+    cx.line(last.from, closingLine);
+  }
   cx.add(block.from, block.from, copyButton);
   // Like other block widgets, the source comes back while the cursor is in the block.
   if (cx.touchesSelectedLines(block.from, block.to)) return;
@@ -141,7 +177,9 @@ function render(block: SyntaxNode, cx: PreviewContext, copyButton: Decoration) {
 const theme = EditorView.baseTheme({
   ".cm-mint-codeblock": {
     fontFamily: "var(--mint-font-code, monospace)",
-    paddingLeft: "0.8em",
+    fontSize: "0.92em",
+    paddingLeft: "1em",
+    paddingRight: "1em",
     position: "relative",
     // CodeMirror draws selections below the text. Paint the background below that layer.
     "&::before": {
@@ -151,21 +189,47 @@ const theme = EditorView.baseTheme({
       zIndex: "-3",
       pointerEvents: "none",
       backgroundColor: "var(--mint-code-bg, rgba(127, 127, 127, 0.1))",
+      borderInline: "1px solid var(--mint-line, rgba(127, 127, 127, 0.14))",
+    },
+  },
+  ".cm-mint-codeblock-opening": {
+    display: "flow-root",
+    paddingTop: "0.2em",
+    "&::before": {
+      borderTop: "1px solid var(--mint-line, rgba(127, 127, 127, 0.14))",
+      borderTopLeftRadius: "8px",
+      borderTopRightRadius: "8px",
+    },
+  },
+  ".cm-mint-codeblock-closing": {
+    paddingBottom: "0.25em",
+    "&::before": {
+      borderBottom: "1px solid var(--mint-line, rgba(127, 127, 127, 0.14))",
+      borderBottomLeftRadius: "8px",
+      borderBottomRightRadius: "8px",
     },
   },
   ".cm-mint-code-language": {
     float: "right",
     marginInlineEnd: "0.4em",
     cursor: "pointer",
-    fontSize: "0.8em",
+    fontFamily: "var(--mint-font-ui, sans-serif)",
+    fontSize: "0.75em",
+    fontWeight: "500",
+    letterSpacing: "0.02em",
     color: "var(--mint-marker, #8a9099)",
+    padding: "1px 6px",
+    borderRadius: "4px",
+    "&:hover": {
+      color: "var(--mint-fg, inherit)",
+      backgroundColor: "var(--mint-hover, rgba(127, 127, 127, 0.12))",
+    },
   },
-  ".cm-mint-codeblock-opening": { display: "flow-root" },
   ".cm-mint-copy-code": {
     float: "right",
     position: "relative",
     display: "inline-flex",
-    marginInlineEnd: "0.25em",
+    marginInlineEnd: "0.15em",
     "& button": {
       display: "grid",
       placeContent: "center",
@@ -173,20 +237,14 @@ const theme = EditorView.baseTheme({
       minBlockSize: "24px",
       padding: "0",
       border: "0",
-      borderRadius: "4px",
+      borderRadius: "5px",
       background: "transparent",
-      color: "inherit",
+      color: "var(--mint-muted, #8a9099)",
       cursor: "pointer",
+      transition: "background-color 110ms ease, color 110ms ease",
       "&:hover, &:focus-visible": {
         backgroundColor: "var(--mint-hover, rgba(127, 127, 127, 0.15))",
-      },
-      "&::before": {
-        content: '""',
-        width: "9px",
-        height: "11px",
-        border: "1px solid currentColor",
-        borderRadius: "2px",
-        boxShadow: "-3px -3px 0 -1px var(--mint-code-bg, Canvas), -3px -3px 0 currentColor",
+        color: "var(--mint-fg, inherit)",
       },
     },
     "& [role=status]": {
@@ -194,11 +252,14 @@ const theme = EditorView.baseTheme({
       insetBlockStart: "100%",
       insetInlineEnd: "0",
       zIndex: "1",
-      padding: "2px 6px",
-      borderRadius: "4px",
+      marginTop: "2px",
+      padding: "2px 7px",
+      borderRadius: "5px",
       backgroundColor: "var(--mint-fg, CanvasText)",
       color: "var(--mint-bg, Canvas)",
-      fontSize: "0.8em",
+      fontFamily: "var(--mint-font-ui, sans-serif)",
+      fontSize: "0.75em",
+      fontWeight: "500",
       whiteSpace: "nowrap",
       pointerEvents: "none",
       "&:empty": { opacity: "0" },

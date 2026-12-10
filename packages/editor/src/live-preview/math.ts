@@ -6,10 +6,29 @@ import { Decoration, EditorView, WidgetType } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
 import katex from "katex";
 import { mathSource } from "../math-syntax.ts";
+import { boundedCache, revealOnClick } from "./helpers.ts";
 import { type PreviewContext, type PreviewRenderer, previewRenderer } from "./preview.ts";
 
 /** Class on every rendered formula (inline or block). */
 export const mathClass = "cm-mint-math";
+
+type RenderedMath = { readonly html: string } | { readonly error: string };
+
+const renderMathCached = boundedCache<string, RenderedMath>(512, (key) => {
+  const display = key.startsWith("D:");
+  const tex = key.slice(2);
+  try {
+    return {
+      html: katex.renderToString(tex, {
+        displayMode: display,
+        throwOnError: true,
+        strict: "ignore",
+      }),
+    };
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) };
+  }
+});
 
 /**
  * A formula rendered with KaTeX. A malformed formula shows KaTeX's error
@@ -37,24 +56,15 @@ class MathWidget extends WidgetType {
   toDOM(view: EditorView): HTMLElement {
     const dom: HTMLElement = document.createElement(this.display ? "div" : "span");
     dom.className = `${mathClass} ${mathClass}-${this.display ? "block" : "inline"}`;
-    try {
-      katex.render(this.tex, dom, {
-        displayMode: this.display,
-        throwOnError: true,
-        strict: "ignore",
-      });
-    } catch (error) {
+    const rendered = renderMathCached(`${this.display ? "D:" : "I:"}${this.tex}`);
+    if ("html" in rendered) {
+      dom.innerHTML = rendered.html;
+    } else {
       dom.classList.add(`${mathClass}-error`);
-      dom.textContent = error instanceof Error ? error.message : String(error);
+      dom.textContent = rendered.error;
       dom.title = this.tex;
     }
-    dom.addEventListener("mousedown", (event) => {
-      if (event.button !== 0) return;
-      event.preventDefault();
-      const anchor = view.posAtDOM(dom) + this.cursorOffset;
-      view.dispatch({ selection: { anchor }, scrollIntoView: true });
-      view.focus();
-    });
+    revealOnClick(dom, view, { offset: this.cursorOffset });
     return dom;
   }
 

@@ -53,16 +53,17 @@ const renderer: PreviewRenderer = {
 
 const theme = EditorView.baseTheme({
   ".cm-mint-blockquote": {
-    borderLeft: "3px solid var(--mint-border, #d0d7de)",
-    paddingLeft: "0.8em",
+    borderLeft:
+      "2.5px solid color-mix(in srgb, var(--mint-accent, #2f7d6d) 55%, var(--mint-border, #d0d7de))",
+    paddingLeft: "1em",
     color: "var(--mint-quote-fg, inherit)",
   },
   ".cm-mint-hr": {
     display: "inline-block",
     width: "100%",
     border: "none",
-    borderTop: "1px solid var(--mint-border, #d0d7de)",
-    margin: "0",
+    borderTop: "1px solid var(--mint-line, var(--mint-border, #d0d7de))",
+    margin: "0.25em 0",
     verticalAlign: "middle",
   },
 });

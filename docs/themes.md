@@ -129,7 +129,7 @@ MINT 会在 `<html>` 上设置 `data-appearance="light"` 或 `data-appearance="d
 | `--mint-find-current` | 查找时当前匹配项的背景 | `#ffb84d` |
 | `--mint-focus-dimmed-opacity` | 专注模式下当前段落以外内容的不透明度 | `0.35` |
 
-基础暗色值见 `apps/desktop/src/theme/builtin.css`。Sage 的亮暗配色见 `apps/desktop/src/theme/sage.css`。
+基础暗色值见 `apps/desktop/src/theme/builtin.css`。内置主题的亮暗配色见 `apps/desktop/src/theme/catalog.ts`。
 
 ## 可覆盖的选择器
 

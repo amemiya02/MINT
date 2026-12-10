@@ -39,6 +39,7 @@ import {
   findCommand,
   type ShellCommandId,
 } from "./commands.ts";
+import { reasonOf } from "./errors.ts";
 import { ExportDialog } from "./export/ExportDialog.tsx";
 import { FindBar, type FindMode } from "./find/FindBar.tsx";
 import { Bookmarks } from "./folder/Bookmarks.tsx";
@@ -819,40 +820,40 @@ function Window({ platform, store, recovery, onEdited }: WindowProps) {
           )}
         <div className="flex min-w-0 flex-1 flex-col md:flex-row">
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-            {tabs.length > 0 && (
-              <div
-                className={
-                  selected.reference === null
-                    ? "grid"
-                    : "grid grid-cols-2 divide-x divide-(--mint-line)"
-                }
-              >
-                <div className="flex min-w-0">
-                  <div className="min-w-0 flex-1">
-                    <TabBar pane="primary" />
-                  </div>
-                  {selected.reference === null && (
-                    <WritingTasks
-                      tasks={writingTasks}
-                      onAllTasks={() => run.current("edit.allWritingTasks")}
-                      onReveal={(task) => void openWritingTask(task)}
-                    />
-                  )}
-                </div>
-                {selected.reference !== null && (
-                  <div className="flex min-w-0">
-                    <div className="min-w-0 flex-1">
-                      <TabBar pane="reference" />
+            {tabs.length > 0 &&
+              (() => {
+                const tasksControl = (
+                  <WritingTasks
+                    tasks={writingTasks}
+                    onAllTasks={() => run.current("edit.allWritingTasks")}
+                    onReveal={(task) => void openWritingTask(task)}
+                  />
+                );
+                return (
+                  <div
+                    className={
+                      selected.reference === null
+                        ? "grid"
+                        : "grid grid-cols-2 divide-x divide-(--mint-line)"
+                    }
+                  >
+                    <div className="flex min-w-0">
+                      <div className="min-w-0 flex-1">
+                        <TabBar pane="primary" />
+                      </div>
+                      {selected.reference === null && tasksControl}
                     </div>
-                    <WritingTasks
-                      tasks={writingTasks}
-                      onAllTasks={() => run.current("edit.allWritingTasks")}
-                      onReveal={(task) => void openWritingTask(task)}
-                    />
+                    {selected.reference !== null && (
+                      <div className="flex min-w-0">
+                        <div className="min-w-0 flex-1">
+                          <TabBar pane="reference" />
+                        </div>
+                        {tasksControl}
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
-            )}
+                );
+              })()}
             {find && active && (
               <FindBar
                 mode={find.mode}
@@ -1167,8 +1168,4 @@ function errorMessage(t: Translate, error: TabError): string {
   if ("fragment" in error) return t(`error.${error.kind}`, { fragment: error.fragment });
   const params = { path: error.path, reason: error.reason };
   return t(`error.${error.kind}`, params);
-}
-
-function reasonOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

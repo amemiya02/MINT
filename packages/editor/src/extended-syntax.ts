@@ -34,10 +34,30 @@ export const highlightSyntax: MarkdownConfig = {
         if (next !== EQUALS || cx.char(pos + 1) !== EQUALS || cx.char(pos + 2) === EQUALS) {
           return -1;
         }
-        // Only at the start of a run of `=` (an escaped `=` before it does not count).
-        if (cx.char(pos - 1) === EQUALS && cx.char(pos - 2) !== BACKSLASH) return -1;
-        const before = cx.slice(pos - 1, pos);
-        const after = cx.slice(pos + 2, pos + 3);
+        // Only at the start of a run of `=` (an unescaped `=` before it belongs to a longer run).
+        if (cx.char(pos - 1) === EQUALS) {
+          let slashes = 0;
+          while (cx.char(pos - 2 - slashes) === BACKSLASH) slashes++;
+          if ((slashes & 1) === 0) return -1;
+        }
+        const prevLow = cx.char(pos - 1);
+        const beforeStart =
+          prevLow >= 0xdc00 &&
+          prevLow <= 0xdfff &&
+          cx.char(pos - 2) >= 0xd800 &&
+          cx.char(pos - 2) <= 0xdbff
+            ? pos - 2
+            : pos - 1;
+        const nextHigh = cx.char(pos + 2);
+        const afterEnd =
+          nextHigh >= 0xd800 &&
+          nextHigh <= 0xdbff &&
+          cx.char(pos + 3) >= 0xdc00 &&
+          cx.char(pos + 3) <= 0xdfff
+            ? pos + 4
+            : pos + 3;
+        const before = cx.slice(beforeStart, pos);
+        const after = cx.slice(pos + 2, afterEnd);
         const sBefore = /\s|^$/.test(before);
         const sAfter = /\s|^$/.test(after);
         const pBefore = Punctuation.test(before);
@@ -116,7 +136,11 @@ export const tocSyntax: MarkdownConfig = {
       name: "TableOfContents",
       before: "LinkReference",
       parse(cx: BlockContext, line: Line) {
-        if (line.indent - line.baseIndent >= 4 || !tocLine.test(line.text.slice(line.pos))) {
+        if (
+          line.next !== 91 /* '[' */ ||
+          line.indent - line.baseIndent >= 4 ||
+          !tocLine.test(line.text.slice(line.pos))
+        ) {
           return false;
         }
         const from = cx.lineStart + line.pos;
