@@ -135,7 +135,7 @@ async function withTools<T>(
       {
         protocolVersion: supportedVersions[0],
         capabilities: {},
-        clientInfo: { name: "MINT", version: "0.6.3" },
+        clientInfo: { name: "MINT", version: "0.7.0" },
       },
       initialize,
     );
