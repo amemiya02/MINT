@@ -118,18 +118,12 @@ def in_directory(names):
     ) is not None
 
 
-def has_path_button(name):
-    return find_control(
-        lambda node: node.getRoleName() == "toggle button" and node.name == name
-    ) is not None
-
-
 def enter_directory(component):
     last_click = 0.0
 
     def probe():
         nonlocal last_click
-        if has_path_button(component):
+        if in_directory({component}):
             return True
         now = time.monotonic()
         if now - last_click >= 0.6:

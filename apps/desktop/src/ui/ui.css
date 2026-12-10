@@ -224,15 +224,14 @@
     cursor: pointer;
     transition:
       background-color 120ms ease,
-      color 120ms ease,
-      transform 140ms cubic-bezier(0.23, 1, 0.32, 1);
+      color 120ms ease;
   }
   .mint-icon-btn:hover:not(:disabled) {
     background: var(--mint-hover);
     color: var(--mint-fg);
   }
   .mint-icon-btn:active:not(:disabled) {
-    transform: scale(0.95);
+    background: color-mix(in srgb, var(--mint-fg) 10%, transparent);
   }
   .mint-icon-btn[aria-pressed="true"] {
     background: var(--mint-accent-soft);
