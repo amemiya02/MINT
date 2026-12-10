@@ -156,6 +156,12 @@ function Window({ platform, store, recovery, onEdited }: WindowProps) {
     setFolderSearch,
   } = useOverlays();
   const { shortcuts, wikilinkFolders } = useSettings().settings;
+  // Unrelated settings.json reloads allocate a fresh shortcuts object; keep the reference stable by value.
+  const shortcutsKey = JSON.stringify(shortcuts);
+  const stableShortcuts = useMemo(
+    () => JSON.parse(shortcutsKey) as typeof shortcuts,
+    [shortcutsKey],
+  );
   const active = tabs.find((tab) => tab.id === activeId) ?? null;
   const [writingTasks, setWritingTasks] = useState<ReadonlyMap<string, WritingTask>>(
     () => new Map(),
@@ -660,8 +666,10 @@ function Window({ platform, store, recovery, onEdited }: WindowProps) {
   };
 
   useEffect(() => {
-    void platform.setMenu(buildMenu(t, (id) => run.current(id), shortcuts, !recordingShortcut));
-  }, [platform, t, shortcuts, recordingShortcut]);
+    void platform.setMenu(
+      buildMenu(t, (id) => run.current(id), stableShortcuts, !recordingShortcut),
+    );
+  }, [platform, t, stableShortcuts, recordingShortcut]);
 
   useEffect(
     () =>

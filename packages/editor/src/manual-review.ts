@@ -110,7 +110,7 @@ export class ManualReview {
         const newStart = toFileOffset(tr.state, fromB);
         changedGap ||= before.slice(oldEnd, oldStart) !== after.slice(newEnd, newStart);
         oldEnd = toFileOffset(tr.startState, toA);
-        newEnd = toFileOffset(tr.startState, toB);
+        newEnd = toFileOffset(tr.state, toB);
         inverse.push({
           from: newStart,
           to: newEnd,

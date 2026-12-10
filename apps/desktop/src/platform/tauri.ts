@@ -288,22 +288,32 @@ export function createTauriPlatform(): Platform {
       return "cancel";
     },
     setWindowTitle: (title) => getCurrentWindow().setTitle(title),
-    async setMenu(menu) {
-      const submenus = await Promise.all(
-        menu.map(async (m) =>
-          Submenu.new({ text: m.label, items: await Promise.all(m.items.map(toNativeItem)) }),
-        ),
-      );
-      windowMenu = await Menu.new({ items: submenus });
-      if (isMac) {
-        ensureMenuFollowsFocus();
-        // A lone window owns the app menu even when macOS opens a document in the background.
-        if ((await getCurrentWindow().isFocused()) || (await getAllWindows()).length === 1) {
-          await windowMenu.setAsAppMenu();
+    setMenu(menu) {
+      const generation = ++menuGeneration;
+      const run = async () => {
+        if (generation !== menuGeneration) return;
+        const submenus = await Promise.all(
+          menu.map(async (m) =>
+            Submenu.new({ text: m.label, items: await Promise.all(m.items.map(toNativeItem)) }),
+          ),
+        );
+        if (generation !== menuGeneration) return;
+        const next = await Menu.new({ items: submenus });
+        if (generation !== menuGeneration) return;
+        windowMenu = next;
+        if (isMac) {
+          ensureMenuFollowsFocus();
+          // A lone window owns the app menu even when macOS opens a document in the background.
+          if ((await getCurrentWindow().isFocused()) || (await getAllWindows()).length === 1) {
+            if (generation === menuGeneration) await next.setAsAppMenu();
+          }
+        } else {
+          await next.setAsWindowMenu(getCurrentWindow());
         }
-      } else {
-        await windowMenu.setAsWindowMenu(getCurrentWindow());
-      }
+      };
+      const done = menuInstall.then(run, run);
+      menuInstall = done.catch(() => {});
+      return done;
     },
     openWindow: () =>
       openWebviewWindow(`window-${crypto.randomUUID()}`, {
@@ -366,6 +376,8 @@ export function createTauriPlatform(): Platform {
 }
 
 let windowMenu: Menu | null = null;
+let menuGeneration = 0;
+let menuInstall: Promise<void> = Promise.resolve();
 let followingFocus = false;
 
 function ensureMenuFollowsFocus() {

@@ -121,11 +121,34 @@ async function instancePid() {
 /** WebDriver's keyboard targets the webview. Native menu accelerators belong to its GTK window. */
 async function nativeShortcut(chord: string) {
   const pid = await instancePid();
-  await exec(
-    "xdotool",
-    ["search", "--all", "--onlyvisible", "--pid", pid, "--name", "MINT$", "windowfocus", "--sync"],
-    { timeout: 5000 },
-  );
+  // `windowfocus --sync` returns when X11 changes focus, before GTK/WebKitGTK finishes FocusIn.
+  await until(
+    "the MINT window to receive native keyboard focus",
+    async () => {
+      await exec(
+        "xdotool",
+        [
+          "search",
+          "--all",
+          "--onlyvisible",
+          "--pid",
+          pid,
+          "--name",
+          "MINT$",
+          "windowfocus",
+          "--sync",
+        ],
+        { timeout: 5000 },
+      );
+      return (
+        (await command<boolean>("POST", `/session/${session}/execute/sync`, {
+          script: "return document.hasFocus();",
+          args: [],
+        })) || null
+      );
+    },
+    10_000,
+  ).catch(explain);
   await exec("xdotool", ["key", "--clearmodifiers", chord], { timeout: 5000 });
 }
 

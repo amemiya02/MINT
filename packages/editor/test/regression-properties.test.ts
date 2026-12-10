@@ -521,4 +521,41 @@ describe("verified implicit-assumption counterexamples & proven invariants (edit
     expect(a.editor.getText()).toBe("Start\n");
     expect(b.editor.getText()).toBe("Start\n");
   });
+
+  it("tracks revisions cleanly when undoing/redoing length-changing edits on BOM + mixed-EOL files", () => {
+    const opening = "Opening line.\nExtra opening detail.";
+    const closing = "Closing line.\nClosing detail.";
+    const shortClosing = "Short close.\nShort detail.";
+    const source = `\uFEFF${opening}\r\n\r\nMiddle line.\n\nKeep these spaces.  \r\n\r\n${closing}\r\n`;
+    const shared = new SharedDocument();
+    const { editor } = open(source, { document: shared });
+    shared.review.start();
+
+    const midFrom = source.indexOf("Middle line.");
+    editor.setSelection({ anchor: midFrom, head: midFrom + "Middle line.".length });
+    editor.execute("insertText", "Author's middle line.");
+    const afterAuthor = editor.getText();
+    expect(shared.review.getSnapshot()).toHaveLength(1);
+
+    const opFrom = afterAuthor.indexOf(opening);
+    const clFrom = afterAuthor.indexOf(closing);
+    editor.replaceRanges(
+      [
+        { from: opFrom, to: opFrom + opening.length, text: "Short opening." },
+        { from: clFrom, to: clFrom + closing.length, text: shortClosing },
+      ],
+      { lineEndings: "match", historyId: "h1" },
+    );
+    const afterAi = editor.getText();
+    expect(shared.review.getSnapshot()?.length).toBeGreaterThanOrEqual(3);
+
+    // Undoing expands the document back out while restoring mixed line endings; must not throw RangeError.
+    editor.execute("undo");
+    expect(editor.getText()).toBe(afterAuthor);
+    expect(shared.review.getSnapshot()).toHaveLength(1);
+
+    editor.execute("redo");
+    expect(editor.getText()).toBe(afterAi);
+    expect(shared.review.getSnapshot()?.length).toBeGreaterThanOrEqual(3);
+  });
 });
