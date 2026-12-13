@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 384" width="384" height="384" role="img" aria-labelledby="title">
+  <title id="title">MINT stacked logo</title>
+  <g id="symbol" transform="translate(76.8,12) scale(0.9)">
+    <path id="leaves" fill="#2F7D6D" d="M28 42 A91 91 0 0 1 119 133 A91 91 0 0 1 28 42 Z M228 42 A91 91 0 0 0 137 133 A91 91 0 0 0 228 42 Z"/>
+    <path id="stems" fill="#173B34" d="M28 102 V214 H72 V140.3 A109 109 0 0 1 28 102 Z M228 102 V214 H184 V140.3 A109 109 0 0 0 228 102 Z"/>
+  </g>
+  <g id="wordmark" transform="translate(54,234) scale(0.6)" fill="#173B34">
+    <path d="M32 150 V30 H54 L88 89 L122 30 H144 V150 H124 V64 L96 112.5 H80 L52 64 V150 Z"/>
+    <path d="M176 30 H196 V150 H176 Z"/>
+    <path d="M228 150 V30 H248 L296 113 V30 H316 V150 H296 L248 67 V150 Z"/>
+    <path d="M338 30 H428 V48 H393 V150 H373 V48 H338 Z"/>
+  </g>
+</svg>

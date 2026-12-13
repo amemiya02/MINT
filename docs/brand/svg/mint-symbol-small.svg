@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="title">
+  <title id="title">MINT logo symbol (small size 16-24px)</title>
+  <g id="symbol">
+    <path id="leaves" fill="#2F7D6D" d="M22 36 A95 95 0 0 1 117 131 A95 95 0 0 1 22 36 Z M234 36 A95 95 0 0 0 139 131 A95 95 0 0 0 234 36 Z"/>
+    <path id="stems" fill="#173B34" d="M22 104.3 V220 H68 V142.2 A117 117 0 0 1 22 104.3 Z M234 104.3 V220 H188 V142.2 A117 117 0 0 0 234 104.3 Z"/>
+  </g>
+</svg>

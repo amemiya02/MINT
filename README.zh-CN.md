@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="apps/desktop/src-tauri/icons/128x128@2x.png" alt="MINT 的折页 Logo" width="112" height="112">
+  <img src="apps/desktop/src-tauri/icons/128x128@2x.png" alt="MINT 的双叶 Logo" width="112" height="112">
 </p>
 
 <h1 align="center">MINT</h1>

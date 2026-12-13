@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 728 256" width="728" height="256" role="img" aria-labelledby="title">
+  <title id="title">MINT horizontal logo (dark background)</title>
+  <g id="symbol">
+    <path id="leaves" fill="#5ECFB1" d="M29 43 A89 89 0 0 1 118 132 A89 89 0 0 1 29 43 Z M227 43 A89 89 0 0 0 138 132 A89 89 0 0 0 227 43 Z"/>
+    <path id="stems" fill="#F4FAF8" d="M29 106.8 V213 H71 V141.9 A109.5 109.5 0 0 1 29 106.8 Z M227 106.8 V213 H185 V141.9 A109.5 109.5 0 0 0 227 106.8 Z"/>
+  </g>
+  <g id="wordmark" fill="#F4FAF8">
+    <path d="M290 188 V68 H312 L346 127 L380 68 H402 V188 H382 V102 L354 150.5 H338 L310 102 V188 Z"/>
+    <path d="M434 68 H454 V188 H434 Z"/>
+    <path d="M486 188 V68 H506 L554 151 V68 H574 V188 H554 L506 105 V188 Z"/>
+    <path d="M596 68 H686 V86 H651 V188 H631 V86 H596 Z"/>
+  </g>
+</svg>
