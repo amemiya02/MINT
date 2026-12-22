@@ -558,7 +558,8 @@ mod tests {
             let _ = tx.send(());
         })
         .unwrap();
-        std::thread::sleep(Duration::from_millis(300));
+        // macOS can still report the document being created, just before the watch began.
+        while rx.recv_timeout(Duration::from_secs(1)).is_ok() {}
         (watcher, rx)
     }
 
