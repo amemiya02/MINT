@@ -6,6 +6,7 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -38,7 +39,9 @@ pub fn load(path: &Path) -> SettingsFile {
             }
         }
     };
-    match serde_json::from_slice::<Value>(&text) {
+    // Notepad and some scripts start a file with a byte order mark.
+    let json = text.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&text);
+    match serde_json::from_slice::<Value>(json) {
         Ok(Value::Object(values)) => SettingsFile::Ok { values },
         Ok(_) => SettingsFile::Invalid {
             message: "the file must contain a JSON object".into(),
@@ -49,33 +52,40 @@ pub fn load(path: &Path) -> SettingsFile {
     }
 }
 
-/// Write `values` as pretty-printed JSON, atomically, creating the directory if needed.
-pub fn save(path: &Path, values: &Map<String, Value>) -> io::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let mut text = serde_json::to_string_pretty(values).map_err(io::Error::other)?;
+/// Set `key` to `value`, or remove it if that is `None`, and leave everything else
+/// the file holds alone. A file that cannot be parsed is not touched: rewriting it
+/// would lose what the user has in it.
+pub fn patch(path: &Path, key: &str, value: Option<Value>) -> io::Result<()> {
+    static PATCHING: Mutex<()> = Mutex::new(());
+    let _patching = crate::lock(&PATCHING);
+    let mut values = match load(path) {
+        SettingsFile::Missing => Map::new(),
+        SettingsFile::Ok { values } => values,
+        SettingsFile::Invalid { message } => return Err(io::Error::other(message)),
+    };
+    match value {
+        Some(value) => values.insert(key.to_owned(), value),
+        None => values.remove(key),
+    };
+    let mut text = serde_json::to_string_pretty(&values).map_err(io::Error::other)?;
     text.push('\n');
-    fs::write_atomic(path, text.as_bytes())
+    fs::write_private(path, text.as_bytes())
 }
-
-/// Watches the settings file; dropping it stops watching.
-pub type SettingsWatcher = FolderWatcher;
 
 /// Call `on_change` with the reloaded file whenever `path` is created, changed,
 /// replaced (as editors do with an atomic rename) or removed. It is watched like
 /// any document (see [`FolderWatcher::document`]); its directory is created first
-/// so the watch can start before the file exists.
+/// so the watch can start before the file exists. Dropping the watcher stops it.
 pub fn watch(
     path: PathBuf,
     on_change: impl Fn(SettingsFile) + Send + 'static,
-) -> io::Result<SettingsWatcher> {
+) -> io::Result<FolderWatcher> {
     let dir = path
         .parent()
         .ok_or_else(|| io::Error::other("the settings path has no directory"))?;
     std::fs::create_dir_all(dir)?;
     let watched = path.clone();
-    FolderWatcher::document(&path, move || on_change(load(&watched))).map_err(io::Error::other)
+    FolderWatcher::document(&path, move || on_change(load(&watched)))
 }
 
 #[cfg(test)]
@@ -140,18 +150,63 @@ mod tests {
     }
 
     #[test]
-    fn save_creates_the_directory_and_writes_readable_json() {
+    fn a_change_creates_the_directory_and_writes_readable_json() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config").join(FILE_NAME);
-        let values = object(json!({ "language": "en" }));
 
-        save(&path, &values).unwrap();
+        patch(&path, "language", Some(json!("en"))).unwrap();
 
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
             "{\n  \"language\": \"en\"\n}\n"
         );
+    }
+
+    #[test]
+    fn a_change_keeps_everything_else_in_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        std::fs::write(
+            &path,
+            "\u{feff}{ \"future\": [1, 2], \"language\": \"en\" }",
+        )
+        .unwrap();
+
+        patch(&path, "autosave", Some(json!(false))).unwrap();
+        patch(&path, "language", None).unwrap();
+
+        let values = object(json!({ "autosave": false, "future": [1, 2] }));
         assert_eq!(load(&path), SettingsFile::Ok { values });
+    }
+
+    #[test]
+    fn a_file_with_a_mistake_is_not_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        let typo = "{ \"language\": \"en\", }";
+        std::fs::write(&path, typo).unwrap();
+
+        assert!(patch(&path, "autosave", Some(json!(false))).is_err());
+
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), typo);
+    }
+
+    #[test]
+    fn changes_made_at_once_are_all_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+
+        std::thread::scope(|scope| {
+            for i in 0..8 {
+                let path = &path;
+                scope.spawn(move || patch(path, &format!("key{i}"), Some(json!(i))).unwrap());
+            }
+        });
+
+        let SettingsFile::Ok { values } = load(&path) else {
+            panic!("unreadable");
+        };
+        assert_eq!(values.len(), 8);
     }
 
     #[test]
@@ -189,7 +244,7 @@ mod tests {
         }
     }
 
-    fn start_watching(path: &Path) -> (SettingsWatcher, mpsc::Receiver<SettingsFile>) {
+    fn start_watching(path: &Path) -> (FolderWatcher, mpsc::Receiver<SettingsFile>) {
         let (tx, rx) = mpsc::channel();
         let watcher = watch(path.to_path_buf(), move |file| {
             let _ = tx.send(file);
@@ -225,7 +280,7 @@ mod tests {
         let (_watcher, rx) = start_watching(&path);
 
         let values = object(json!({ "language": "zh-CN" }));
-        save(&path, &values).unwrap();
+        patch(&path, "language", Some(json!("zh-CN"))).unwrap();
         expect_event(&rx, &SettingsFile::Ok { values });
 
         // The watch survives the rename: a second edit is reported too.
@@ -256,5 +311,19 @@ mod tests {
         std::fs::write(dir.path().join("other.json"), "{}").unwrap();
 
         assert!(rx.recv_timeout(Duration::from_millis(1500)).is_err());
+    }
+
+    #[test]
+    fn load_accepts_a_byte_order_mark() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        std::fs::write(&path, "\u{feff}{ \"language\": \"en\" }").unwrap();
+
+        assert_eq!(
+            load(&path),
+            SettingsFile::Ok {
+                values: object(json!({ "language": "en" }))
+            }
+        );
     }
 }

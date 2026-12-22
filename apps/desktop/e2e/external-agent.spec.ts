@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { forgetExternalAgent, launch, runMenuItem } from "./memory-platform.ts";
+import { showSendDetails } from "./writing-fixtures.ts";
 
 test("settings tries a discovered Agent only after the author allows its access", async ({
   page,
@@ -170,4 +171,66 @@ test("a manually added Agent receives only the selected unsaved text after conse
     "Use a shorter phrase.",
   );
   expect(received).toHaveLength(2);
+});
+
+test("asking again after a failed request uses the new selection", async ({ page }) => {
+  const path = "/opt/agents/my-codex";
+  let calls = 0;
+  await page.route("**/__test/external-agent", (route) => {
+    calls++;
+    return calls === 1
+      ? route.fulfill({ status: 500 })
+      : route.fulfill({ json: { text: "Reads well." } });
+  });
+  await launch(page, {
+    locale: "en-US",
+    files: { "/notes/draft.md": "First line.\n\nSecond line." },
+    openedPaths: [{ path: "/notes/draft.md", kind: "file" }],
+    externalAgent: { executables: [path], endpoint: "/__test/external-agent" },
+  });
+  const editor = page.locator(".cm-content");
+  await editor.press("ControlOrMeta+Home");
+  await page.keyboard.press("Shift+End");
+  await runMenuItem(page, "edit.askExternalAgent");
+  const dialog = page.getByRole("dialog", { name: "Ask External Agent" });
+  await expect(dialog.getByRole("button", { name: "Discover Codex" })).toBeFocused();
+  await dialog.getByLabel("Codex executable").fill(path);
+  await dialog.getByRole("button", { name: "Inspect Agent" }).click();
+  await expect(dialog.getByText("First line.", { exact: true })).toBeVisible();
+  await dialog.getByLabel("Instruction").fill("Is this clear?");
+  await dialog.getByRole("button", { name: "Send selection" }).click();
+  await dialog.getByRole("button", { name: "Allow and send" }).click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await editor.press("ControlOrMeta+End");
+  await page.keyboard.press("Shift+Home");
+  await runMenuItem(page, "edit.askExternalAgent");
+  await showSendDetails(dialog);
+  await expect(dialog.getByText("Second line.", { exact: true })).toBeVisible();
+  await dialog.getByLabel("Instruction").fill("Is this clear?");
+  await dialog.getByRole("button", { name: "Send selection" }).click();
+  await expect(dialog.getByRole("textbox", { name: "AI reply" })).toHaveValue("Reads well.");
+});
+
+test("a running sample can be stopped and tried again", async ({ page }) => {
+  let asked = 0;
+  await page.route("**/__test/external-agent", async (route) => {
+    // The first request is never answered.
+    if (++asked > 1) await route.fulfill({ json: { text: "Reads well." } });
+  });
+  await launch(page, {
+    locale: "en-US",
+    externalAgent: { executables: ["/usr/local/bin/codex"], endpoint: "/__test/external-agent" },
+  });
+  await page.keyboard.press("ControlOrMeta+,");
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("button", { name: "External Agents", exact: true }).click();
+  await settings.getByRole("button", { name: "Discover Codex" }).click();
+  await settings.getByRole("button", { name: "/usr/local/bin/codex", exact: true }).click();
+  await settings.getByRole("button", { name: "Try example" }).click();
+  await settings.getByRole("button", { name: "Allow and send" }).click();
+  await expect.poll(() => asked).toBe(1);
+  await settings.getByRole("button", { name: "Stop" }).click();
+  await settings.getByRole("button", { name: "Try example" }).click();
+  await expect(settings.getByText("Reads well.")).toBeVisible();
 });

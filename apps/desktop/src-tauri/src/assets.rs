@@ -1,13 +1,15 @@
 //! Assets (pasted or dropped images) saved into a document's asset folder.
 
 use std::fs;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
+
+use crate::fs::{Directory, Purpose, Staged};
 
 /// Save `data` as a new file in `dir` (created with its parents if missing),
 /// named `file_name` or, if that is taken, `stem-1.ext`, `stem-2.ext`...
-/// Nothing is ever overwritten: the name is claimed with `create_new`, so two
-/// saves racing for the same name both succeed under different names.
+/// Nothing is ever overwritten: two saves racing for the same name both succeed
+/// under different names, and nobody sees a file that is only half written.
 /// Returns the path of the new file.
 pub fn save(dir: &Path, file_name: &str, data: &[u8]) -> io::Result<PathBuf> {
     if file_name.is_empty() || file_name.contains(['/', '\\']) || file_name == ".." {
@@ -21,28 +23,17 @@ pub fn save(dir: &Path, file_name: &str, data: &[u8]) -> io::Result<PathBuf> {
         Some(dot) if dot > 0 => file_name.split_at(dot),
         _ => (file_name, ""),
     };
+    let directory = Directory::follow(dir)?;
+    let mut staged = Staged::write(&directory, data, None, Purpose::Document)?;
     for n in 0u32.. {
         let name = if n == 0 {
             file_name.to_owned()
         } else {
             format!("{stem}-{n}{extension}")
         };
-        let path = dir.join(name);
-        match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-        {
-            Ok(mut file) => {
-                let written = file.write_all(data).and_then(|()| file.sync_all());
-                if let Err(e) = written {
-                    let _ = fs::remove_file(&path);
-                    return Err(e);
-                }
-                return Ok(path);
-            }
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e),
+        match staged.publish_new(name.as_ref()) {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            result => return result.map(|()| dir.join(name)),
         }
     }
     unreachable!("ran out of asset names")

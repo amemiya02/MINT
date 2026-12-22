@@ -4,13 +4,11 @@ import { Icon, type IconName } from "../ui/Icon.tsx";
 export function ConnectionSection({
   title,
   children,
-  preserveContent = false,
   icon,
 }: {
   readonly icon?: IconName;
   readonly title: string;
   readonly children: ReactNode;
-  readonly preserveContent?: boolean;
 }) {
   const [disclosure, setDisclosure] = useState<"initial" | "open" | "closed">("initial");
   const open = disclosure === "open";
@@ -37,7 +35,8 @@ export function ConnectionSection({
         hidden={!open}
         className="border-t border-(--mint-line) px-3.5 pt-3 pb-3.5"
       >
-        {(open || (preserveContent && disclosure === "closed")) && children}
+        {/* Folding a section away keeps what was tried in it. */}
+        {disclosure !== "initial" && children}
       </div>
     </section>
   );

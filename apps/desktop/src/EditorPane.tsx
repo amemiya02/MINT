@@ -7,7 +7,6 @@ import {
   type LinkTarget,
   type MintEditor,
   type SharedDocument,
-  type WordCount,
 } from "@mint/editor";
 import { useEffect, useRef } from "react";
 import type { ImageHost } from "./assets/image-host.ts";
@@ -20,8 +19,6 @@ interface EditorPaneProps {
   readonly text: string;
   readonly codeBlockRenderers: readonly CodeBlockRenderer[];
   readonly document: SharedDocument;
-  /** Whether this editor reports the active document’s word count. */
-  readonly active: boolean;
   readonly onReady: (editor: MintEditor | null) => void;
   readonly onChange: (fromHistory: boolean) => void;
   readonly onModeChange: () => void;
@@ -31,21 +28,15 @@ interface EditorPaneProps {
   readonly writeClipboardText: (text: string) => Promise<void>;
   /** Resolves and saves the document's images. */
   readonly imageHost: ImageHost;
-  /** The document's word count, reported while the pane is active: on activation and shortly after edits. */
-  readonly onWordCount: (count: WordCount) => void;
   /** The syntax to recognise; a change applies to the open editor at once. */
   readonly dialect: EditorDialect;
 }
-
-/** How long typing must pause before the word count is refreshed; counting reads the whole document. */
-const wordCountDelay = 150;
 
 /** Mounts the framework-agnostic editor core into React. */
 export function EditorPane({
   text,
   document,
   codeBlockRenderers,
-  active,
   onReady,
   onChange,
   onModeChange,
@@ -53,7 +44,6 @@ export function EditorPane({
   onPreviewLink,
   writeClipboardText,
   imageHost,
-  onWordCount,
   dialect,
 }: EditorPaneProps) {
   const parent = useRef<HTMLDivElement>(null);
@@ -77,8 +67,6 @@ export function EditorPane({
     onPreviewLink,
     writeClipboardText,
     imageHost,
-    onWordCount,
-    active,
     editorSettings,
     dialect,
   });
@@ -90,8 +78,6 @@ export function EditorPane({
     onPreviewLink,
     writeClipboardText,
     imageHost,
-    onWordCount,
-    active,
     editorSettings,
     dialect,
   };
@@ -113,33 +99,21 @@ export function EditorPane({
         saveImage: (file) => callbacks.current.imageHost.saveImage(file),
       },
     });
-    let countTimer: ReturnType<typeof setTimeout> | undefined;
     const unsubscribe = instance.subscribe((event) => {
-      if (event.type === "change") {
-        if (!event.remote) callbacks.current.onChange(event.fromHistory ?? false);
-        clearTimeout(countTimer);
-        countTimer = setTimeout(() => {
-          if (callbacks.current.active) callbacks.current.onWordCount(instance.getWordCount());
-        }, wordCountDelay);
+      if (event.type === "change" && !event.remote) {
+        callbacks.current.onChange(event.fromHistory ?? false);
       }
       if (event.type === "mode") callbacks.current.onModeChange();
     });
     editor.current = instance;
     callbacks.current.onReady(instance);
-    if (callbacks.current.active) callbacks.current.onWordCount(instance.getWordCount());
     return () => {
-      clearTimeout(countTimer);
       unsubscribe();
       callbacks.current.onReady(null);
       editor.current = null;
       instance.destroy();
     };
   }, [text, document]);
-
-  useEffect(() => {
-    if (!active || !editor.current) return;
-    callbacks.current.onWordCount(editor.current.getWordCount());
-  }, [active]);
 
   useEffect(() => {
     editor.current?.setDialect(dialect);

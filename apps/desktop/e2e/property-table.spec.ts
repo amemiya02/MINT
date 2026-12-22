@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { launch, readFile } from "./memory-platform.ts";
+import { externalWrite, launch, readFile } from "./memory-platform.ts";
 
 test("a writer grants access to browse folder properties and open original Markdown", async ({
   page,
@@ -120,4 +120,27 @@ test("a writer sorts wide front matter by any column and scrolls it sideways", a
   expect((await name.boundingBox())?.width).toBeGreaterThan(120);
   const scroller = view.locator("table").locator("..");
   expect(await scroller.evaluate((e) => e.scrollWidth > e.clientWidth)).toBe(true);
+});
+
+test("the open property table follows properties that change on disk", async ({ page }) => {
+  await launch(page, {
+    locale: "en-US",
+    files: { "/notes/a.md": "---\ntags: [travel]\nstatus: draft\n---\n", "/notes/b.md": "Plain" },
+    openFolderDialogResults: ["/notes"],
+  });
+  await page.getByRole("button", { name: "Open Folder…" }).click();
+  await page.keyboard.press("ControlOrMeta+,");
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings
+    .getByRole("group", { name: "Property table" })
+    .getByRole("button", { name: "Install", exact: true })
+    .click();
+  await settings.getByRole("button", { name: "Allow access" }).click();
+  await settings.getByRole("button", { name: "Close", exact: true }).click();
+  await page.getByRole("button", { name: "Property table" }).click();
+  const view = page.getByRole("complementary", { name: "Property table" });
+  await expect(view.getByRole("row", { name: /a\.md/ })).toContainText("draft");
+  await externalWrite(page, "/notes/a.md", "---\nstatus: final\n---\n");
+  await expect(view.getByRole("row", { name: /a\.md/ })).toContainText("final");
+  await expect(view.getByRole("columnheader")).toHaveText(["Document", "status"]);
 });

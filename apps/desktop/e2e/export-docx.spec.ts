@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import JSZip from "jszip";
+import { strFromU8, unzipSync } from "fflate";
 import { launch, readBinaryFile, readFile, savedDialogs, settingsPath } from "./memory-platform.ts";
 
 const manuscript =
@@ -7,9 +7,14 @@ const manuscript =
 const png =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
 
-async function chooseWord(page: Page, destination: string | null) {
+async function readDocx(page: Page, path: string) {
+  const files = unzipSync(Uint8Array.from((await readBinaryFile(page, path)) ?? []));
+  return { xml: strFromU8(files["word/document.xml"] ?? new Uint8Array()), files };
+}
+
+async function chooseWord(page: Page, destination: string | null, text = manuscript) {
   await launch(page, {
-    files: { "/notes/report.md": manuscript, [settingsPath]: '{"autosave":false}' },
+    files: { "/notes/report.md": text, [settingsPath]: '{"autosave":false}' },
     binaryFiles: { "/notes/local map.png": png },
     openDialogResults: ["/notes/report.md"],
     saveDialogResults: [destination],
@@ -32,10 +37,7 @@ test("exports editable Word structures, an embedded image and unsaved text", asy
   const dialog = await chooseWord(page, "/notes/share.docx");
   await expect(dialog).toHaveCount(0, { timeout: 30000 });
   expect(await savedDialogs(page)).toEqual(["/notes/report.docx"]);
-  const zip = await JSZip.loadAsync(
-    Uint8Array.from((await readBinaryFile(page, "/notes/share.docx")) ?? []),
-  );
-  const xml = await zip.file("word/document.xml")?.async("string");
+  const { xml, files } = await readDocx(page, "/notes/share.docx");
   expect(xml).toMatch(/<w:pStyle w:val="Heading1"/i);
   expect(xml).toContain("Field notes");
   expect(xml).toContain("<w:numPr>");
@@ -44,8 +46,8 @@ test("exports editable Word structures, an embedded image and unsaved text", asy
   expect(xml).toContain("Tokyo");
   expect(xml).toContain("Draft addition");
   expect(xml).toContain("<w:drawing>");
-  const image = zip.file(/^word\/media\/.+\.png$/i)[0];
-  expect(await image?.async("base64")).toBe(png);
+  const image = Object.keys(files).find((path) => /^word\/media\/.+\.png$/i.test(path));
+  expect(Buffer.from(files[image ?? ""] ?? []).toString("base64")).toBe(png);
   expect(await readFile(page, "/notes/report.md")).toBe(manuscript);
   await expect(page.getByText("Unsaved changes")).toBeVisible();
 });
@@ -66,4 +68,16 @@ test("a failed DOCX write leaves the original and unsaved draft available", asyn
   expect(await readFile(page, "/notes/report.md")).toBe(manuscript);
   await expect(page.locator(".cm-content")).toContainText("Draft addition");
   await expect(page.getByText("Unsaved changes")).toBeVisible();
+});
+
+test("an image that cannot be read leaves its text in the Word document", async ({ page }) => {
+  const text = "# Notes\n\n![Lost map](gone.png)\n\n![Map](local%20map.png)\n";
+  const dialog = await chooseWord(page, "/notes/share.docx", text);
+  await expect(dialog.getByRole("alert")).toContainText("gone.png", { timeout: 30000 });
+  await expect(dialog.getByRole("alert")).not.toContainText("local%20map.png");
+  const { xml } = await readDocx(page, "/notes/share.docx");
+  expect(xml).toContain("Lost map");
+  expect(xml.match(/<w:drawing>/g)).toHaveLength(1);
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toHaveCount(0);
 });

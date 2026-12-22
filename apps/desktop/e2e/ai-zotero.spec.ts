@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { launch, readFile, runMenuItem, settingsPath } from "./memory-platform.ts";
+import { showSendDetails } from "./writing-fixtures.ts";
 
 test("verify a manuscript citation using only the selected Zotero record", async ({ page }) => {
   const path = "/field-notes.md";
@@ -42,22 +43,23 @@ test("verify a manuscript citation using only the selected Zotero record", async
   await page.keyboard.press("Shift+Home");
   await page.getByRole("button", { name: "Ask AI", exact: true }).click();
   const composer = page.getByRole("region", { name: "Ask AI" });
-  const context = composer.getByRole("group", { name: "Task context to send" });
-  await context.getByRole("button", { name: "Add from Zotero" }).click();
-  await expect(context.getByText("Read the local Zotero library for this task?")).toBeVisible();
-  await context.getByRole("button", { name: "Deny access" }).click();
-  await expect(context.getByRole("button", { name: "Ridge study" })).toHaveCount(0);
+  await composer.getByRole("button", { name: "Add from Zotero" }).click();
+  await expect(composer.getByText("Read the local Zotero library for this task?")).toBeVisible();
+  await composer.getByRole("button", { name: "Deny access" }).click();
+  await expect(composer.getByRole("button", { name: "Ridge study" })).toHaveCount(0);
 
-  await context.getByRole("button", { name: "Add from Zotero" }).click();
-  await context.getByRole("button", { name: "Allow once" }).click();
-  await context.getByLabel("Search Zotero").fill("ridge");
-  await context.getByRole("button", { name: "Search", exact: true }).click();
-  await expect(context.getByRole("button", { name: "Unrelated field notes" })).toHaveCount(0);
-  await context.getByRole("button", { name: "Ridge study" }).click();
+  await composer.getByRole("button", { name: "Add from Zotero" }).click();
+  await composer.getByRole("button", { name: "Allow once" }).click();
+  await composer.getByLabel("Search Zotero").fill("ridge");
+  await composer.getByRole("button", { name: "Search", exact: true }).click();
+  await expect(composer.getByRole("button", { name: "Unrelated field notes" })).toHaveCount(0);
+  await composer.getByRole("button", { name: "Ridge study" }).click();
 
   const material =
     "Title: Ridge study\nCreators: Ana Rivera\nDate: 2024\nZotero link: zotero://select/library/items/RIDGE123";
-  await expect(context.getByText("Zotero (read only)", { exact: true })).toBeVisible();
+  await expect(composer.getByText("Zotero (read only)", { exact: true })).toBeVisible();
+  await showSendDetails(composer);
+  const context = composer.getByRole("group", { name: "Task context to send" });
   await expect(context.getByText(`Citation model · ${endpoint}`, { exact: true })).toBeVisible();
   await expect(context.getByText(material, { exact: true })).toBeVisible();
   expect(sent).toEqual([]);
@@ -100,16 +102,16 @@ test("attach a Zotero record when adding an Agent from the manuscript", async ({
   const dialog = page.getByRole("dialog", { name: "Ask External Agent" });
   await dialog.getByLabel("Codex executable").fill(executable);
   await dialog.getByRole("button", { name: "Inspect Agent" }).click();
+  await expect(dialog.getByRole("button", { name: "Add from Zotero" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Add from Zotero" }).click();
+  await dialog.getByRole("button", { name: "Allow once" }).click();
+  await dialog.getByRole("button", { name: "Ridge study" }).click();
   const context = dialog.getByRole("group", { name: "Task context to send" });
-  await expect(context.getByRole("button", { name: "Add from Zotero" })).toBeVisible();
-  await context.getByRole("button", { name: "Add from Zotero" }).click();
-  await context.getByRole("button", { name: "Allow once" }).click();
-  await context.getByRole("button", { name: "Ridge study" }).click();
   await expect(context.getByText(`Codex · ${executable}`, { exact: true })).toBeVisible();
-  await expect(context.getByText("Zotero (read only)", { exact: true })).toBeVisible();
-  const addFromZotero = context.getByRole("button", { name: "Add from Zotero" });
+  await expect(dialog.getByText("Zotero (read only)", { exact: true })).toBeVisible();
+  const addFromZotero = dialog.getByRole("button", { name: "Add from Zotero" });
   await addFromZotero.click();
-  await expect(context.getByText("Read the local Zotero library for this task?")).toBeVisible();
+  await expect(dialog.getByText("Read the local Zotero library for this task?")).toBeVisible();
   await addFromZotero.press("Escape");
   await expect(dialog).toBeVisible();
   await expect(addFromZotero).toHaveAttribute("aria-expanded", "false");

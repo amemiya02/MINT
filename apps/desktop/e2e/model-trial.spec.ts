@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { files, launch } from "./memory-platform.ts";
+import { streamingModel } from "./writing-fixtures.ts";
 
 test("try a model with sample text, correct the key and verify the returned capabilities", async ({
   page,
@@ -97,4 +98,37 @@ test("try a model with sample text, correct the key and verify the returned capa
   await expect(settings.getByText("Conversation: Verified")).toBeVisible();
   await expect(settings.getByText("Streaming: Unverified")).toBeVisible();
   await expect(settings.getByText("Proposed edit: Unverified")).toBeVisible();
+});
+
+test("a running trial can be stopped, and its reply outlasts folding the section", async ({
+  page,
+}) => {
+  const model = await streamingModel();
+  try {
+    await launch(page, { locale: "en-US" });
+    await page.keyboard.press("ControlOrMeta+,");
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    const section = settings.getByRole("button", { name: "Model connections" });
+    await section.click();
+    await settings.getByLabel("API address").fill(model.address);
+    await settings.getByLabel("Model name").fill("fixture-model");
+    await settings.getByRole("button", { name: "Run sample" }).click();
+    await expect.poll(() => model.calls.length).toBe(1);
+    model.calls[0]?.write("The team re");
+    await expect(settings.getByText("The team re", { exact: true })).toBeVisible();
+    await settings.getByRole("button", { name: "Stop" }).click();
+    await model.calls[0]?.closed;
+    await expect(settings.getByText("The team re", { exact: true })).toBeVisible();
+
+    await settings.getByRole("button", { name: "Run sample" }).click();
+    await expect.poll(() => model.calls.length).toBe(2);
+    model.calls[1]?.finish("The team reviewed the results.");
+    await expect(settings.getByText("Conversation: Verified")).toBeVisible();
+    await section.click();
+    await expect(settings.getByText("Conversation: Verified")).toBeHidden();
+    await section.click();
+    await expect(settings.getByText("Conversation: Verified")).toBeVisible();
+  } finally {
+    model.stop();
+  }
 });

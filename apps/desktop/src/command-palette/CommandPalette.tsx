@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { type Command, type CommandId, commands, shortcutOf } from "../commands.ts";
+import { activeShortcut, type Command, type CommandId, commands } from "../commands.ts";
 import { createTranslator, useT } from "../i18n/index.ts";
 import { ariaKeyShortcut, formatAccelerator } from "../keys.ts";
 import { dailyJournal } from "../plugins/host.ts";
@@ -14,6 +14,9 @@ import { useSettings } from "../settings/useSettings.ts";
 import { FuzzyPickerDialog, highlightFuzzyMatch } from "../ui/FuzzyPickerDialog.tsx";
 
 export interface CommandPaletteProps {
+  /** Ids of the entries chosen last, most recent first: they head the unfiltered list. */
+  readonly recent: readonly string[];
+  readonly onChosen: (id: string) => void;
   /** Run the chosen command; called after the palette has closed. */
   readonly onRun: (id: CommandId) => void;
   readonly onJournal: (id: string) => void;
@@ -38,14 +41,23 @@ interface Result extends Entry {
   readonly matchedFallback: boolean;
 }
 
-function withFallback(title: string, fallbackTitle: string) {
-  return fallbackTitle !== title
-    ? { fallbackTitle, fallbackTarget: prepareFuzzyTarget(fallbackTitle) }
-    : {};
+/** A second line to search: the English title in another language, and the command's keywords. */
+function withFallback(title: string, english: string, keywords?: string) {
+  const fallbackTitle = [english === title ? undefined : english, keywords]
+    .filter((part) => part !== undefined)
+    .join(" · ");
+  return fallbackTitle ? { fallbackTitle, fallbackTarget: prepareFuzzyTarget(fallbackTitle) } : {};
 }
 
 /** Command palette: fuzzy-search every registered command by name and run one. */
-export function CommandPalette({ onRun, onJournal, onTemplate, onClose }: CommandPaletteProps) {
+export function CommandPalette({
+  recent,
+  onChosen,
+  onRun,
+  onJournal,
+  onTemplate,
+  onClose,
+}: CommandPaletteProps) {
   const t = useT();
   const plugins = useInstallations();
   const { shortcuts } = useSettings().settings;
@@ -61,8 +73,8 @@ export function CommandPalette({ onRun, onJournal, onTemplate, onClose }: Comman
         id: command.id,
         title,
         target: prepareFuzzyTarget(title),
-        ...withFallback(title, enT(command.title)),
-        accelerator: shortcutOf(command, shortcuts),
+        ...withFallback(title, enT(command.title), command.keywords),
+        accelerator: activeShortcut(command, shortcuts),
         run: () => onRun(command.id),
       });
     }
@@ -111,9 +123,18 @@ export function CommandPalette({ onRun, onJournal, onTemplate, onClose }: Comman
         if (fallback) found.push({ ...entry, match: fallback, matchedFallback: true });
       }
     }
-    // Registry order without a query; best match first with one.
-    return matcher.empty ? found : found.sort((a, b) => b.match.score - a.match.score);
-  }, [entries, query]);
+    if (!matcher.empty) return found.sort((a, b) => b.match.score - a.match.score);
+    // Without a query: what was used last, then registry order, which starts with the app's
+    // own housekeeping (settings, updates); that goes to the end.
+    const rank = ({ id }: Result) => {
+      // Quitting must never be what Enter does in a palette just opened.
+      if (id === "app.quit") return 2;
+      const used = recent.indexOf(id);
+      if (used !== -1) return used - recent.length;
+      return id.startsWith("app.") ? 1 : 0;
+    };
+    return found.sort((a, b) => rank(a) - rank(b));
+  }, [entries, query, recent]);
 
   return (
     <FuzzyPickerDialog
@@ -147,7 +168,10 @@ export function CommandPalette({ onRun, onJournal, onTemplate, onClose }: Comman
           )}
         </>
       )}
-      onSelect={(result) => result.run()}
+      onSelect={(result) => {
+        onChosen(result.id);
+        result.run();
+      }}
       onClose={onClose}
     />
   );

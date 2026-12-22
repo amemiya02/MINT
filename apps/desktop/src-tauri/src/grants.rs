@@ -17,9 +17,12 @@
 
 use std::io;
 use std::path::{Component, Path, PathBuf};
-use std::sync::RwLock;
+use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
+
+use crate::fs::if_exists;
+use crate::lock;
 
 /// How many remembered grants are kept; the oldest are forgotten first.
 const MAX_REMEMBERED: usize = 500;
@@ -46,47 +49,34 @@ impl Grant {
 /// The granted roots of this run.
 pub struct Grants {
     /// Remembered across runs (the user's grants).
-    remembered: RwLock<Vec<Grant>>,
+    remembered: Mutex<Vec<Grant>>,
     /// For this run only (MINT's own files).
-    session: RwLock<Vec<Grant>>,
-    store: Option<PathBuf>,
+    session: Mutex<Vec<Grant>>,
+    store: PathBuf,
 }
 
 impl Grants {
-    /// Grants kept in memory only (tests).
-    #[cfg(test)]
-    pub fn in_memory() -> Self {
-        Self {
-            remembered: RwLock::new(Vec::new()),
-            session: RwLock::new(Vec::new()),
-            store: None,
-        }
-    }
-
     /// Load the grants remembered in `store` (a JSON file); a missing or broken
     /// file starts empty, and the reason is logged.
     pub fn load(store: PathBuf) -> Self {
-        let remembered = match std::fs::read(&store) {
-            Ok(bytes) => serde_json::from_slice::<Vec<Grant>>(&bytes)
-                .inspect_err(|e| eprintln!("MINT: ignoring the remembered grants: {e}"))
-                .unwrap_or_default(),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
-            Err(e) => {
-                eprintln!("MINT: cannot read the remembered grants: {e}");
-                Vec::new()
-            }
-        };
+        let remembered = if_exists(std::fs::read(&store))
+            .and_then(|bytes| match bytes {
+                Some(bytes) => Ok(serde_json::from_slice(&bytes)?),
+                None => Ok(Vec::new()),
+            })
+            .inspect_err(|e| eprintln!("MINT: ignoring the remembered grants: {e}"))
+            .unwrap_or_default();
         Self {
-            remembered: RwLock::new(remembered),
-            session: RwLock::new(Vec::new()),
-            store: Some(store),
+            remembered: Mutex::new(remembered),
+            session: Mutex::default(),
+            store,
         }
     }
 
     /// Every granted root, remembered ones first.
     pub fn all(&self) -> Vec<Grant> {
-        let mut all = read_lock(&self.remembered).clone();
-        all.extend(read_lock(&self.session).iter().cloned());
+        let mut all = lock(&self.remembered).clone();
+        all.extend(lock(&self.session).iter().cloned());
         all
     }
 
@@ -124,7 +114,7 @@ impl Grants {
         } else {
             Grant::File(resolved)
         };
-        let mut session = write_lock(&self.session);
+        let mut session = lock(&self.session);
         if !session.contains(&grant) {
             session.push(grant.clone());
         }
@@ -143,15 +133,8 @@ impl Grants {
             )
         };
         let resolved = resolve(path).map_err(|_| denied())?;
-        let allowed = read_lock(&self.remembered)
-            .iter()
-            .rev()
-            .any(|g| g.covers(&resolved))
-            || read_lock(&self.session)
-                .iter()
-                .rev()
-                .any(|g| g.covers(&resolved));
-        if allowed {
+        let covered = |grants: &Mutex<Vec<Grant>>| lock(grants).iter().any(|g| g.covers(&resolved));
+        if covered(&self.remembered) || covered(&self.session) {
             Ok(resolved)
         } else {
             Err(denied())
@@ -159,32 +142,19 @@ impl Grants {
     }
 
     fn remember(&self, grants: &[Grant]) -> io::Result<()> {
-        let mut remembered = write_lock(&self.remembered);
+        let mut remembered = lock(&self.remembered);
+        if remembered.ends_with(grants) {
+            return Ok(());
+        }
         for grant in grants {
             remembered.retain(|g| g != grant);
             remembered.push(grant.clone());
         }
         let excess = remembered.len().saturating_sub(MAX_REMEMBERED);
         remembered.drain(..excess);
-        if let Some(store) = &self.store {
-            if let Some(dir) = store.parent() {
-                std::fs::create_dir_all(dir)?;
-            }
-            let text = serde_json::to_vec_pretty(&*remembered).map_err(io::Error::other)?;
-            crate::fs::write_atomic(store, &text)?;
-        }
-        Ok(())
+        let text = serde_json::to_vec_pretty(&*remembered)?;
+        crate::fs::write_private(&self.store, &text)
     }
-}
-
-fn read_lock<T>(lock: &RwLock<T>) -> std::sync::RwLockReadGuard<'_, T> {
-    lock.read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-fn write_lock<T>(lock: &RwLock<T>) -> std::sync::RwLockWriteGuard<'_, T> {
-    lock.write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Resolve an absolute path, which need not exist yet: its longest existing
@@ -254,10 +224,14 @@ mod tests {
         (dir, notes, secret)
     }
 
+    fn no_grants(notes: &Path) -> Grants {
+        Grants::load(notes.with_file_name("granted-roots.json"))
+    }
+
     #[test]
     fn nothing_is_granted_at_first() {
         let (_dir, notes, _) = setup();
-        let grants = Grants::in_memory();
+        let grants = no_grants(&notes);
 
         assert!(grants.check(&notes.join("a.md")).is_err());
     }
@@ -265,7 +239,7 @@ mod tests {
     #[test]
     fn an_opened_document_grants_its_directory() {
         let (_dir, notes, secret) = setup();
-        let grants = Grants::in_memory();
+        let grants = no_grants(&notes);
 
         grants.grant_document(&notes.join("a.md")).unwrap();
 
@@ -282,7 +256,7 @@ mod tests {
     #[test]
     fn an_opened_folder_grants_everything_under_it() {
         let (_dir, notes, secret) = setup();
-        let grants = Grants::in_memory();
+        let grants = no_grants(&notes);
 
         grants.grant_folder(&notes).unwrap();
 
@@ -297,7 +271,7 @@ mod tests {
     #[test]
     fn dot_dot_cannot_escape_a_granted_root() {
         let (_dir, notes, _secret) = setup();
-        let grants = Grants::in_memory();
+        let grants = no_grants(&notes);
         grants.grant_folder(&notes).unwrap();
 
         for path in [
@@ -323,7 +297,7 @@ mod tests {
         let (_dir, notes, _) = setup();
         let sibling = notes.parent().unwrap().join("notes-private");
         fs::create_dir(&sibling).unwrap();
-        let grants = Grants::in_memory();
+        let grants = no_grants(&notes);
         grants.grant_folder(&notes).unwrap();
 
         assert!(grants.check(&sibling.join("x.md")).is_err());
@@ -331,7 +305,8 @@ mod tests {
 
     #[test]
     fn relative_paths_are_rejected() {
-        let grants = Grants::in_memory();
+        let (_dir, notes, _) = setup();
+        let grants = no_grants(&notes);
         grants
             .grant_folder(&std::env::current_dir().unwrap())
             .unwrap();
@@ -345,7 +320,7 @@ mod tests {
         let (_dir, notes, secret) = setup();
         std::os::unix::fs::symlink(&secret, notes.join("escape")).unwrap();
         std::os::unix::fs::symlink(secret.join("key.txt"), notes.join("key.md")).unwrap();
-        let grants = Grants::in_memory();
+        let grants = no_grants(&notes);
         grants.grant_folder(&notes).unwrap();
 
         assert!(grants.check(&notes.join("escape").join("key.txt")).is_err());
@@ -358,7 +333,7 @@ mod tests {
         let (_dir, notes, secret) = setup();
         let dangling = notes.join("dangling.md");
         std::os::unix::fs::symlink(secret.join("not-created-yet.md"), &dangling).unwrap();
-        let grants = Grants::in_memory();
+        let grants = no_grants(&notes);
         grants.grant_folder(&notes).unwrap();
 
         assert!(grants.check(&dangling).is_err());
@@ -370,7 +345,7 @@ mod tests {
         let (_dir, notes, secret) = setup();
         let link = notes.join("key.md");
         std::os::unix::fs::symlink(secret.join("key.txt"), &link).unwrap();
-        let grants = Grants::in_memory();
+        let grants = no_grants(&notes);
 
         grants.grant_document(&link).unwrap();
 
@@ -402,7 +377,7 @@ mod tests {
     #[test]
     fn a_settings_file_grant_covers_only_that_file() {
         let (_dir, notes, _) = setup();
-        let grants = Grants::in_memory();
+        let grants = no_grants(&notes);
 
         grants
             .grant_own(&notes.join("settings.json"), false)
@@ -419,5 +394,14 @@ mod tests {
         fs::write(&store, "not json").unwrap();
 
         assert!(Grants::load(store).all().is_empty());
+    }
+
+    #[test]
+    fn images_in_dot_folders_of_a_granted_folder_may_load() {
+        let config: tauri::utils::config::Config =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        // By default a `*` in the scope does not match `.attachments` on macOS and Linux.
+        let scope = serde_json::to_value(config.app.security.asset_protocol.scope).unwrap();
+        assert_eq!(scope["requireLiteralLeadingDot"], false);
     }
 }

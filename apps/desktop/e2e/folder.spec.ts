@@ -120,11 +120,14 @@ test("create, rename and delete documents and folders from the sidebar", async (
   expect(await readFile(page, "/notes/published/final.md")).toBe("Done");
 
   // Delete moves to the system trash.
+  const confirm = page.getByRole("dialog").getByRole("button", { name: "Move to Trash" });
   await item(page, "todo.md").click({ button: "right" });
   await page.getByRole("menuitem", { name: "Move to Trash" }).click();
+  await confirm.click();
   await expect(item(page, "todo.md")).toHaveCount(0);
   await item(page, "published").click({ button: "right" });
   await page.getByRole("menuitem", { name: "Move to Trash" }).click();
+  await confirm.click();
   await expect(item(page, "published")).toHaveCount(0);
   expect(await trashed(page)).toEqual(["/notes/todo.md", "/notes/published"]);
   expect(await readFile(page, "/notes/published/final.md")).toBeUndefined();
@@ -248,6 +251,8 @@ test("recently opened documents and folders are kept in the app data directory",
   expect(stored).toEqual({
     documents: ["/elsewhere/loose.md", "/notes/todo.md"],
     folders: ["/notes"],
+    commands: [],
+    exports: [],
   });
 
   // A fresh start lists them on the welcome screen.
@@ -285,4 +290,91 @@ test("MINT writes no hidden files or private data into the folder", async ({ pag
   );
   expect(hidden).toEqual(["/notes/.git", "/notes/.git/HEAD"]);
   expect(await readAppData(page, "recent.json")).toContain("/notes");
+});
+
+test("an input method keeps its Enter while a name is being composed", async ({ page }) => {
+  await openFolder(page);
+  await item(page, "todo.md").press("F2");
+  const name = page.getByRole("textbox", { name: "Name" });
+  await name.fill("daiban");
+  await name.dispatchEvent("keydown", { key: "Enter", isComposing: true, bubbles: true });
+  await name.dispatchEvent("keydown", { key: "Escape", keyCode: 229, bubbles: true });
+  await expect(name).toBeVisible();
+  await name.fill("待办.md");
+  await name.press("Enter");
+  await expect(item(page, "待办.md")).toBeVisible();
+  expect(await readFile(page, "/notes/待办.md")).toBe("# Todo\n");
+});
+
+test("moving to the trash asks first, and the focus stays in the tree", async ({ page }) => {
+  await openFolder(page);
+  await item(page, "photo.png").focus();
+  await page.keyboard.press("Delete");
+  const question = page.getByRole("dialog", { name: "Move “photo.png” to the trash?" });
+  await question.getByRole("button", { name: "Cancel" }).click();
+  await expect(item(page, "photo.png")).toBeFocused();
+  expect(await trashed(page)).toEqual([]);
+
+  await page.keyboard.press("Delete");
+  await question.getByRole("button", { name: "Move to Trash" }).click();
+  await expect(item(page, "photo.png")).toHaveCount(0);
+  expect(await trashed(page)).toEqual(["/notes/photo.png"]);
+  // The next row takes the place of the one that is gone.
+  await expect(item(page, "todo.md")).toBeFocused();
+});
+
+test("the keyboard moves through the tree and comes back to a renamed row", async ({ page }) => {
+  await openFolder(page);
+  const journal = item(page, "journal");
+  await journal.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(item(page, "2026.md")).toBeVisible();
+  await page.keyboard.press("ArrowRight");
+  await expect(item(page, "2026.md")).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
+  await expect(journal).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(item(page, "2026.md")).toBeFocused();
+
+  await page.keyboard.press("F2");
+  await page.keyboard.press("Escape");
+  await expect(item(page, "2026.md")).toBeFocused();
+  await page.keyboard.press("F2");
+  await page.getByRole("textbox", { name: "Name" }).fill("year.md");
+  await page.keyboard.press("Enter");
+  await expect(item(page, "year.md")).toBeFocused();
+
+  // Tab leaves the tree in one step and comes back to the same row.
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("treeitem").and(page.locator(":focus"))).toHaveCount(0);
+  await page.keyboard.press("Shift+Tab");
+  await expect(item(page, "year.md")).toBeFocused();
+});
+
+test("another window's recent documents are kept", async ({ page }) => {
+  await openFolder(page);
+  await page.evaluate(() => {
+    const { appData } = (
+      window as unknown as { __MINT_MEMORY_PLATFORM__: { appData: Map<string, string> } }
+    ).__MINT_MEMORY_PLATFORM__;
+    appData.set("recent.json", '{"documents":["/elsewhere/loose.md"],"folders":["/notes"]}');
+  });
+  await item(page, "todo.md").click();
+  await expect
+    .poll(async () => JSON.parse((await readAppData(page, "recent.json")) ?? "{}").documents)
+    .toEqual(["/notes/todo.md", "/elsewhere/loose.md"]);
+});
+
+test("a large folder renders the rows in sight, and more as the user scrolls", async ({ page }) => {
+  const many: Record<string, string> = {};
+  for (let i = 0; i < 2000; i++) many[`/notes/${String(i).padStart(4, "0")}.md`] = "";
+  await launch(page, { files: many, openFolderDialogResults: [folder], locale: "en-US" });
+  await page.getByRole("button", { name: "Open Folder…" }).click();
+  await expect(item(page, "0000.md")).toBeVisible();
+  const rows = page.getByRole("treeitem");
+  expect(await rows.count()).toBeLessThan(700);
+  await expect(async () => {
+    await rows.last().scrollIntoViewIfNeeded();
+    await expect(item(page, "1999.md")).toBeVisible({ timeout: 100 });
+  }).toPass();
 });

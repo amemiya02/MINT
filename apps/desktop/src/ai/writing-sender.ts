@@ -39,7 +39,7 @@ export interface TaskContext {
   readonly materialDecisions?: readonly MaterialDecision[];
 }
 
-/** Materials attached directly or approved during the task (excluding `currentDraft`). */
+/** Materials attached directly or approved during the task. */
 export function allowedMaterials(context?: TaskContext): NamedMaterial[] {
   return [
     ...(context?.materials ?? []),
@@ -49,8 +49,16 @@ export function allowedMaterials(context?: TaskContext): NamedMaterial[] {
   ];
 }
 
-export function contextMaterials(context?: TaskContext): NamedMaterial[] {
-  return [...(context?.currentDraft ? [context.currentDraft] : []), ...allowedMaterials(context)];
+/** Every document and excerpt a request carries besides the selected text. */
+export function requestMaterials({
+  folderDocuments,
+  taskContext,
+}: Pick<WritingRequest, "folderDocuments" | "taskContext">): NamedMaterial[] {
+  return [
+    ...(taskContext?.currentDraft ? [taskContext.currentDraft] : []),
+    ...(folderDocuments?.map(({ path, text }) => ({ name: path, text })) ?? []),
+    ...allowedMaterials(taskContext),
+  ];
 }
 
 /** Transform the materials at the outgoing boundary and omit local provenance. */
@@ -74,7 +82,9 @@ export function outboundTaskContext<Material>(
 }
 
 export function hasTaskImages(...contexts: readonly (TaskContext | undefined)[]): boolean {
-  return contexts.some((context) => contextMaterials(context).some(({ image }) => !!image));
+  return contexts.some((taskContext) =>
+    requestMaterials({ taskContext }).some(({ image }) => !!image),
+  );
 }
 
 export type MaterialDecision = {

@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useState } from "react";
+import { reasonOf } from "../errors.ts";
 import { useT } from "../i18n/index.ts";
 import { baseName } from "../paths.ts";
 import type { Platform } from "../platform/platform.ts";
@@ -8,17 +9,20 @@ import { pluginName, useInstallations } from "../plugins/Plugins.tsx";
 import type { PageLayout, PreviewWindow } from "../print/preview.ts";
 import { dialectOf } from "../settings/dialect.ts";
 import { useSettings } from "../settings/useSettings.ts";
-import { findBuiltinTheme } from "../theme/catalog.ts";
-import { ThemeOptions } from "../theme/ThemeOptions.tsx";
+import { builtinThemes, findBuiltinTheme } from "../theme/catalog.ts";
 import { useTheme } from "../theme/useTheme.ts";
+import { Button } from "../ui/controls.tsx";
 import { useModalDialog } from "../window/useModalDialog.ts";
 import { documentHtml, type HtmlExportChoice } from "./html-export.ts";
 
-export type ExportFormat = "html" | "pdf" | "docx";
+type BuiltInFormat = "html" | "pdf" | "docx";
+const builtInFormats: readonly string[] = ["html", "pdf", "docx"] satisfies BuiltInFormat[];
 
 interface ExportDialogProps {
   readonly platform: Platform;
-  readonly initialFormat: ExportFormat | undefined;
+  /** The format used last: offered first, as long as it is still available. */
+  readonly lastFormat: string | undefined;
+  readonly onExported: (format: string) => void;
   /** The document to export. */
   readonly path: string | null;
   readonly onOpenFolder: (path: string) => Promise<void>;
@@ -40,7 +44,8 @@ function stem(path: string): string {
  */
 export function ExportDialog({
   platform,
-  initialFormat,
+  lastFormat,
+  onExported,
   path,
   getText,
   onOpenFolder,
@@ -55,16 +60,18 @@ export function ExportDialog({
   const installations = useInstallations();
   const formats = activeExportFormats(installations);
   const importers = installations.filter((i) => i.enabled && "importer" in i.manifest);
-  const [selectedFormat, setFormat] = useState<string>(
-    initialFormat ?? (path ? "html" : `import:${importers[0]?.manifest.id ?? ""}`),
-  );
+  const [selectedFormat, setFormat] = useState<string>(() => {
+    if (!path) return `import:${importers[0]?.manifest.id ?? ""}`;
+    return lastFormat && (builtInFormats.includes(lastFormat) || formats.has(lastFormat))
+      ? lastFormat
+      : "html";
+  });
   const removed =
     selectedFormat.startsWith("import:") &&
     !importers.some(({ manifest }) => `import:${manifest.id}` === selectedFormat);
   const format = removed && path ? "html" : selectedFormat;
   const importing = format.startsWith("import:");
-  const unavailable =
-    !importing && !["html", "pdf", "docx"].includes(format) && !formats.has(format);
+  const unavailable = !importing && !builtInFormats.includes(format) && !formats.has(format);
   const themeId = useId();
   const appearanceId = useId();
   const imagesId = useId();
@@ -85,6 +92,8 @@ export function ExportDialog({
   const choice = { ...options, appearance: appearances[format === "pdf" ? "pdf" : "html"] };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** What the exported file lacks. */
+  const [incomplete, setIncomplete] = useState<string | null>(null);
 
   useEffect(() => {
     if (!busy && !path && removed) close();
@@ -153,13 +162,7 @@ export function ExportDialog({
       const label = codec?.label ?? format.toUpperCase();
       const title = codec
         ? t("export.plugin.saveTitle", { format: label })
-        : t(
-            pdf
-              ? "export.pdf.saveTitle"
-              : format === "docx"
-                ? "export.docx.saveTitle"
-                : "export.html.saveTitle",
-          );
+        : t(`export.${format as BuiltInFormat}.saveTitle`);
       const target =
         pdf && !platform.savesPdfDirectly
           ? undefined
@@ -184,10 +187,14 @@ export function ExportDialog({
         });
       } else if (target && format === "docx") {
         const { documentDocx } = await import("./docx-export.ts");
-        await platform.writeBinaryFile(
-          target,
-          await documentDocx(platform, path, getText(), settings),
-        );
+        const { bytes, missing } = await documentDocx(platform, path, getText(), settings);
+        await platform.writeBinaryFile(target, bytes);
+        if (missing.length > 0) {
+          onExported(format);
+          setBusy(false);
+          setIncomplete(t("export.docx.missingImages", { images: missing.join(", ") }));
+          return;
+        }
       } else if (target && format === "html") {
         await platform.writeTextFile(
           target,
@@ -213,9 +220,10 @@ export function ExportDialog({
         if (typeof content === "string") await platform.writeTextFile(target, content);
         else await platform.writeBinaryFile(target, content);
       } else throw new Error(t("export.plugin.unavailable"));
+      onExported(format);
       close();
     } catch (e) {
-      setError(t("export.html.failed", { reason: e instanceof Error ? e.message : String(e) }));
+      setError(t("export.html.failed", { reason: reasonOf(e) }));
       setBusy(false);
     }
   };
@@ -239,53 +247,45 @@ export function ExportDialog({
         }}
       >
         <h2 id={titleId} className="mint-dialog-title px-5 pt-4 pb-1">
-          {t(
-            initialFormat === undefined
-              ? "export.title"
-              : format === "pdf"
-                ? "export.pdf.title"
-                : "export.html.title",
-          )}
+          {t("export.title")}
         </h2>
         <div className="flex flex-col gap-3 px-5 py-3">
           <div className="mint-group empty:hidden">
-            {initialFormat === undefined && (
-              <div className={rowClass}>
-                <label htmlFor={formatId}>{t("export.format")}</label>
-                <select
-                  id={formatId}
-                  value={format}
-                  disabled={busy}
-                  className="mint-field min-w-36"
-                  onChange={(event) => setFormat(event.target.value)}
-                >
-                  <option disabled={!path} value="html">
-                    HTML
+            <div className={rowClass}>
+              <label htmlFor={formatId}>{t("export.format")}</label>
+              <select
+                id={formatId}
+                value={format}
+                disabled={busy}
+                className="mint-field min-w-36"
+                onChange={(event) => setFormat(event.target.value)}
+              >
+                <option disabled={!path} value="html">
+                  HTML
+                </option>
+                <option disabled={!path} value="pdf">
+                  PDF
+                </option>
+                <option disabled={!path} value="docx">
+                  DOCX
+                </option>
+                {unavailable && (
+                  <option value={format} disabled>
+                    {t("export.plugin.unavailable")}
                   </option>
-                  <option disabled={!path} value="pdf">
-                    PDF
+                )}
+                {[...formats].map(([key, codec]) => (
+                  <option disabled={!path} key={key} value={key}>
+                    {codec.label}
                   </option>
-                  <option disabled={!path} value="docx">
-                    DOCX
+                ))}
+                {importers.map(({ manifest }) => (
+                  <option key={manifest.id} value={`import:${manifest.id}`}>
+                    {pluginName(manifest, t)}
                   </option>
-                  {unavailable && (
-                    <option value={format} disabled>
-                      {t("export.plugin.unavailable")}
-                    </option>
-                  )}
-                  {[...formats].map(([key, codec]) => (
-                    <option disabled={!path} key={key} value={key}>
-                      {codec.label}
-                    </option>
-                  ))}
-                  {importers.map(({ manifest }) => (
-                    <option key={manifest.id} value={`import:${manifest.id}`}>
-                      {pluginName(manifest, t)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
+                ))}
+              </select>
+            </div>
             {(format === "html" || format === "pdf") && (
               <>
                 <div className={rowClass}>
@@ -296,7 +296,13 @@ export function ExportDialog({
                     onChange={(e) => setOptions({ ...options, theme: e.target.value })}
                     className="mint-field min-w-36"
                   >
-                    <ThemeOptions customThemes={themes} />
+                    {[...builtinThemes, ...themes.map((id) => ({ id, label: id }))].map(
+                      ({ id, label }) => (
+                        <option key={id} value={id}>
+                          {label}
+                        </option>
+                      ),
+                    )}
                   </select>
                 </div>
                 <div className={rowClass}>
@@ -419,11 +425,16 @@ export function ExportDialog({
             </p>
           )}
         </div>
+        {incomplete && (
+          <p role="alert" className="mint-notice mint-notice-warn mx-5 mb-3">
+            {incomplete}
+          </p>
+        )}
         <div className="flex justify-end gap-2 px-5 pt-1 pb-4">
-          <button type="button" disabled={busy} onClick={close} className="mint-btn">
-            {t("export.html.cancel")}
-          </button>
-          {!importing && (
+          <Button disabled={busy} onClick={close}>
+            {t(incomplete ? "settings.close" : "export.html.cancel")}
+          </Button>
+          {!importing && !incomplete && (
             <button
               type="submit"
               disabled={busy || unavailable || (format === "pdf" && !ready)}

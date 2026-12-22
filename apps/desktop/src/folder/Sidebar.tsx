@@ -1,29 +1,13 @@
 import type { MintEditor } from "@mint/editor";
-import {
-  type KeyboardEvent,
-  type MouseEvent,
-  type ReactNode,
-  useEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
 import { useT } from "../i18n/index.ts";
 import { Outline } from "../outline/Outline.tsx";
-import {
-  baseName,
-  isAbsolutePath,
-  isDocumentPath,
-  isValidName,
-  isWithin,
-  joinPath,
-  parentPath,
-  resolveFrom,
-} from "../paths.ts";
-import type { DirectoryEntry } from "../platform/platform.ts";
 import { pluginIcon } from "../plugins/Plugins.tsx";
-import { Icon, type IconName } from "../ui/Icon.tsx";
-import type { FolderTree, TreeRow } from "./file-tree.ts";
+import { Button } from "../ui/controls.tsx";
+import { Icon } from "../ui/Icon.tsx";
+import { IconButton } from "../ui/IconButton.tsx";
+import { Pane } from "../ui/Pane.tsx";
+import { FileTree, type FileTreeProps } from "./FileTree.tsx";
+import type { FolderTree } from "./file-tree.ts";
 
 export type SidebarView = "files" | "outline";
 
@@ -51,23 +35,27 @@ export function NavigationRail({
       aria-label={t("sidebar.tools")}
       className="flex w-11 shrink-0 flex-col items-center gap-1 border-r border-(--mint-line) bg-(--mint-sidebar-bg) py-2"
     >
-      {tools.map(({ view, label, icon }) => (
+      {[
+        ...tools,
+        ...plugins.map(({ id, label }) => ({
+          view: `plugin:${id}` as const,
+          label,
+          icon: pluginIcon(id),
+        })),
+      ].map(({ view, label, icon }) => (
         <IconButton
           key={view}
           label={label}
-          icon={icon}
           pressed={active === view}
           onClick={() => onToggle(view)}
-        />
-      ))}
-      {plugins.map(({ id, label }) => (
-        <IconButton
-          key={id}
-          label={label}
-          icon={pluginIcon(id)}
-          pressed={active === `plugin:${id}`}
-          onClick={() => onToggle(`plugin:${id}`)}
-        />
+          className={`relative size-8 ${
+            active === view
+              ? "before:absolute before:top-1.5 before:bottom-1.5 before:-left-1.5 before:w-[2.5px] before:rounded-r-full before:bg-(--mint-accent)"
+              : ""
+          }`}
+        >
+          <Icon name={icon} size={16} />
+        </IconButton>
       ))}
     </nav>
   );
@@ -78,457 +66,25 @@ export interface SidebarProps extends Omit<FileTreeProps, "tree"> {
   readonly view: SidebarView;
   readonly editor: MintEditor | null;
   readonly onOpenFolder: () => void;
-  readonly onHide: () => void;
 }
 
 export function Sidebar(props: SidebarProps) {
-  const { tree, editor, view, onOpenFolder, onHide, ...fileTreeProps } = props;
+  const { tree, editor, view, onOpenFolder, ...fileTreeProps } = props;
   const t = useT();
   return (
-    <aside
-      aria-label={t("sidebar.label")}
-      className="flex h-full w-60 shrink-0 flex-col border-r border-(--mint-line) bg-(--mint-sidebar-bg)"
+    <Pane
+      label={t("sidebar.label")}
+      title={t(view === "files" ? "sidebar.files" : "sidebar.outline")}
     >
-      <header className="flex h-9 shrink-0 items-center gap-0.5 border-b border-(--mint-line) pr-1.5 pl-3">
-        <span className="mint-pane-title flex-1 truncate">
-          {t(view === "files" ? "sidebar.files" : "sidebar.outline")}
-        </span>
-        <IconButton label={t("sidebar.hide")} icon="panelLeftClose" onClick={onHide} />
-      </header>
       {view === "outline" ? (
         <Outline editor={editor} />
       ) : tree ? (
         <FileTree key={tree.root} tree={tree} {...fileTreeProps} />
       ) : (
-        <button type="button" className="mint-btn m-2 self-start" onClick={onOpenFolder}>
+        <Button className="m-2 self-start" onClick={onOpenFolder}>
           {t("welcome.openFolder")}
-        </button>
+        </Button>
       )}
-    </aside>
-  );
-}
-
-interface FileTreeProps {
-  /** The open folder. */
-  readonly tree: FolderTree;
-  /** The document shown in the editor, highlighted in the tree. */
-  readonly activePath: string | null;
-  /** The single way the sidebar opens a document. */
-  readonly onOpenDocument: (path: string) => void;
-  /** An entry was renamed; open documents at or under `from` now live under `to`. */
-  readonly onMoveDocument: (from: string, to: string) => Promise<void>;
-  readonly onRenamed: (from: string, to: string) => void;
-  /** An entry was moved to the trash. */
-  readonly onTrashed: (path: string) => void;
-  readonly onError: (message: string) => void;
-}
-
-/** What the inline name field is for. */
-type NameEdit =
-  | { readonly kind: "create"; readonly type: DirectoryEntry["kind"]; readonly parent: string }
-  | { readonly kind: "rename"; readonly move?: boolean; readonly entry: DirectoryEntry };
-
-interface ContextMenu {
-  readonly x: number;
-  readonly y: number;
-  /** `null` for the folder root (empty space in the tree). */
-  readonly entry: DirectoryEntry | null;
-}
-
-/** The file tree of the open folder, with create, rename and trash actions. */
-function FileTree(props: FileTreeProps) {
-  const { tree, activePath, onOpenDocument, onRenamed, onTrashed, onError } = props;
-  const t = useT();
-  const { root } = tree;
-  const rows = useSyncExternalStore(tree.subscribe, tree.getRows);
-  const [edit, setEdit] = useState<NameEdit | null>(null);
-  const [menu, setMenu] = useState<ContextMenu | null>(null);
-  const treeRef = useRef<HTMLDivElement>(null);
-
-  const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));
-
-  async function startCreate(type: DirectoryEntry["kind"], parent: string) {
-    setMenu(null);
-    if (parent !== root) await tree.expand(parent);
-    setEdit({ kind: "create", type, parent });
-  }
-
-  function defaultName(target: NameEdit): string {
-    if (target.kind === "rename") return target.entry.name;
-    const stem = t(target.type === "file" ? "tree.untitledDocument" : "tree.untitledFolder");
-    const ext = target.type === "file" ? ".md" : "";
-    return tree.availableName(target.parent, stem, ext);
-  }
-
-  async function commitName(target: NameEdit, typed: string) {
-    setEdit(null);
-    let name = typed.trim();
-    if (target.kind === "rename" && name === target.entry.name) return;
-    if (name === "") return;
-    if (
-      target.kind === "rename" &&
-      target.entry.kind === "file" &&
-      isDocumentPath(target.entry.path)
-    ) {
-      const from = target.entry.path;
-      const to = resolveFrom(from, name);
-      const leaf = name.split(/[\\/]/).at(-1) ?? "";
-      if (isAbsolutePath(name) || !isValidName(leaf) || !isWithin(to, root) || to === root) {
-        onError(t("error.invalidName", { name }));
-        return;
-      }
-      if (from !== to) await props.onMoveDocument(from, to);
-      return;
-    }
-    if (!isValidName(name)) {
-      onError(t("error.invalidName", { name }));
-      return;
-    }
-    if (target.kind === "create") {
-      if (target.type === "file" && !name.includes(".")) name += ".md";
-      const path = joinPath(target.parent, name);
-      try {
-        await tree.create(path, target.type);
-      } catch (e) {
-        onError(t("error.create", { name, reason: reason(e) }));
-        return;
-      }
-      if (target.type === "file") onOpenDocument(path);
-    } else {
-      const from = target.entry.path;
-      const to = joinPath(parentPath(from), name);
-      try {
-        await tree.rename(from, to);
-      } catch (e) {
-        onError(t("error.rename", { name, reason: reason(e) }));
-        return;
-      }
-      onRenamed(from, to);
-    }
-  }
-
-  async function trash(entry: DirectoryEntry) {
-    setMenu(null);
-    try {
-      await tree.trash(entry.path);
-    } catch (e) {
-      onError(t("error.trash", { name: entry.name, reason: reason(e) }));
-      return;
-    }
-    onTrashed(entry.path);
-  }
-
-  function activate(row: TreeRow) {
-    const { entry } = row;
-    if (entry.kind === "directory") {
-      if (row.expanded) tree.collapse(entry.path);
-      else void tree.expand(entry.path);
-    } else if (isDocumentPath(entry.path)) {
-      onOpenDocument(entry.path);
-    }
-  }
-
-  function openMenu(event: MouseEvent, entry: DirectoryEntry | null) {
-    event.preventDefault();
-    event.stopPropagation();
-    setMenu({ x: event.clientX, y: event.clientY, entry });
-  }
-
-  function onRowKeyDown(event: KeyboardEvent<HTMLDivElement>, row: TreeRow) {
-    const items = [...(treeRef.current?.querySelectorAll<HTMLElement>("[role=treeitem]") ?? [])];
-    const index = items.indexOf(event.currentTarget);
-    const handled = () => event.preventDefault();
-    switch (event.key) {
-      case "Enter":
-        handled();
-        return activate(row);
-      case "F2":
-        handled();
-        return setEdit({ kind: "rename", entry: row.entry });
-      case "Delete":
-        handled();
-        return void trash(row.entry);
-      case "ArrowDown":
-        handled();
-        return items[index + 1]?.focus();
-      case "ArrowUp":
-        handled();
-        return items[index - 1]?.focus();
-      case "ArrowRight":
-        handled();
-        if (row.entry.kind === "directory" && !row.expanded) void tree.expand(row.entry.path);
-        return;
-      case "ArrowLeft":
-        handled();
-        if (row.expanded) tree.collapse(row.entry.path);
-        return;
-      case "ContextMenu": {
-        handled();
-        const box = event.currentTarget.getBoundingClientRect();
-        return setMenu({ x: box.left + 16, y: box.bottom, entry: row.entry });
-      }
-    }
-  }
-
-  const nameField = (target: NameEdit, level: number) => (
-    <div key="name-field" className="py-px pr-1" style={{ paddingLeft: `${level * 12}px` }}>
-      <NameField
-        initial={defaultName(target)}
-        label={t(target.kind === "rename" && target.move ? "move.path" : "tree.name")}
-        onCommit={(value) => void commitName(target, value)}
-        onCancel={() => setEdit(null)}
-      />
-    </div>
-  );
-
-  const items: ReactNode[] = [];
-  if (edit?.kind === "create" && edit.parent === root) items.push(nameField(edit, 1));
-  rows.forEach((row, index) => {
-    const { entry } = row;
-    if (edit?.kind === "rename" && edit.entry.path === entry.path) {
-      items.push(nameField(edit, row.level));
-      return;
-    }
-    const document = entry.kind === "file" && isDocumentPath(entry.path);
-    const disabled = entry.kind === "file" && !document;
-    items.push(
-      <div
-        key={entry.path}
-        role="treeitem"
-        aria-label={entry.name}
-        aria-level={row.level}
-        aria-expanded={entry.kind === "directory" ? row.expanded : undefined}
-        aria-selected={entry.path === activePath}
-        aria-disabled={disabled || undefined}
-        tabIndex={index === 0 ? 0 : -1}
-        title={entry.path}
-        onClick={() => activate(row)}
-        onContextMenu={(e) => openMenu(e, entry)}
-        onKeyDown={(e) => onRowKeyDown(e, row)}
-        className={[
-          "mint-list-item cursor-default gap-1 py-0 select-none",
-          entry.path === activePath ? "font-medium" : "",
-          disabled ? "text-(--mint-muted) opacity-70" : "",
-        ].join(" ")}
-        style={{ paddingLeft: `${row.level * 12 - 8}px` }}
-      >
-        <span className="flex w-3 shrink-0 justify-center text-(--mint-muted)">
-          {entry.kind === "directory" && (
-            <Icon name={row.expanded ? "chevronDown" : "chevronRight"} size={12} />
-          )}
-        </span>
-        <Icon
-          name={entry.kind === "directory" ? "folder" : "file"}
-          size={14}
-          className={`shrink-0 ${
-            entry.path === activePath ? "text-(--mint-accent)" : "text-(--mint-muted)"
-          }`}
-        />
-        <span className="truncate">{entry.name}</span>
-      </div>,
-    );
-    if (edit?.kind === "create" && edit.parent === entry.path && row.expanded) {
-      items.push(nameField(edit, row.level + 1));
-    }
-  });
-
-  return (
-    <>
-      <div className="flex h-8 shrink-0 items-center gap-0.5 pr-1 pl-3">
-        <span className="flex-1 truncate text-[13px] font-medium" title={root}>
-          {baseName(root)}
-        </span>
-        <IconButton
-          label={t("tree.newDocument")}
-          icon="filePlus"
-          onClick={() => void startCreate("file", root)}
-        />
-        <IconButton
-          label={t("tree.newFolder")}
-          icon="folderPlus"
-          onClick={() => void startCreate("directory", root)}
-        />
-      </div>
-      <div
-        ref={treeRef}
-        role="tree"
-        aria-label={baseName(root)}
-        className="mint-scroll min-h-0 flex-1 overflow-auto px-1 pb-1"
-        onContextMenu={(e) => openMenu(e, null)}
-      >
-        {items}
-      </div>
-      {menu && (
-        <EntryMenu
-          menu={menu}
-          onClose={() => setMenu(null)}
-          actions={[
-            ...(() => {
-              const target = menu.entry;
-              const parent =
-                target === null
-                  ? root
-                  : target.kind === "directory"
-                    ? target.path
-                    : parentPath(target.path);
-              return [
-                { label: t("tree.newDocument"), run: () => void startCreate("file", parent) },
-                { label: t("tree.newFolder"), run: () => void startCreate("directory", parent) },
-              ];
-            })(),
-            ...(menu.entry
-              ? [
-                  {
-                    label: t("tree.rename"),
-                    run: () => {
-                      setMenu(null);
-                      if (menu.entry) setEdit({ kind: "rename", entry: menu.entry });
-                    },
-                  },
-                  ...(menu.entry.kind === "file" && isDocumentPath(menu.entry.path)
-                    ? [
-                        {
-                          label: t("move.to"),
-                          run: () => {
-                            setMenu(null);
-                            if (menu.entry)
-                              setEdit({ kind: "rename", entry: menu.entry, move: true });
-                          },
-                        },
-                      ]
-                    : []),
-                  {
-                    label: t("tree.trash"),
-                    run: () => {
-                      if (menu.entry) void trash(menu.entry);
-                    },
-                  },
-                ]
-              : []),
-          ]}
-        />
-      )}
-    </>
-  );
-}
-
-function IconButton(props: {
-  readonly pressed?: boolean;
-  readonly icon: IconName;
-  readonly label: string;
-  readonly onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      aria-label={props.label}
-      aria-pressed={props.pressed}
-      title={props.label}
-      onClick={props.onClick}
-      className={`mint-icon-btn relative size-6 [&[aria-pressed]]:size-8 ${
-        props.pressed
-          ? "before:absolute before:top-1.5 before:bottom-1.5 before:-left-1.5 before:w-[2.5px] before:rounded-r-full before:bg-(--mint-accent)"
-          : ""
-      }`}
-    >
-      <Icon name={props.icon} size={16} />
-    </button>
-  );
-}
-
-/** Inline field for naming a new entry or renaming one. Enter or blur commits; Escape cancels. */
-function NameField(props: {
-  readonly initial: string;
-  readonly label: string;
-  readonly onCommit: (value: string) => void;
-  readonly onCancel: () => void;
-}) {
-  const input = useRef<HTMLInputElement>(null);
-  const done = useRef(false);
-  const [initial] = useState(props.initial);
-
-  useEffect(() => {
-    const el = input.current;
-    if (!el) return;
-    el.focus();
-    // Select the name without its extension, as file managers do.
-    const dot = initial.lastIndexOf(".");
-    el.setSelectionRange(0, dot > 0 ? dot : initial.length);
-  }, [initial]);
-
-  const finish = (commit: boolean) => {
-    if (done.current) return;
-    done.current = true;
-    if (commit) props.onCommit(input.current?.value ?? "");
-    else props.onCancel();
-  };
-
-  return (
-    <input
-      ref={input}
-      aria-label={props.label}
-      defaultValue={initial}
-      spellCheck={false}
-      onKeyDown={(e) => {
-        // Keep the key from reaching the editor that may open next.
-        if (e.key === "Enter" || e.key === "Escape") e.preventDefault();
-        if (e.key === "Enter") finish(true);
-        else if (e.key === "Escape") finish(false);
-      }}
-      onBlur={() => finish(true)}
-      className="mint-field min-h-6 w-full px-1.5 py-0"
-    />
-  );
-}
-
-function EntryMenu(props: {
-  readonly menu: ContextMenu;
-  readonly actions: readonly { readonly label: string; readonly run: () => void }[];
-  readonly onClose: () => void;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-  const { onClose } = props;
-
-  useEffect(() => {
-    ref.current?.querySelector<HTMLElement>("[role=menuitem]")?.focus();
-    const close = (event: Event) => {
-      if (!ref.current?.contains(event.target as Node)) onClose();
-    };
-    window.addEventListener("mousedown", close);
-    return () => window.removeEventListener("mousedown", close);
-  }, [onClose]);
-
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const items = [...(ref.current?.querySelectorAll<HTMLElement>("[role=menuitem]") ?? [])];
-    const index = items.indexOf(document.activeElement as HTMLElement);
-    if (event.key === "Escape") onClose();
-    else if (event.key === "ArrowDown") items[(index + 1) % items.length]?.focus();
-    else if (event.key === "ArrowUp") items[(index - 1 + items.length) % items.length]?.focus();
-    else return;
-    event.preventDefault();
-  };
-
-  return (
-    <div
-      ref={ref}
-      role="menu"
-      tabIndex={-1}
-      onKeyDown={onKeyDown}
-      className="mint-popover fixed z-10 flex min-w-40 flex-col p-1"
-      style={{ left: props.menu.x, top: props.menu.y }}
-    >
-      {props.actions.map((action) => (
-        <button
-          key={action.label}
-          type="button"
-          role="menuitem"
-          tabIndex={-1}
-          onClick={action.run}
-          className="mint-list-item focus:bg-(--mint-hover) focus-visible:outline-none"
-        >
-          {action.label}
-        </button>
-      ))}
-    </div>
+    </Pane>
   );
 }

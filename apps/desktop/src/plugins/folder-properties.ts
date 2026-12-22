@@ -1,5 +1,5 @@
 import { parse, stringify } from "yaml";
-import { type FolderViewProps, useFolderDocuments } from "./folder-documents.ts";
+import type { IndexedDocument } from "../folder/folder-index.ts";
 
 export interface FolderDocument {
   path: string;
@@ -72,10 +72,6 @@ export function sortedBy<T>(
   });
 }
 
-function documentProperties(path: string, source: string): FolderDocument {
-  return { path, properties: propertiesOf(source) };
-}
-
-export function useFolderProperties(props: FolderViewProps, revision = 0) {
-  return useFolderDocuments(props, documentProperties, revision);
+export function documentProperties({ path, text }: IndexedDocument): FolderDocument {
+  return { path, properties: propertiesOf(text) };
 }

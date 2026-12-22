@@ -3,6 +3,7 @@
 //! that forwards its arguments to the running app. They wait here until a
 //! window takes them, so none is lost while the page is still loading.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -17,8 +18,13 @@ pub struct OpenedPath {
 }
 
 impl OpenedPath {
-    /// `None` for a path that does not exist.
+    /// `None` for a path that does not exist, or that is not Unicode: the page
+    /// could not name it.
     pub fn of(path: PathBuf) -> Option<Self> {
+        if path.to_str().is_none() {
+            eprintln!("MINT: cannot open {path:?}: its name is not Unicode text");
+            return None;
+        }
         let metadata = std::fs::metadata(&path)
             .inspect_err(|e| eprintln!("MINT: cannot open {}: {e}", path.display()))
             .ok()?;
@@ -37,63 +43,49 @@ impl OpenedPath {
 pub fn paths_from_args<I, S>(args: I, cwd: &Path) -> Vec<PathBuf>
 where
     I: IntoIterator<Item = S>,
-    S: AsRef<str>,
+    S: AsRef<OsStr>,
 {
     args.into_iter()
-        .filter_map(|arg| {
-            let arg = arg.as_ref();
-            if arg.is_empty() || arg.starts_with('-') {
-                return None;
+        .filter_map(|arg| match arg.as_ref().to_str() {
+            Some(option) if option.is_empty() || option.starts_with('-') => None,
+            Some(url) if url.starts_with("file://") => {
+                tauri::Url::parse(url).ok()?.to_file_path().ok()
             }
-            let path = match arg.strip_prefix("file://") {
-                Some(rest) => PathBuf::from(percent_decode(rest)),
-                None => PathBuf::from(arg),
-            };
-            Some(if path.is_absolute() {
-                path
-            } else {
-                cwd.join(path)
-            })
+            _ => Some(cwd.join(arg.as_ref())),
         })
         .collect()
 }
 
-fn percent_decode(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        let hex = |b: u8| (b as char).to_digit(16);
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let (Some(high), Some(low)) = (hex(bytes[i + 1]), hex(bytes[i + 2])) {
-                out.push((high * 16 + low) as u8);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
+/// Paths waiting for a window to open them, and the window that will.
+#[derive(Default)]
+pub struct Pending(Mutex<Waiting>);
+
+#[derive(Default)]
+struct Waiting {
+    paths: Vec<OpenedPath>,
+    window: String,
 }
 
-/// Paths waiting for a window to open them.
-#[derive(Default)]
-pub struct Pending(Mutex<Vec<OpenedPath>>);
-
 impl Pending {
-    pub fn push(&self, paths: impl IntoIterator<Item = OpenedPath>) {
-        let mut pending = self.0.lock().unwrap_or_else(|e| e.into_inner());
+    /// Hold `paths` for `window`, which gets everything that is still waiting.
+    pub fn push(&self, paths: impl IntoIterator<Item = OpenedPath>, window: String) {
+        let mut waiting = crate::lock(&self.0);
         for path in paths {
-            if !pending.contains(&path) {
-                pending.push(path);
+            if !waiting.paths.contains(&path) {
+                waiting.paths.push(path);
             }
         }
+        waiting.window = window;
     }
 
-    /// Every waiting path, oldest first; afterwards none is waiting.
-    pub fn take(&self) -> Vec<OpenedPath> {
-        std::mem::take(&mut *self.0.lock().unwrap_or_else(|e| e.into_inner()))
+    /// Everything that waits for `window`, oldest first; afterwards nothing does.
+    pub fn take(&self, window: &str) -> Vec<OpenedPath> {
+        let mut waiting = crate::lock(&self.0);
+        if waiting.window == window {
+            std::mem::take(&mut waiting.paths)
+        } else {
+            Vec::new()
+        }
     }
 }
 
@@ -129,9 +121,14 @@ mod tests {
 
     #[test]
     fn local_file_urls_are_decoded() {
-        let paths = paths_from_args(["file:///tmp/my%20notes.md"], Path::new("/"));
+        let root = if cfg!(windows) { "C:/" } else { "" };
+        let url = format!("file:///{root}tmp/my%20notes.md");
+        let paths = paths_from_args([url], Path::new("/"));
 
-        assert_eq!(paths, vec![PathBuf::from("/tmp/my notes.md")]);
+        assert_eq!(
+            paths,
+            vec![Path::new("/").join(root).join("tmp/my notes.md")]
+        );
     }
 
     #[test]
@@ -152,14 +149,30 @@ mod tests {
     }
 
     #[test]
-    fn waiting_paths_are_taken_once_without_duplicates() {
+    fn waiting_paths_go_to_one_window_once_without_duplicates() {
         let dir = tempfile::tempdir().unwrap();
         let doc = OpenedPath::of(dir.path().to_path_buf()).unwrap();
         let pending = Pending::default();
 
-        pending.push([doc.clone(), doc.clone()]);
+        pending.push([doc.clone(), doc.clone()], "main".into());
 
-        assert_eq!(pending.take(), vec![doc]);
-        assert!(pending.take().is_empty());
+        assert!(pending.take("window-2").is_empty());
+        assert_eq!(pending.take("main"), vec![doc.clone()]);
+        assert!(pending.take("main").is_empty());
+
+        // The window closed before it took them.
+        pending.push([doc.clone()], "main".into());
+        pending.push([], "window-2".into());
+        assert_eq!(pending.take("window-2"), vec![doc]);
+    }
+
+    #[test]
+    fn file_urls_may_name_this_computer() {
+        let paths = paths_from_args(["file://localhost/tmp/a.md"], Path::new("/"));
+
+        #[cfg(not(windows))]
+        assert_eq!(paths, vec![PathBuf::from("/tmp/a.md")]);
+        #[cfg(windows)]
+        assert!(paths.is_empty(), "{paths:?} has no drive");
     }
 }

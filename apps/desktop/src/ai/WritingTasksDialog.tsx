@@ -1,11 +1,14 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { type MessageKey, useT } from "../i18n/index.ts";
 import { baseName } from "../paths.ts";
-import { Icon } from "../ui/Icon.tsx";
+import { Button, CloseButton, ErrorNotice, Working } from "../ui/controls.tsx";
 import { useModalDialog } from "../window/useModalDialog.ts";
+import { useAction } from "./useAction.ts";
+import { announceChange, savedTasks, useLoaded, watchChanges } from "./useLoaded.ts";
 import { type WritingTask, writingTaskDecisionLabel } from "./WritingTasks.tsx";
 import {
   hasProposedEdits,
+  openDecisions,
   openWritingReviews,
   type SavedWritingTask,
   type WritingTaskOpenResult,
@@ -42,35 +45,25 @@ export function WritingTasksDialog({
     reviewing ? "writing.review.title" : all ? "writing.tasks.all" : "writing.tasks",
   );
   const { props, close } = useModalDialog(onClose);
-  const [entries, setEntries] = useState<readonly SavedWritingTask[] | null>(null);
-  const [failed, setFailed] = useState(false);
-  const [openFailure, setOpenFailure] = useState<MessageKey | null>(null);
-  const [opening, setOpening] = useState(false);
+  const { value: loaded, failed } = useLoaded(
+    () =>
+      writingTaskWrites(tasks)
+        .then(() => tasks.list(path, all || reviewing))
+        .then((items) => ({
+          mode,
+          items: items
+            .filter((task) => !reviewing || (task.path === path && hasProposedEdits(task)))
+            .sort((a, b) => b.updatedAt - a.updatedAt),
+        })),
+    [tasks, path, all, reviewing],
+    watchChanges(savedTasks),
+  );
+  // What was listed for this document says nothing about the others.
+  const entries = loaded?.mode === mode ? loaded.items : undefined;
+  const opening = useAction<MessageKey>();
+  const deleting = useAction();
+  const busy = opening.busy || deleting.busy;
   const [confirm, setConfirm] = useState<string | null>(null);
-  const [deleting, setDeleting] = useState(false);
-  const [deleteFailed, setDeleteFailed] = useState(false);
-  useEffect(() => {
-    let current = true;
-    void writingTaskWrites(tasks)
-      .then(() => tasks.list(path, all || reviewing))
-      .then(
-        (items) => {
-          if (current)
-            setEntries(
-              (reviewing
-                ? items.filter((task) => task.path === path && hasProposedEdits(task))
-                : items
-              ).sort((a, b) => b.updatedAt - a.updatedAt),
-            );
-        },
-        () => {
-          if (current) setFailed(true);
-        },
-      );
-    return () => {
-      current = false;
-    };
-  }, [tasks, path, all, reviewing]);
 
   const reviews = openWritingReviews(tasks);
   const saved = new Map(
@@ -91,47 +84,34 @@ export function WritingTasksDialog({
   );
   const rowIds = new Set([...live.map(([id]) => id), ...saved.keys()]);
 
-  async function open(task: SavedWritingTask | WritingTask) {
-    const failure = reviewing ? "writing.review.fileOpenFailed" : "writing.tasks.openFailed";
-    setOpenFailure(null);
-    setOpening(true);
-    try {
-      const result = await onOpen(task);
-      if (result === true) close();
-      else
-        setOpenFailure(result === "temporary" ? "writing.temporary.closeBeforeOpening" : failure);
-    } catch {
-      setOpenFailure(failure);
-    } finally {
-      setOpening(false);
-    }
-  }
+  const failure = reviewing ? "writing.review.fileOpenFailed" : "writing.tasks.openFailed";
+  const open = (task: SavedWritingTask | WritingTask) =>
+    opening.run(
+      async () => {
+        const result = await onOpen(task);
+        if (result === true) close();
+        else throw result;
+      },
+      (result) => (result === "temporary" ? "writing.temporary.closeBeforeOpening" : failure),
+    );
 
-  async function remove(id: string) {
-    if (!entries || deleting) return;
-    if (openWritingReviews(tasks).get(id)?.busy) {
-      setDeleteFailed(true);
-      return;
-    }
-    setDeleting(true);
-    setDeleteFailed(false);
-    try {
-      await writeTaskCheckpoint(tasks, () => tasks.remove(id));
-      setEntries(entries.filter((entry) => entry.id !== id));
-      setConfirm(null);
-      onDelete(id);
-    } catch {
-      setDeleteFailed(true);
-    } finally {
-      setDeleting(false);
-    }
-  }
+  const remove = (id: string) =>
+    deleting.run(
+      async () => {
+        if (openWritingReviews(tasks).get(id)?.busy) throw "busy";
+        await writeTaskCheckpoint(tasks, () => tasks.remove(id));
+        announceChange(savedTasks);
+        setConfirm(null);
+        onDelete(id);
+      },
+      () => true,
+    );
 
   return (
     <dialog
       {...props}
       onCancel={(event) => {
-        if (opening || deleting) {
+        if (busy) {
           event.preventDefault();
           return;
         }
@@ -146,41 +126,24 @@ export function WritingTasksDialog({
       <header className="sticky top-0 z-10 flex items-center gap-1 bg-(--mint-raised) py-2.5 ps-5 pe-2.5">
         <h2 className="mint-dialog-title me-auto">{heading}</h2>
         {!reviewing && (!all || currentTabIds.size > 0) && (
-          <button
-            type="button"
-            className="mint-btn mint-btn-ghost mint-btn-sm"
-            disabled={opening || deleting}
-            onClick={() => onScopeChange(!all)}
+          <Button
+            className="mint-btn-ghost mint-btn-sm"
+            disabled={busy}
+            onClick={() => {
+              setConfirm(null);
+              opening.setProblem(null);
+              onScopeChange(!all);
+            }}
           >
             {t(all ? "writing.tasks.current" : "writing.tasks.all")}
-          </button>
+          </Button>
         )}
-        <button
-          type="button"
-          disabled={opening || deleting}
-          className="mint-icon-btn"
-          onClick={close}
-        >
-          <Icon name="close" />
-          <span className="sr-only">{t("settings.close")}</span>
-        </button>
+        <CloseButton disabled={busy} onClick={close} />
       </header>
       <div className="space-y-2 px-5 pb-5">
-        {openFailure && (
-          <p role="alert" className="mint-notice mint-notice-error">
-            {t(openFailure)}
-          </p>
-        )}
-        {failed && (
-          <p role="alert" className="mint-notice mint-notice-error">
-            {t("writing.tasks.loadFailed")}
-          </p>
-        )}
-        {!failed && !entries && (
-          <p role="status" className="mint-working">
-            {t("writing.tasks.loading")}
-          </p>
-        )}
+        <ErrorNotice message={opening.problem} />
+        {failed && <ErrorNotice message="writing.tasks.loadFailed" />}
+        {!failed && !entries && <Working message="writing.tasks.loading" />}
         {!!entries && !rowIds.size && (
           <p className="py-8 text-center text-(--mint-muted)">
             {t(
@@ -204,17 +167,7 @@ export function WritingTasksDialog({
                 ? t("writing.tasks.folder", { folder: item.folder })
                 : (running?.name ??
                   (record?.path ? baseName(record.path) : t("writing.scope.untitled")));
-              const decisions =
-                running?.decisions ??
-                record?.turns.reduce(
-                  (count, turn) =>
-                    count +
-                    ((turn.suggestions ?? turn.folderChanges)?.filter(
-                      ({ status }) => status === "preview",
-                    ).length ?? 0),
-                  0,
-                ) ??
-                0;
+              const decisions = running?.decisions ?? (record ? openDecisions(record.turns) : 0);
               const status =
                 running?.status ??
                 (record?.pending ? "interrupted" : (record?.turns.at(-1)?.status ?? "complete"));
@@ -224,25 +177,24 @@ export function WritingTasksDialog({
                     <button
                       type="button"
                       className="mint-link min-w-0 flex-1 py-0.5 text-[13px] font-medium text-(--mint-fg) wrap-anywhere"
-                      disabled={opening || deleting}
+                      disabled={busy}
                       onClick={() => void open(task)}
                     >
                       {item.title}
                     </button>
                     {record && !reviewing && (
-                      <button
-                        type="button"
-                        className="mint-btn mint-btn-ghost mint-btn-danger mint-btn-sm"
+                      <Button
+                        icon="trash"
+                        className="mint-btn-ghost mint-btn-danger mint-btn-sm"
                         aria-label={t("writing.tasks.deleteNamed", { title: item.title })}
-                        disabled={opening || deleting || !!running?.stop || reviews.get(id)?.busy}
+                        disabled={busy || !!running?.stop || reviews.get(id)?.busy}
                         onClick={() => {
                           setConfirm(id);
-                          setDeleteFailed(false);
+                          deleting.setProblem(null);
                         }}
                       >
-                        <Icon name="trash" size={13} />
                         {t("writing.tasks.delete")}
-                      </button>
+                      </Button>
                     )}
                   </div>
                   <p className="mint-hint text-(--mint-fg)">
@@ -262,28 +214,22 @@ export function WritingTasksDialog({
                   {confirm === id && (
                     <div className="mint-notice mint-notice-warn mt-1.5 space-y-2">
                       <p>{t("writing.tasks.deletePrompt")}</p>
-                      {deleteFailed && (
-                        <p role="alert" className="mint-notice mint-notice-error">
-                          {t("writing.tasks.deleteFailed")}
-                        </p>
-                      )}
+                      <ErrorNotice message={deleting.problem && "writing.tasks.deleteFailed"} />
                       <div className="flex gap-1.5">
-                        <button
-                          type="button"
-                          className="mint-btn mint-btn-sm text-(--mint-fg)"
-                          disabled={deleting}
+                        <Button
+                          className="mint-btn-sm text-(--mint-fg)"
+                          disabled={busy}
                           onClick={() => setConfirm(null)}
                         >
                           {t("unsaved.cancel")}
-                        </button>
-                        <button
-                          type="button"
-                          className="mint-btn mint-btn-sm mint-btn-danger-solid"
-                          disabled={deleting}
+                        </Button>
+                        <Button
+                          className="mint-btn-sm mint-btn-danger-solid"
+                          disabled={busy}
                           onClick={() => void remove(id)}
                         >
                           {t("writing.tasks.deleteConfirm")}
-                        </button>
+                        </Button>
                       </div>
                     </div>
                   )}

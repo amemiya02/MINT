@@ -1,5 +1,12 @@
 import { expect, type Page, test } from "@playwright/test";
-import { externalWrite, launch, readFile, runMenuItem, settingsPath } from "./memory-platform.ts";
+import {
+  externalWrite,
+  launch,
+  readFile,
+  runMenuItem,
+  settingsPath,
+  trackReads,
+} from "./memory-platform.ts";
 
 const original = '\uFEFF[Shown][id]\r\n[again][id]\n\r\n[id]: <draft.md#Some%20Heading> "Title"\r';
 const draft = "[back](index.md?q=1#top)\r\n[self](#same)\n";
@@ -41,6 +48,37 @@ test("preview, move with standard links and undo restores both documents exactly
   await expect.poll(() => readFile(page, "/notes/draft.md")).toBe(draft);
   expect(await readFile(page, "/notes/index.md")).toBe(original);
   expect(await readFile(page, "/notes/archive/final file.md")).toBeUndefined();
+});
+
+test("a document can be renamed right after it was saved, and typing goes on", async ({ page }) => {
+  await launch(page, {
+    files: { "/notes/index.md": "[d](draft.md)\n", "/notes/draft.md": "draft\n" },
+    openFolderDialogResults: ["/notes"],
+    locale: "en-US",
+  });
+  await page.getByRole("button", { name: "Open Folder…" }).click();
+  await page.getByRole("treeitem", { name: "draft.md" }).click();
+  async function rename(from: string, to: string) {
+    await page.getByRole("treeitem", { name: from }).press("F2");
+    const name = page.getByRole("textbox", { name: "Name" });
+    await name.fill(to);
+    await name.press("Enter");
+    await page.getByRole("button", { name: "Move and update links" }).click();
+    await expect.poll(() => readFile(page, `/notes/${to}`)).toBeDefined();
+  }
+  // This reads the folder, so the next move could go by what the document held before the save.
+  await rename("draft.md", "second.md");
+  const editor = page.locator(".cm-content");
+  await expect(editor).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.type("more");
+  await runMenuItem(page, "file.save");
+  await rename("second.md", "final.md");
+  expect(await readFile(page, "/notes/final.md")).toBe("draft\nmore");
+  await expect.poll(() => readFile(page, "/notes/index.md")).toBe("[d](final.md)\n");
+  await page.getByRole("button", { name: "Undo move" }).click();
+  await expect.poll(() => readFile(page, "/notes/second.md")).toBe("draft\nmore");
+  await expect(editor).toBeFocused();
 });
 
 test("move only and undo preserve link bytes", async ({ page }) => {
@@ -300,4 +338,106 @@ test("a dirty reference blocks a move with a localized explanation", async ({ pa
   await expect(page.getByRole("alert")).toContainText("/notes/ref.md 有未保存的更改");
   expect(await readFile(page, "/notes/draft.md")).toBe("Draft");
   expect(await readFile(page, "/notes/ref.md")).toBe("[link](draft.md)");
+});
+
+test("a document that cannot be read does not keep others from being renamed", async ({ page }) => {
+  await launch(page, {
+    files: { "/notes/draft.md": "Draft", "/notes/ref.md": "[link](draft.md)" },
+    binaryFiles: { "/notes/legacy.md": "/w==" },
+    openFolderDialogResults: ["/notes"],
+    locale: "en-US",
+  });
+  await page.getByRole("button", { name: "Open Folder…" }).click();
+  await page.getByRole("treeitem", { name: "draft.md" }).press("F2");
+  const name = page.getByRole("textbox", { name: "Name" });
+  await name.fill("final.md");
+  await name.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Preview link changes" });
+  await expect(dialog).toContainText("These documents cannot be read");
+  await expect(dialog).toContainText("legacy.md");
+  await dialog.getByRole("button", { name: "Move and update links" }).click();
+  await expect.poll(() => readFile(page, "/notes/ref.md")).toBe("[link](final.md)");
+  expect(await readFile(page, "/notes/final.md")).toBe("Draft");
+});
+
+test("renaming a folder updates the links into and out of it, and undo restores them", async ({
+  page,
+}) => {
+  const seed = {
+    "/notes/index.md": "[one](chapters/one.md) and [[chapters/two]]",
+    "/notes/chapters/one.md": "[next](two.md), [index](../index.md)",
+    "/notes/chapters/two.md": "Two",
+    [settingsPath]: '{"wikilinkFolders":["/notes"]}',
+  };
+  await launch(page, { files: seed, openFolderDialogResults: ["/notes"], locale: "en-US" });
+  await page.getByRole("button", { name: "Open Folder…" }).click();
+  const folder = page.getByRole("treeitem", { name: "chapters", exact: true });
+  await folder.click();
+  await page.getByRole("treeitem", { name: "one.md" }).click();
+  await folder.press("F2");
+  const name = page.getByRole("textbox", { name: "Name" });
+  await name.fill("parts");
+  await name.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Preview link changes" });
+  await expect(dialog.getByRole("listitem")).toHaveCount(2);
+  await dialog.getByRole("button", { name: "Move and update links" }).click();
+  await expect
+    .poll(() => readFile(page, "/notes/index.md"))
+    .toBe("[one](parts/one.md) and [[parts/two.md|chapters/two]]");
+  expect(await readFile(page, "/notes/parts/one.md")).toBe(seed["/notes/chapters/one.md"]);
+  // The open document followed its folder, and the folder is still expanded.
+  await expect(page.getByRole("treeitem", { name: "one.md" })).toHaveAttribute(
+    "title",
+    "/notes/parts/one.md",
+  );
+  await expect(page.getByRole("treeitem", { name: "one.md" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await page.getByRole("button", { name: "Undo move" }).click();
+  await expect.poll(() => readFile(page, "/notes/index.md")).toBe(seed["/notes/index.md"]);
+  expect(await readFile(page, "/notes/chapters/two.md")).toBe("Two");
+  expect(await readFile(page, "/notes/parts/two.md")).toBeUndefined();
+});
+
+test("the offer to undo a move goes away when dismissed and when undoing fails", async ({
+  page,
+}) => {
+  const dialog = await preview(page);
+  await dialog.getByRole("button", { name: "Move only", exact: true }).click();
+  const undo = page.getByRole("button", { name: "Undo move" });
+  await expect(page.getByRole("status").filter({ has: undo })).toContainText(
+    "Moved draft.md to archive/final file.md.",
+  );
+  await externalWrite(page, "/notes/archive/final file.md", "External edit\n");
+  await undo.click();
+  await expect(page.getByRole("alert")).toContainText("/notes/archive/final file.md");
+  await expect(undo).toHaveCount(0);
+
+  await page.getByRole("treeitem", { name: "index.md" }).press("F2");
+  const name = page.getByRole("textbox", { name: "Name" });
+  await name.fill("start.md");
+  await name.press("Enter");
+  await expect(undo).toBeVisible();
+  await page
+    .getByRole("status")
+    .filter({ has: undo })
+    .getByRole("button", { name: "Dismiss" })
+    .click();
+  await expect(undo).toHaveCount(0);
+});
+
+test("renaming in a large folder reads each document once", async ({ page }) => {
+  const files: Record<string, string> = { "/notes/target.md": "Target" };
+  for (let i = 0; i < 300; i++) files[`/notes/x${i}.md`] = i % 100 ? "Text" : "[t](target.md)";
+  await launch(page, { files, openFolderDialogResults: ["/notes"], locale: "en-US" });
+  await page.getByRole("button", { name: "Open Folder…" }).click();
+  const reads = await trackReads(page);
+  await page.getByRole("treeitem", { name: "target.md" }).press("F2");
+  const name = page.getByRole("textbox", { name: "Name" });
+  await name.fill("renamed.md");
+  await name.press("Enter");
+  await page.getByRole("button", { name: "Move and update links" }).click();
+  await expect.poll(() => readFile(page, "/notes/x200.md")).toBe("[t](renamed.md)");
+  expect((await reads()).length).toBe(301);
 });

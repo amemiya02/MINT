@@ -1,8 +1,8 @@
-import { EditorState } from "@codemirror/state";
+import { DocInput } from "@codemirror/language";
 import { type Dialect, matchingHeadings, renderHtml } from "@mint/markdown";
-import { markdownSupport } from "./dialect.ts";
+import { documentParser } from "./dialect.ts";
 import { parseFileText } from "./file-text.ts";
-import { outline } from "./outline.ts";
+import { headingsIn } from "./outline.ts";
 
 /** Render a linked document or the section that following the same link would reveal. */
 export function renderLinkPreview(
@@ -12,8 +12,7 @@ export function renderLinkPreview(
 ): { html: string } | { error: "ambiguousHeading" | "missingHeading"; fragment: string } {
   if (!fragment) return { html: renderHtml(text, dialect) };
   const { doc } = parseFileText(text);
-  const state = EditorState.create({ doc, extensions: markdownSupport(dialect) });
-  const headings = outline(state, true);
+  const headings = headingsIn(documentParser(dialect).parse(new DocInput(doc)), doc);
   const matches = matchingHeadings(headings, fragment);
   const first = matches[0];
   if (!first || matches.length > 1)

@@ -1,12 +1,6 @@
 import { baseName, parentPath } from "../paths.ts";
 import type { Platform } from "../platform/platform.ts";
-import type { TabStore } from "../tabs/tab-store.ts";
-import {
-  type FolderChange,
-  type FolderMutation,
-  revertFolderBatch,
-  writeFolderBatch,
-} from "./folder-changes.ts";
+import type { FolderChange, FolderMutation } from "./folder-changes.ts";
 import type { SavedTurn } from "./writing-tasks.ts";
 
 export interface FolderBatchJournal {
@@ -14,42 +8,6 @@ export interface FolderBatchJournal {
   readonly turnIndex: number;
   readonly operation: "write" | "revert";
   readonly mutation: FolderMutation;
-}
-
-export async function runFolderBatch({
-  platform,
-  store,
-  root,
-  turn,
-  turnIndex,
-  operation,
-  position,
-  signal,
-  checkpoint,
-}: {
-  readonly platform: Platform;
-  readonly store: TabStore;
-  readonly root: string;
-  readonly turn: SavedTurn;
-  readonly turnIndex: number;
-  readonly operation: "write" | "revert";
-  readonly position?: number;
-  readonly signal?: AbortSignal;
-  readonly checkpoint?: (journal: FolderBatchJournal) => Promise<void>;
-}) {
-  const changes = turn.folderChanges ?? [];
-  const save = checkpoint
-    ? (progress: readonly FolderChange[], mutation: FolderMutation) =>
-        checkpoint({
-          turn: { ...turn, folderChanges: [...progress] },
-          turnIndex,
-          operation,
-          mutation,
-        })
-    : undefined;
-  return operation === "write"
-    ? writeFolderBatch(platform, store, root, changes, signal, save)
-    : revertFolderBatch(platform, store, root, changes, position, save);
 }
 
 /** Read the interrupted step's disk result once. Resume review without replaying any writes. */
@@ -77,20 +35,15 @@ export async function reconcileFolderBatch(
   const destination = from === to ? source : await inspect(to);
   const applied = destination === after && (from === to || source === undefined);
   const unchanged = source === before && (from === to || destination === undefined);
+  const writing = operation === "write";
+  const settled = { status: writing ? "applied" : "reverted", current: undefined } as const;
+  const conflict = { current: source ?? undefined };
+  const problem = writing ? "result" : "undoResult";
   const changes = turn.folderChanges?.map((change, position): FolderChange => {
-    if (position !== index) return change;
-    if (operation === "revert") {
-      return applied
-        ? { ...change, status: "reverted", undoResult: undefined, current: undefined }
-        : unchanged
-          ? change
-          : { ...change, undoResult: "conflict", current: source ?? undefined };
-    }
+    if (position !== index || (unchanged && !applied)) return change;
     return applied
-      ? { ...change, status: "applied", result: undefined, current: undefined }
-      : unchanged
-        ? change
-        : { ...change, result: "conflict", current: source ?? undefined };
+      ? { ...change, ...settled, [problem]: undefined }
+      : { ...change, ...conflict, [problem]: "conflict" };
   });
   const result = [...turns];
   result[turnIndex] = { ...turn, folderChanges: changes };

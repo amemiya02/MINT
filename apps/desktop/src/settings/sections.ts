@@ -55,7 +55,7 @@ export const settingsSections = [
     groups: [
       {
         title: "settings.group.modes",
-        keys: ["focusMode", "typewriterMode", "vimMode", "spellcheck"],
+        keys: ["formattingToolbar", "focusMode", "typewriterMode", "vimMode", "spellcheck"],
       },
       {
         title: "settings.group.syntax",

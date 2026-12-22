@@ -19,17 +19,15 @@ async function openPanes(page: Page) {
   await expect(reference.getByRole("textbox")).toBeFocused();
   await page.getByRole("button", { name: "Open reference.md in other pane" }).click();
   await expect(draft).toBeVisible();
-  await showToolbars(page, draft.getByRole("textbox"), reference.getByRole("textbox"));
+  await showToolbars(page, reference.getByRole("textbox"));
   return { draft, reference };
 }
 
-/** The toolbar is hidden until the View menu shows it, pane by pane. */
-async function showToolbars(page: Page, ...editors: Locator[]) {
-  for (const editor of editors) {
-    await editor.focus();
-    await runCommand(page, "Show formatting toolbar on top");
-    await expect(editor).toBeFocused();
-  }
+/** The toolbar is hidden until the View menu shows it. */
+async function showToolbars(page: Page, editor: Locator) {
+  await runCommand(page, "Toggle Formatting Toolbar");
+  await expect(page.getByRole("toolbar")).toHaveCount(2);
+  await expect(editor).toBeFocused();
 }
 
 test("each pane formats its own selection and can undo the edit", async ({ page }) => {
@@ -59,31 +57,41 @@ async function runCommand(page: Page, name: string) {
   await page.keyboard.press("Enter");
 }
 
-test("move, hide and restore a pane's toolbar without losing the selected text", async ({
+test("the toolbar is one setting: it keeps the selection and is there after a restart", async ({
   page,
 }) => {
   const { draft, reference } = await openPanes(page);
   const editor = reference.getByRole("textbox");
-  const toolbar = reference.getByRole("toolbar");
-  const surface = reference.locator(".cm-editor");
   await editor.press("End");
   for (let i = 0; i < 4; i++) await page.keyboard.press("Shift+ArrowLeft");
-  await runCommand(page, "Show formatting toolbar on the side");
-  const sideEdge = await toolbar.evaluate((bar) => bar.getBoundingClientRect().right);
-  expect(sideEdge).toBeLessThanOrEqual(
-    await surface.evaluate((el) => el.getBoundingClientRect().left),
-  );
-  await runCommand(page, "Hide formatting toolbar");
-  await expect(toolbar).toHaveCount(0);
-  await expect(draft.getByRole("toolbar")).toBeVisible();
+  await runCommand(page, "Toggle Formatting Toolbar");
+  await expect(page.getByRole("toolbar")).toHaveCount(0);
   await expect(editor).toBeFocused();
-  await runCommand(page, "Show formatting toolbar on top");
-  const bottomEdge = await toolbar.evaluate((bar) => bar.getBoundingClientRect().bottom);
-  expect(bottomEdge).toBeLessThanOrEqual(
-    await surface.evaluate((el) => el.getBoundingClientRect().top),
-  );
-  await toolbar.getByRole("button", { name: "Bold" }).click();
+  await runCommand(page, "Toggle Formatting Toolbar");
+  await reference.getByRole("toolbar").getByRole("button", { name: "Bold" }).click();
   await expect(editor).toHaveText("Reference **pear**");
+  await expect(draft.getByRole("textbox")).toHaveText("Draft apple");
+  await expect
+    .poll(async () => JSON.parse((await readFile(page, settingsPath)) ?? "{}"))
+    .toMatchObject({ formattingToolbar: true });
+});
+
+test("paragraph buttons turn the lines of their own pane into lists and quotes", async ({
+  page,
+}) => {
+  const { draft, reference } = await openPanes(page);
+  const toolbar = reference.getByRole("toolbar");
+  const text = async (path: string) => {
+    await page.keyboard.press("ControlOrMeta+S");
+    return readFile(page, path);
+  };
+  await toolbar.getByRole("button", { name: "Task List" }).click();
+  await expect.poll(() => text("/notes/reference.md")).toBe("- [ ] Reference pear");
+  await toolbar.getByRole("button", { name: "Numbered List" }).click();
+  await expect.poll(() => text("/notes/reference.md")).toBe("1. Reference pear");
+  await toolbar.getByRole("button", { name: "Numbered List" }).click();
+  await toolbar.getByRole("button", { name: "Quote" }).click();
+  await expect.poll(() => text("/notes/reference.md")).toBe("> Reference pear");
   await expect(draft.getByRole("textbox")).toHaveText("Draft apple");
 });
 
@@ -93,7 +101,6 @@ test("keyboard focus identifies the target pane in light and dark themes", async
   const editor = reference.getByRole("textbox");
   await editor.press("End");
   await editor.press("Shift+Home");
-  await runCommand(page, "Show formatting toolbar on the side");
 
   // Tab out of the left editor into the reference controls, leaving its selection intact.
   await draft.getByRole("textbox").press("Tab");
@@ -106,12 +113,12 @@ test("keyboard focus identifies the target pane in light and dark themes", async
   await expect(bold).toHaveCSS("outline-color", "rgb(9, 105, 218)");
 
   await page.keyboard.press("ControlOrMeta+,");
-  await page.getByLabel("Theme", { exact: true }).selectOption({ label: "Bookleaf" });
+  await page.getByRole("radio", { name: "Bookleaf", exact: true }).check();
   await page.getByLabel("Appearance").selectOption({ label: "Dark" });
   await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click();
   await draft.getByRole("textbox").press("Tab");
   await expect(bold).toBeFocused();
-  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowRight");
   const italic = toolbar.getByRole("button", { name: "Italic" });
   await expect(italic).toBeFocused();
   await expect(italic).toHaveCSS("outline-style", "solid");
@@ -140,7 +147,7 @@ test("toolbars for the same manuscript use each view's selection and share undo"
   await page.getByRole("button", { name: "Open manuscript.md in other pane" }).click();
   const right = page.getByRole("textbox").nth(1);
   await expect(right).toBeFocused();
-  await showToolbars(page, left, right);
+  await showToolbars(page, right);
   await right.press("ControlOrMeta+End");
   await right.press("Shift+Home");
 

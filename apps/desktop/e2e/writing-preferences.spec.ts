@@ -1,5 +1,6 @@
 import { expect, type Locator, test } from "@playwright/test";
-import { launch, questionsAsked, runMenuItem } from "./memory-platform.ts";
+import { chooseConnection, launch, questionsAsked, runMenuItem } from "./memory-platform.ts";
+import { connectModel, showSendDetails } from "./writing-fixtures.ts";
 
 test("remember an interview correction at the chosen scope and review what will be sent", async ({
   page,
@@ -74,7 +75,7 @@ test("remember an interview correction at the chosen scope and review what will 
     await composer.getByLabel("Instruction", { exact: true }).fill(instruction);
     await composer.getByLabel("Instruction", { exact: true }).press("Enter");
     await expect.poll(() => received.length).toBe(count + 1);
-    await expect(composer.getByText(result, { exact: true }).last()).toBeVisible();
+    await expect(composer.getByRole("textbox", { name: "AI reply" }).last()).toHaveValue(result);
     const messages = received.at(-1);
     const input = JSON.parse(messages?.at(-1)?.content ?? "");
     expect(input).toMatchObject({
@@ -94,8 +95,8 @@ test("remember an interview correction at the chosen scope and review what will 
   }
 
   await page.locator(".cm-content:visible").press("ControlOrMeta+A");
-  await runMenuItem(page, "edit.rememberWritingPreference");
-  await expect(preferences(inline).getByLabel("Topic")).toBeFocused();
+  await runMenuItem(page, "edit.askAI");
+  await showSendDetails(inline);
   await remember("Personal default", defaults);
   await remember("Working folder", folderRule);
   await expect(preferences(inline)).toContainText(folderRule);
@@ -103,6 +104,8 @@ test("remember an interview correction at the chosen scope and review what will 
   await remember("This task", taskRule);
   await expect(preferences(inline)).toContainText(taskRule);
   await expect(preferences(inline)).not.toContainText(folderRule);
+  // The line says so, also while its details are closed.
+  await expect(inline.getByText(/^Sends .*writing preferences.* to Interview model/)).toBeVisible();
   expect(received).toHaveLength(0);
   const originalTask = "Review these interview notes.";
   await send(inline, originalTask, taskRule, paraphrased);
@@ -111,16 +114,20 @@ test("remember an interview correction at the chosen scope and review what will 
   await send(sidebar, explicit, taskRule, selectedText);
   await expect(page.getByRole("dialog")).toHaveCount(0);
   const preferenceForm = preferences(sidebar);
+  await showSendDetails(sidebar);
   await preferenceForm.getByText("Remember a correction", { exact: true }).click();
   await expect(preferenceForm.getByLabel("Writing guidance")).toHaveValue(explicit);
   expect(await questionsAsked(page)).toEqual([]);
   await sidebar.getByRole("button", { name: "Close", exact: true }).click();
 
   await openSelection();
+  await showSendDetails(inline);
   await expect(preferences(inline)).toContainText(folderRule);
   const skillCorrection = "Review the same interview for publication.";
   await send(inline, `/copyedit ${skillCorrection}`, folderRule, selectedText);
-  await runMenuItem(page, "edit.rememberWritingPreference");
+  await inline.getByRole("button", { name: "Continue in sidebar" }).click();
+  await showSendDetails(sidebar);
+  await preferences(sidebar).getByText("Remember a correction", { exact: true }).click();
   await expect(preferences(sidebar).getByLabel("Writing guidance")).toHaveValue(skillCorrection);
   await sidebar.getByRole("button", { name: "Close", exact: true }).click();
 
@@ -129,6 +136,7 @@ test("remember an interview correction at the chosen scope and review what will 
     .getByRole("dialog", { name: "Writing tasks" })
     .getByRole("button", { name: originalTask, exact: true })
     .click();
+  await showSendDetails(sidebar);
   await expect(preferences(sidebar)).toContainText(taskRule);
   await sidebar.getByRole("button", { name: "Close", exact: true }).click();
 
@@ -138,6 +146,7 @@ test("remember an interview correction at the chosen scope and review what will 
     "true",
   );
   await openSelection();
+  await showSendDetails(inline);
   await expect(preferences(inline)).toContainText(defaults);
   await send(inline, "Review the unrelated brief.", defaults, standardized);
 });
@@ -182,8 +191,10 @@ test("reuse a preference saved in Draft with AI from the standalone Agent comman
     files: { [document]: 'She said, "It ain\'t easy."' },
     externalAgent: { executables: [executable], endpoint: "/__test/interview-agent" },
   });
+  await connectModel(page, "Interview model", endpoint);
   await runMenuItem(page, "file.draftWithAi");
   const draft = page.getByRole("form", { name: "Draft with AI" });
+  await showSendDetails(draft);
   const draftPreferences = draft.getByRole("group", { name: "Writing preferences to send" });
   await draftPreferences.getByText("Remember a correction", { exact: true }).click();
   await draftPreferences.getByLabel("Remember for").selectOption("folder");
@@ -191,8 +202,6 @@ test("reuse a preference saved in Draft with AI from the standalone Agent comman
   await draftPreferences.getByLabel("Writing guidance").fill(guidance);
   await draftPreferences.getByRole("button", { name: "Save writing preference" }).click();
   await expect(draftPreferences).toContainText(guidance);
-  await draft.getByLabel("API address").fill(endpoint);
-  await draft.getByLabel("Model name").fill("first-draft");
   await draft.getByLabel("Drafting instruction").fill("Draft an interview summary.");
   await draft.getByRole("button", { name: "Generate draft", exact: true }).click();
   await expect(page.locator(".cm-content:visible")).toHaveText(
@@ -222,6 +231,8 @@ test("reuse a preference saved in Draft with AI from the standalone Agent comman
 
   await runMenuItem(page, "edit.reviewDocument");
   const review = page.getByRole("complementary", { name: "Annotations" });
+  await chooseConnection(review.getByLabel("Recipient"), "Codex");
+  await showSendDetails(review);
   await expect(review.getByRole("group", { name: "Writing preferences to send" })).toContainText(
     guidance,
   );

@@ -1,15 +1,18 @@
 import type { Translate } from "../i18n/index.ts";
 import type { Platform } from "../platform/platform.ts";
+import { announceChange } from "./useLoaded.ts";
 import { allowedMaterials, type NamedMaterial, type TaskContext } from "./writing-sender.ts";
 import {
   readWritingSkill,
   type WritingAction,
+  writingActions,
   writingSkillResult,
   writingSkillSteps,
 } from "./writing-skills.ts";
 import type { SavedTurn, WritingToolRecord } from "./writing-tasks.ts";
 
-export type WritingSkillScope = "selection" | "document" | "instruction" | "folder";
+const skillScopes = ["selection", "document", "instruction", "folder"] as const;
+type WritingSkillScope = (typeof skillScopes)[number];
 export type WritingSkillTool =
   | { readonly kind: "zotero" }
   | {
@@ -118,17 +121,7 @@ export function savedSkillInstruction(
     .join("\n");
 }
 
-const library = "writing-skills.json";
-const changes = new EventTarget();
-
-export function watchWritingSkills(onChange: () => void) {
-  changes.addEventListener("change", onChange);
-  window.addEventListener("focus", onChange);
-  return () => {
-    changes.removeEventListener("change", onChange);
-    window.removeEventListener("focus", onChange);
-  };
-}
+export const library = "writing-skills.json";
 
 export async function readWritingSkills(platform: Platform): Promise<readonly SavedWritingSkill[]> {
   return parseLibrary(await platform.readAppData(library));
@@ -183,7 +176,7 @@ export async function saveWritingSkill(platform: Platform, draft: WritingSkillDr
     if (
       await platform.compareAndWriteAppData(library, previous, JSON.stringify([...skills, skill]))
     ) {
-      changes.dispatchEvent(new Event("change"));
+      announceChange(library);
       return skill;
     }
   }
@@ -197,6 +190,10 @@ function object(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+function oneOf<Value>(values: readonly Value[], value: unknown): value is Value {
+  return values.some((item) => item === value);
+}
+
 function toolFromJSON(value: unknown): WritingSkillTool {
   if (object(value)) {
     if (value.kind === "zotero") return { kind: "zotero" };
@@ -205,7 +202,7 @@ function toolFromJSON(value: unknown): WritingSkillTool {
       typeof value.name === "string" &&
       value.name.trim() &&
       value.name.length <= 200 &&
-      (value.effect === "read" || value.effect === "modify" || value.effect === "send")
+      oneOf(["read", "modify", "send"] as const, value.effect)
     ) {
       return { kind: "mcp", name: value.name, effect: value.effect };
     }
@@ -231,18 +228,15 @@ function methodFromJSON(value: unknown): WritingSkillDraft {
     typeof name !== "string" ||
     typeof steps !== "string" ||
     typeof result !== "string" ||
-    (scope !== "selection" &&
-      scope !== "document" &&
-      scope !== "instruction" &&
-      scope !== "folder") ||
-    (action !== "comment" && action !== "preview" && action !== "direct") ||
-    (format !== undefined && format !== "draft") ||
+    !oneOf(skillScopes, scope) ||
+    !oneOf(writingActions, action) ||
+    !oneOf(["draft", undefined] as const, format) ||
     (materials !== undefined &&
       (!Array.isArray(materials) ||
         materials.length > materialKinds.length ||
-        materials.some((kind) => !materialKinds.includes(kind)))) ||
-    (includeDraft !== undefined && includeDraft !== true) ||
-    (folderSearch !== undefined && folderSearch !== true) ||
+        !materials.every((kind) => oneOf(materialKinds, kind)))) ||
+    !oneOf([true, undefined] as const, includeDraft) ||
+    !oneOf([true, undefined] as const, folderSearch) ||
     !Array.isArray(tools) ||
     tools.length > 8
   ) {

@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { useT } from "../i18n/index.ts";
+import { Button } from "../ui/controls.tsx";
 import { Icon } from "../ui/Icon.tsx";
-import { materialBytes } from "./MaterialCapacity.tsx";
-import { usePendingDecision } from "./usePendingDecision.ts";
+import { materialBytes } from "./material-size.ts";
+import type { CallQuestion, WritingCallUsage } from "./session/writing-run.ts";
 import type { WritingRequest } from "./writing-sender.ts";
 
 export const largeWritingSelection = 8_192;
@@ -15,15 +16,12 @@ export function useWritingCallLimit() {
 }
 
 export function WritingCallPlan({
-  recipient,
   requests,
   limit,
   toolEndpoint,
   fixed,
   folderFileCount,
-  disabled,
 }: {
-  readonly recipient: string;
   readonly requests: readonly Pick<
     WritingRequest,
     "selectedText" | "taskContext" | "folderDocuments"
@@ -32,14 +30,12 @@ export function WritingCallPlan({
   readonly toolEndpoint?: string;
   readonly fixed?: boolean;
   readonly folderFileCount?: number;
-  readonly disabled?: boolean;
 }) {
   const t = useT();
   const bytes = requests.reduce((total, request) => total + materialBytes(request), 0);
   return (
-    <fieldset disabled={disabled} className="mint-fieldset space-y-1 text-[12.5px]">
+    <fieldset className="mint-fieldset space-y-1 text-[12.5px]">
       <legend>{t("writing.calls.plan")}</legend>
-      <p className="font-medium wrap-anywhere">{recipient}</p>
       {folderFileCount !== undefined && (
         <p>
           {t(folderFileCount === 1 ? "writing.calls.folderOne" : "writing.calls.folderFiles", {
@@ -84,20 +80,6 @@ export function WritingCallPlan({
   );
 }
 
-interface CallPause {
-  readonly recipient: string;
-  readonly calls: number;
-  readonly completed: string;
-  decide(allow: boolean): void;
-}
-
-export interface WritingCallUsage {
-  readonly totalTokens: number;
-  readonly reportedCalls: number;
-  readonly repeatedInputTokens: number;
-  readonly repeatedCalls: number;
-}
-
 export function WritingReportedUsage({ usage }: { readonly usage?: WritingCallUsage | null }) {
   const t = useT();
   if (!usage) return null;
@@ -129,41 +111,11 @@ export function WritingRetryEstimate({ usage }: { readonly usage: WritingCallUsa
   );
 }
 
-export function useWritingCallBudget() {
-  const gate = usePendingDecision<CallPause, boolean>(false);
-  return {
-    paused: gate.pending,
-    start(
-      limit: number | undefined,
-      signal: AbortSignal | undefined,
-      onPause?: (completed: string) => void,
-      onResume?: (completed: string) => void,
-    ) {
-      let calls = 0;
-      return async (recipient: string, completed: string) => {
-        signal?.throwIfAborted();
-        if (limit !== undefined && calls >= limit) {
-          const allowed = await gate.ask(
-            { recipient, calls, completed, decide: gate.decide },
-            signal,
-            () => onPause?.(completed),
-          );
-          signal?.throwIfAborted();
-          if (!allowed) throw "callLimit";
-          limit++;
-          onResume?.(completed);
-        }
-        calls++;
-      };
-    },
-  };
-}
-
 export function WritingCallPause({
   pause,
   usage,
 }: {
-  readonly pause: CallPause;
+  readonly pause: CallQuestion;
   readonly usage?: WritingCallUsage | null;
 }) {
   const t = useT();
@@ -182,16 +134,10 @@ export function WritingCallPause({
       <p className="wrap-anywhere">{t("writing.calls.next", { recipient: pause.recipient })}</p>
       {pause.completed && <pre className="mint-pre mint-scroll max-h-40">{pause.completed}</pre>}
       <div className="flex flex-wrap gap-2 pt-1.5">
-        <button
-          type="button"
-          className="mint-btn mint-btn-primary"
-          onClick={() => pause.decide(true)}
-        >
+        <Button className="mint-btn-primary" onClick={() => pause.decide(true)}>
           {t("writing.calls.allow")}
-        </button>
-        <button type="button" className="mint-btn" onClick={() => pause.decide(false)}>
-          {t("writing.calls.finish")}
-        </button>
+        </Button>
+        <Button onClick={() => pause.decide(false)}>{t("writing.calls.finish")}</Button>
       </div>
     </fieldset>
   );

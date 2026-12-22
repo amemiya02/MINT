@@ -1,10 +1,10 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { useFolderValues } from "../folder/useFolderValues.ts";
 import { useT } from "../i18n/index.ts";
 import { relativePath } from "../paths.ts";
-import { FolderPluginPane } from "./FolderPluginPane.tsx";
-import type { FolderViewProps } from "./folder-documents.ts";
-import { propertyText, sortedBy, useFolderProperties } from "./folder-properties.ts";
-import { canReadFolder } from "./host.ts";
+import { useBatches } from "../ui/useBatches.tsx";
+import { FolderPluginPane, type FolderViewProps, permittedFolder } from "./FolderPluginPane.tsx";
+import { documentProperties, propertyText, sortedBy } from "./folder-properties.ts";
 
 /** The column the table is sorted by: a property key, or `null` for the document column. */
 interface Sort {
@@ -57,86 +57,83 @@ function SortHeader({
 }
 
 export function PropertyTable(props: FolderViewProps) {
-  const { manifest, folder, granted, onOpen } = props;
-  const { documents, failed } = useFolderProperties(props);
+  const { index, root, open } = permittedFolder(props);
+  const { state, values: documents } = useFolderValues(index, documentProperties);
   const [sort, setSort] = useState<Sort | null>(null);
   const t = useT();
-  const columns = [...new Set(documents?.flatMap((d) => Object.keys(d.properties)))].sort((a, b) =>
-    a.localeCompare(b),
+  const columns = useMemo(
+    () =>
+      [...new Set(documents.flatMap((d) => Object.keys(d.properties)))].sort((a, b) =>
+        a.localeCompare(b),
+      ),
+    [documents],
   );
-  const rows =
-    documents && sort
-      ? sortedBy(
-          documents,
-          ({ path, properties }) =>
-            sort.key === null
-              ? relativePath(folder ?? "", path)
-              : Object.hasOwn(properties, sort.key)
-                ? properties[sort.key]
-                : undefined,
-          sort.descending,
-        )
-      : documents;
+  const rows = useMemo(() => {
+    if (!sort) return documents;
+    const { key, descending } = sort;
+    return sortedBy(
+      documents,
+      ({ path, properties }) =>
+        key === null
+          ? relativePath(root, path)
+          : Object.hasOwn(properties, key)
+            ? properties[key]
+            : undefined,
+      descending,
+    );
+  }, [documents, sort, root]);
+  const { limit, more } = useBatches(rows.length, { list: sort });
   return (
     <FolderPluginPane
-      manifest={manifest}
-      widthClass="w-[44rem] max-w-[70%]"
-      granted={granted}
-      folder={folder}
-      failed={failed}
-      loading={!rows}
-      empty={!rows?.length}
-      needFolderText={t("plugin.propertyFolder")}
-      loadingText={t("plugin.loadingProperties")}
-      emptyText={t("plugin.noDocuments")}
+      {...props}
+      width="w-[44rem] max-w-[70%]"
+      state={state}
+      empty={rows.length === 0}
+      needFolderText="plugin.propertyFolder"
+      loadingText="plugin.loadingProperties"
+      emptyText="plugin.noDocuments"
     >
-      {folder && rows && (
-        // Wide front matter scrolls sideways here instead of squeezing every column.
-        <div className="mint-scroll min-h-0 overflow-auto">
-          <table className="min-w-full border-collapse text-left text-[13px] [&_td]:px-2 [&_td]:py-1.5 [&_td]:align-top [&_th]:px-2 [&_th]:py-1.5 [&_th]:align-top [&_tbody_tr]:border-t [&_tbody_tr]:border-(--mint-line) [&_thead_th]:text-[12px] [&_thead_th]:font-medium [&_thead_th]:whitespace-nowrap [&_thead_th]:text-(--mint-muted)">
-            <thead>
-              <tr>
-                <SortHeader
-                  label={t("plugin.documentColumn")}
-                  column={null}
-                  sort={sort}
-                  onSort={setSort}
-                />
+      {/* Wide front matter scrolls sideways here instead of squeezing every column. */}
+      <div className="mint-scroll min-h-0 overflow-auto">
+        <table className="min-w-full border-collapse text-left text-[13px] [&_td]:px-2 [&_td]:py-1.5 [&_td]:align-top [&_th]:px-2 [&_th]:py-1.5 [&_th]:align-top [&_tbody_tr]:border-t [&_tbody_tr]:border-(--mint-line) [&_thead_th]:text-[12px] [&_thead_th]:font-medium [&_thead_th]:whitespace-nowrap [&_thead_th]:text-(--mint-muted)">
+          <thead>
+            <tr>
+              <SortHeader
+                label={t("plugin.documentColumn")}
+                column={null}
+                sort={sort}
+                onSort={setSort}
+              />
+              {columns.map((k) => (
+                <SortHeader key={k} label={k} column={k} sort={sort} onSort={setSort} />
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.slice(0, limit).map(({ path, properties }) => (
+              <tr key={path}>
+                <th scope="row" className="font-normal">
+                  <button
+                    type="button"
+                    className="mint-link block w-max min-w-32 max-w-64 break-words text-[13px] font-medium"
+                    onClick={() => open(path)}
+                  >
+                    {relativePath(root, path)}
+                  </button>
+                </th>
                 {columns.map((k) => (
-                  <SortHeader key={k} label={k} column={k} sort={sort} onSort={setSort} />
+                  <td key={k} className={Object.hasOwn(properties, k) ? "" : "text-(--mint-muted)"}>
+                    <div className="min-w-24 max-w-72 break-words">
+                      {Object.hasOwn(properties, k) ? propertyText(properties[k]) : "—"}
+                    </div>
+                  </td>
                 ))}
               </tr>
-            </thead>
-            <tbody>
-              {rows.map(({ path, properties }) => (
-                <tr key={path}>
-                  <th scope="row" className="font-normal">
-                    <button
-                      type="button"
-                      className="mint-link block w-max min-w-32 max-w-64 break-words text-[13px] font-medium"
-                      onClick={() => {
-                        if (canReadFolder(manifest.id)) onOpen(path);
-                      }}
-                    >
-                      {relativePath(folder, path)}
-                    </button>
-                  </th>
-                  {columns.map((k) => (
-                    <td
-                      key={k}
-                      className={Object.hasOwn(properties, k) ? "" : "text-(--mint-muted)"}
-                    >
-                      <div className="min-w-24 max-w-72 break-words">
-                        {Object.hasOwn(properties, k) ? propertyText(properties[k]) : "—"}
-                      </div>
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+            ))}
+          </tbody>
+        </table>
+        {more}
+      </div>
     </FolderPluginPane>
   );
 }

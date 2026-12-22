@@ -192,7 +192,10 @@ class TableController {
     this.dom.contentEditable = "false";
     this.dom.append(this.buildToolbar());
     this.grid = document.createElement("table");
-    this.dom.append(this.grid);
+    const scroller = document.createElement("div");
+    scroller.className = "cm-mint-table-scroller";
+    scroller.append(this.grid);
+    this.dom.append(scroller);
     this.render();
     controllers.set(this.dom, this);
 
@@ -633,9 +636,13 @@ export function tableRenderer(render: MarkdownToHtml): PreviewRenderer {
 }
 
 export const tableTheme = EditorView.baseTheme({
+  // The space around a table is padding: CodeMirror does not see a widget's margins, and puts
+  // every line below it that much too high.
   ".cm-mint-table": {
     position: "relative",
-    margin: "0.65em 0",
+    padding: "0 0 0.65em",
+  },
+  ".cm-mint-table-scroller": {
     overflowX: "auto",
   },
   ".cm-mint-table table": {
@@ -678,12 +685,17 @@ export const tableTheme = EditorView.baseTheme({
     boxShadow: "inset 0 0 0 2px var(--mint-accent, #2f7d6d)",
   },
   ".cm-mint-table-toolbar": {
-    display: "inline-flex",
+    display: "flex",
+    flexWrap: "wrap",
+    width: "fit-content",
+    maxWidth: "100%",
+    boxSizing: "border-box",
     gap: "2px",
+    // Keeps its room while hidden: over the line above it would take the clicks meant for that line.
     visibility: "hidden",
+    marginBottom: "6px",
     fontFamily: "var(--mint-font-ui, sans-serif)",
     fontSize: "0.78em",
-    marginBottom: "6px",
     padding: "2px",
     borderRadius: "6px",
     backgroundColor: "var(--mint-raised, var(--mint-bg, Canvas))",

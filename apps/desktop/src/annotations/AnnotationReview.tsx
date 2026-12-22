@@ -1,9 +1,14 @@
-import type { Annotation, MintEditor, SharedDocument } from "@mint/editor";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { ExternalAgentAccessNotice } from "../ai/ExternalAgentPanel.tsx";
-import { useMaterialRequests } from "../ai/MaterialRequest.tsx";
-import { isLocalModelOffline } from "../ai/model.ts";
+import type { Annotation, MintEditor } from "@mint/editor";
+import { type ReactNode, useState } from "react";
+import { AgentAccessNotice } from "../ai/AgentAccessNotice.tsx";
+import { ConnectionSetup } from "../ai/ConnectionSetup.tsx";
+import { Disclosure } from "../ai/Disclosure.tsx";
+import { useStore } from "../ai/observable.ts";
 import { ProposedSelectionEdit } from "../ai/ProposedSelectionEdit.tsx";
+import { useDraft } from "../ai/panel/useDraft.ts";
+import { RecipientOptions } from "../ai/RecipientOptions.tsx";
+import { RunProblem } from "../ai/RunProblem.tsx";
+import type { WritingRun } from "../ai/session/writing-run.ts";
 import { useWritingRecipients } from "../ai/useWritingRecipients.tsx";
 import {
   useWritingCallLimit,
@@ -11,506 +16,412 @@ import {
   WritingReportedUsage,
 } from "../ai/WritingCallLimit.tsx";
 import { useWritingPreferences, WritingPreferences } from "../ai/WritingPreferences.tsx";
+import { StopWritingButton } from "../ai/WritingRunControls.tsx";
+import { writingAttemptBusy } from "../ai/writing-attempt.ts";
+import { writingConnectionChoice } from "../ai/writing-connection-choice.ts";
 import { writingPreferenceFolder } from "../ai/writing-preferences.ts";
 import {
   effectiveWritingRecipient,
-  type WritingRecipient,
-  writingConnectionChoice,
   writingRecipientLabel,
+  writingRecipientReach,
 } from "../ai/writing-recipients.ts";
 import type { WritingRequest } from "../ai/writing-sender.ts";
 import { type WritingAction, writingActions } from "../ai/writing-skills.ts";
 import { useT } from "../i18n/index.ts";
-import type { Platform } from "../platform/platform.ts";
 import { useSettings } from "../settings/useSettings.ts";
-import type { TabStore } from "../tabs/tab-store.ts";
+import { Button, Checkbox, ErrorNotice, Select, Working } from "../ui/controls.tsx";
 import { Icon } from "../ui/Icon.tsx";
-import {
-  type AnnotationResult,
-  applyAnnotationEdits,
-  batchInstruction,
-  batchResults,
-  captureAnnotations,
-  documentFindings,
-  documentReviewInstruction,
-} from "./annotation-review.ts";
+import type { AnnotationResult } from "./annotation-review.ts";
+import type {
+  AnnotationBatchReview,
+  DocumentReview,
+  ReviewedDocument,
+  ReviewSend,
+} from "./annotation-reviews.ts";
 
-const fieldLabel = "mint-label grid gap-1";
-type Block = "disk" | "boundaries";
-export type AnnotationReviewKind = "batch" | "document";
+interface ReviewFormProps {
+  readonly document: ReviewedDocument;
+  readonly folder: string | null;
+  readonly settingsOpen: boolean;
+  readonly onSettings: () => void;
+}
 
-function findDocumentTab(
-  tabs: readonly { readonly id: number; readonly documentId: number }[],
-  activeId: number | null,
-  documentId: number,
-) {
+/** Ask for a review of the whole document. The findings join the annotations below the form. */
+export function DocumentReviewForm({
+  review,
+  name,
+  editor,
+  ...form
+}: ReviewFormProps & {
+  readonly review: DocumentReview;
+  readonly name: string;
+  readonly editor: MintEditor;
+}) {
+  const t = useT();
+  const findings = useStore(review, (state) => state.findings);
+  const text = useDraft(editor).replace(/^\uFEFF/, "");
   return (
-    tabs.find((item) => item.id === activeId && item.documentId === documentId) ??
-    tabs.find((item) => item.documentId === documentId)
+    <ReviewForm
+      {...form}
+      run={review.run}
+      reads="document"
+      action="comment"
+      scope={t("writing.scope.document")}
+      material={name}
+      details={t("annotationReview.documentContext", { name })}
+      request={{ selectedText: text }}
+      problem={text.trim() ? undefined : t("annotationReview.emptyDocument")}
+      onSend={(send) => void review.send(send)}
+    >
+      {findings !== null && (
+        <p role="status" className="mint-notice">
+          {findings === 0
+            ? t("annotationReview.noFindings")
+            : t("annotationReview.findings", { count: String(findings) })}
+        </p>
+      )}
+    </ReviewForm>
   );
 }
 
-export function AnnotationReview({
-  kind,
-  name,
+/** Ask about the chosen annotations. Each gets a reply, a proposed edit or a question back. */
+export function AnnotationBatchForm({
+  review,
   items,
   unresolved,
-  annotations,
-  documentId,
-  folder,
-  platform,
-  store,
-  settingsOpen,
-  onSettings,
   onResolve,
-}: {
-  readonly kind: AnnotationReviewKind;
-  readonly name: string;
+  ...form
+}: ReviewFormProps & {
+  readonly review: AnnotationBatchReview;
   readonly items: readonly Annotation[];
   readonly unresolved: readonly Annotation[];
-  readonly annotations: SharedDocument["annotations"];
-  readonly documentId: number;
-  readonly folder: string | null;
-  readonly platform: Platform;
-  readonly store: TabStore;
-  readonly settingsOpen: boolean;
-  readonly onSettings: () => void;
   readonly onResolve: (id: string) => void;
 }) {
   const t = useT();
-  const { settings } = useSettings();
-  const callLimit = useWritingCallLimit();
-  const { send: sendWriting, usage } = useMaterialRequests();
-  const isDocument = kind === "document";
-  const {
-    recipients: loadedRecipients,
-    loading,
-    loadFailed,
-  } = useWritingRecipients(platform, settingsOpen, isDocument ? "readOnly" : undefined);
-  const recipients = loadedRecipients ?? [];
-  const [recipientId, setRecipientId] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<
-    | "annotationReview.emptyDocument"
-    | "annotationReview.invalid"
-    | "writing.sendFailed"
-    | "writing.localOffline"
-    | null
-  >(null);
-  const [results, setResults] = useState<readonly AnnotationResult[] | null>(null);
-  const [findingCount, setFindingCount] = useState<number | null>(null);
   const [action, setAction] = useState<WritingAction>("preview");
-  const [sentAction, setSentAction] = useState<WritingAction>("preview");
-  const [blocked, setBlocked] = useState<Readonly<Partial<Record<string, Block>>>>({});
-  const [source, setSource] = useState(false);
-  const mounted = useRef(false);
-  const running = useRef(false);
-  const tracked = useRef<ReturnType<MintEditor["trackRange"]>[]>([]);
-  const origin = useRef<{ id: number; editor: MintEditor } | null>(null);
-  const { tabs, activeId } = useSyncExternalStore(store.subscribe, store.getState);
-  const tab = findDocumentTab(tabs, activeId, documentId);
-  const tabWithPath = tabs.find((item) => item.id === tab?.id);
-  const editor = tab && store.editor(tab.id);
-  const preferences = useWritingPreferences(
-    platform,
-    tabWithPath ? writingPreferenceFolder(folder, tabWithPath.path) : null,
+  const { applying } = useStore(review, (state) => state);
+  const scope = t("annotationReview.scope", { count: String(items.length) });
+  return (
+    <ReviewForm
+      {...form}
+      run={review.run}
+      reads="annotations"
+      action={action}
+      onAction={setAction}
+      scope={scope}
+      material={scope}
+      details={t("annotationReview.context", { scope })}
+      request={{
+        taskContext: {
+          materials: items.map(({ id, excerpt, note }) => ({ name: id, text: excerpt + note })),
+        },
+      }}
+      disabled={applying || !items.length}
+      onSend={(send) => void review.send(items, action, send)}
+    >
+      <BatchResults review={review} unresolved={unresolved} onResolve={onResolve} />
+    </ReviewForm>
   );
-  const selectedText = useSyncExternalStore(
-    useCallback(
-      (refresh) => (isDocument && editor ? editor.subscribe(refresh) : () => {}),
-      [editor, isDocument],
-    ),
-    () => (isDocument ? editor?.getText().replace(/^\uFEFF/, "") : undefined),
+}
+
+/** What a review sends to whom: the choices first, then one line that opens to all of it. */
+function ReviewForm({
+  document,
+  folder,
+  settingsOpen,
+  onSettings,
+  run,
+  reads,
+  action,
+  onAction,
+  scope,
+  material,
+  details,
+  request,
+  problem,
+  disabled = false,
+  onSend,
+  children,
+}: ReviewFormProps & {
+  readonly run: WritingRun;
+  readonly reads: "document" | "annotations";
+  readonly action: WritingAction;
+  readonly onAction?: (action: WritingAction) => void;
+  readonly scope: string;
+  readonly material: string;
+  readonly details: string;
+  readonly request: Pick<WritingRequest, "selectedText" | "taskContext">;
+  /** Why there is nothing to send. */
+  readonly problem?: string;
+  readonly disabled?: boolean;
+  readonly onSend: (send: ReviewSend) => void;
+  readonly children: ReactNode;
+}) {
+  const t = useT();
+  const { settings } = useSettings();
+  const state = useStore(run, (value) => value);
+  const busy = writingAttemptBusy(state.status);
+  // Reading a whole document never needs an agent that can change files.
+  const { recipients, loading, loadFailed } = useWritingRecipients(
+    settingsOpen,
+    reads === "document" ? "readOnly" : undefined,
   );
-
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      for (const range of tracked.current) range.release();
-    };
-  }, []);
-
-  const available = isDocument
-    ? recipients.filter((item) => item.kind === "model" || item.access === "readOnly")
-    : recipients;
-  const connectionChoice = writingConnectionChoice(settings, "reviewWritingConnection");
+  const available = recipients.filter(
+    (item) => reads !== "document" || item.kind === "model" || item.access === "readOnly",
+  );
+  const [recipientId, setRecipientId] = useState("");
+  const choice = recipientId || writingConnectionChoice(settings, "reviewWritingConnection");
   const recipient = recipientId
     ? available.find(({ id }) => id === recipientId)
-    : effectiveWritingRecipient(available, connectionChoice);
+    : effectiveWritingRecipient(available, choice);
+  const label = recipient && writingRecipientLabel(t, recipient);
+  const path = useStore(document.store, () => document.tab()?.path ?? null);
+  const preferences = useWritingPreferences(writingPreferenceFolder(folder, path));
+  const callLimit = useWritingCallLimit();
   const canSend =
     !!recipient &&
-    preferences.available &&
+    !problem &&
+    !disabled &&
+    !busy &&
     !loading &&
-    !callLimit.invalid &&
-    (isDocument || items.length > 0);
-  function label(candidate: WritingRecipient) {
-    return writingRecipientLabel(t, candidate);
-  }
+    preferences.available &&
+    !callLimit.invalid;
 
-  function clearTrackedRanges() {
-    for (const range of tracked.current) range.release();
-    tracked.current = [];
-  }
-
-  async function send() {
-    if (!canSend || !recipient || running.current) return;
-    const { tabs, activeId } = store.getState();
-    const tab = findDocumentTab(tabs, activeId, documentId);
-    const editor = tab && store.editor(tab.id);
-    if (!tab || !editor) return;
-
-    const sendReview = (input: WritingRequest) => {
-      const request = { ...input, preferences: preferences.request };
-      return sendWriting(recipient.send, request, label(recipient), null, {
-        fixedRequests: [request],
-        callLimit: callLimit.limit,
-      });
-    };
-    running.current = true;
-    setBusy(true);
-    setError(null);
-    try {
-      if (isDocument) {
-        setFindingCount(null);
-        const original = editor.getText();
-        const selectedText = original.replace(/^\uFEFF/, "");
-        if (!selectedText.trim()) {
-          setError("annotationReview.emptyDocument");
-          return;
-        }
-        const whole = editor.trackRange({ from: 0, to: original.length });
-        try {
-          const reply = await sendReview({
-            instruction: documentReviewInstruction,
-            selectedText,
-          });
-          if (!mounted.current || store.editor(tab.id) !== editor) return;
-          const entries = documentFindings(reply, editor, original, whole);
-          if (entries) {
-            annotations.addAll(entries, editor.getText());
-            setFindingCount(entries.length);
-          } else setError("annotationReview.invalid");
-        } finally {
-          whole.release();
-        }
-        return;
-      }
-
-      clearTrackedRanges();
-      const targets = captureAnnotations(editor, items);
-      tracked.current = targets.flatMap(({ range }) => (range ? [range] : []));
-      origin.current = { id: tab.id, editor };
-      setResults(null);
-      setBlocked({});
-      const reply = await sendReview({
-        instruction: batchInstruction(action === "comment"),
-        annotationBatch: targets.map(({ sent }) => sent),
-      });
-      if (!mounted.current) return;
-      const next = batchResults(reply, targets, action === "comment");
-      if (!next) {
-        clearTrackedRanges();
-        setError("annotationReview.invalid");
-        return;
-      }
-      const edits = next.filter(({ outcome }) => outcome.kind === "edit");
-      const applied =
-        action === "direct" && edits.length > 0 ? await applyEdits(edits) : new Set<string>();
-      if (!mounted.current) return;
-      setSentAction(action);
-      const completed = next.map((item) =>
-        item.outcome.kind === "edit" && applied.has(item.sent.id)
-          ? { ...item, outcome: { ...item.outcome, status: "applied" } }
-          : item,
-      ) satisfies AnnotationResult[];
-      tracked.current = completed.flatMap(({ range, outcome }) => {
-        if (!range) return [];
-        if (outcome.kind === "edit" && outcome.status === "preview") return [range];
-        range.release();
-        return [];
-      });
-      setResults(completed);
-    } catch (problem) {
-      if (!isDocument) clearTrackedRanges();
-      if (mounted.current) {
-        setError(
-          recipient.kind === "model" && isLocalModelOffline(recipient.endpoint, problem)
-            ? "writing.localOffline"
-            : "writing.sendFailed",
-        );
-      }
-    } finally {
-      running.current = false;
-      if (mounted.current) setBusy(false);
-    }
-  }
-
-  async function applyEdits(items: readonly AnnotationResult[]): Promise<ReadonlySet<string>> {
-    const target = origin.current;
-    const ready = !!target && (await store.refreshDisk(target.id));
-    const applied =
-      mounted.current && target && ready && store.editor(target.id) === target.editor
-        ? applyAnnotationEdits(target.editor, items)
-        : new Set<string>();
-    if (mounted.current) {
-      setBlocked((previous) => ({
-        ...previous,
-        ...Object.fromEntries(
-          items.map(({ sent: { id } }) => [
-            id,
-            applied.has(id) ? undefined : ready ? "boundaries" : "disk",
-          ]),
-        ),
-      }));
-    }
-    return applied;
-  }
-
-  function decide(item: AnnotationResult, status: "applied" | "discarded") {
-    item.range?.release();
-    tracked.current = tracked.current.filter((range) => range !== item.range);
-    setResults(
-      (previous) =>
-        previous?.map((entry) =>
-          entry === item && entry.outcome.kind === "edit"
-            ? { ...entry, outcome: { ...entry.outcome, status } }
-            : entry,
-        ) ?? null,
+  if (!loading && !available.length)
+    return (
+      <Section>
+        <ConnectionSetup loadFailed={loadFailed} onSettings={onSettings} />
+        {reads === "document" && (
+          <p className="mint-hint">{t("annotationReview.documentConnection")}</p>
+        )}
+        {children}
+      </Section>
     );
-  }
 
-  async function apply(item: AnnotationResult) {
-    if (running.current) return;
-    running.current = true;
-    setBusy(true);
-    try {
-      if ((await applyEdits([item])).has(item.sent.id) && mounted.current) decide(item, "applied");
-    } finally {
-      running.current = false;
-      if (mounted.current) setBusy(false);
-    }
-  }
-
-  const scope = isDocument
-    ? t("writing.scope.document")
-    : t("annotationReview.scope", { count: String(items.length) });
-  const appliedCount =
-    results?.filter(({ outcome }) => outcome.kind === "edit" && outcome.status === "applied")
-      .length ?? 0;
   // The button reads "Send"; its accessible name and tooltip spell out what goes where.
-  const submitLabel = recipient
-    ? t("writing.sendAuthorized", {
-        action: t(`writing.${isDocument ? "comment" : action}`),
-        scope,
-        recipient: label(recipient),
-      })
+  const submitLabel = label
+    ? t("writing.sendAuthorized", { action: t(`writing.${action}`), scope, recipient: label })
     : t("writing.send");
-
   return (
-    <div className="mt-3 space-y-3 border-t border-(--mint-line) pt-3">
+    <Section>
       <form
         className="space-y-2"
         onSubmit={(event) => {
           event.preventDefault();
-          void send();
+          if (!canSend || !recipient || !label) return;
+          onSend({
+            recipient,
+            label,
+            preferences: preferences.request,
+            callLimit: callLimit.limit,
+          });
         }}
       >
-        <p className="mint-hint">
-          {isDocument
-            ? t("annotationReview.documentContext", { name })
-            : t("annotationReview.context", { scope })}
-        </p>
-        {!isDocument && (
-          <label className={fieldLabel}>
-            {t("writing.action")}
-            <select
-              className="mint-field"
+        <fieldset disabled={busy} className="min-w-0 space-y-2">
+          {onAction && (
+            <Select
+              label={t("writing.action")}
               value={action}
-              disabled={busy}
-              onChange={(event) => setAction(event.currentTarget.value as WritingAction)}
+              onChange={(value) => onAction(value as WritingAction)}
             >
               {writingActions.map((value) => (
                 <option key={value} value={value}>
                   {t(`writing.${value}`)}
                 </option>
               ))}
-            </select>
-          </label>
-        )}
-        <label className={fieldLabel}>
-          {t("writing.recipient")}
-          <select
-            className="mint-field"
+            </Select>
+          )}
+          <Select
+            label={t("writing.recipient")}
             value={recipient?.id ?? ""}
-            disabled={loading || busy}
-            onChange={(event) => setRecipientId(event.currentTarget.value)}
+            disabled={loading}
+            title={label}
+            onChange={setRecipientId}
           >
-            {!recipient && (
-              <option value="">
-                {t(
-                  loading
-                    ? "writing.loading"
-                    : connectionChoice || recipientId
-                      ? "settings.modelUnavailable"
-                      : "writing.chooseRecipient",
-                )}
-              </option>
-            )}
-            {available.map((candidate) => (
-              <option key={candidate.id} value={candidate.id}>
-                {label(candidate)}
-              </option>
-            ))}
-          </select>
-        </label>
-        {isDocument && !loading && !recipient && (
-          <p className="mint-hint">{t("annotationReview.documentConnection")}</p>
+            <RecipientOptions
+              recipients={available}
+              missing={!recipient && { loading, unavailable: !!choice }}
+            />
+          </Select>
+          {recipient && (
+            <Disclosure
+              className="text-[12.5px]"
+              needed={preferences.loadFailed || callLimit.invalid}
+              title={label}
+              summary={t("writing.sends", {
+                material: [
+                  material,
+                  ...(preferences.request ? [t("writing.sends.preferences")] : []),
+                ].join(" · "),
+                recipient: writingRecipientReach(t, recipient),
+              })}
+            >
+              <p className="mint-hint">{details}</p>
+              {recipient.kind === "agent" && (
+                <AgentAccessNotice access={recipient.access} compact />
+              )}
+              <WritingCallPlan requests={[request]} limit={callLimit} fixed />
+              <WritingPreferences preferences={preferences} />
+            </Disclosure>
+          )}
+          {loadFailed && <ErrorNotice message="writing.connectionsFailed" />}
+          {problem && <p className="mint-hint">{problem}</p>}
+          <div className="flex flex-wrap gap-1.5">
+            <Button
+              type="submit"
+              aria-label={submitLabel}
+              title={submitLabel}
+              className="mint-btn-primary max-w-full shrink"
+              disabled={!canSend}
+            >
+              <Icon name="arrowUp" size={14} className="shrink-0" />
+              {t("writing.send")}
+            </Button>
+            <Button className="mint-btn-ghost" onClick={onSettings}>
+              {t("writing.manage")}
+            </Button>
+          </div>
+        </fieldset>
+        {busy ? (
+          <>
+            <Working message="annotationReview.working" />
+            <StopWritingButton onStop={() => run.stop()} />
+          </>
+        ) : (
+          <WritingReportedUsage usage={state.usage} />
         )}
-        {recipient?.kind === "agent" && (
-          <ExternalAgentAccessNotice access={recipient.access} compact className="mint-hint" />
-        )}
-        <WritingPreferences preferences={preferences} disabled={busy} />
-        {loadFailed && (
-          <p role="alert" className="mint-notice mint-notice-error">
-            {t("writing.connectionsFailed")}
-          </p>
-        )}
-        {recipient && (isDocument || items.length > 0) && (
-          <WritingCallPlan
-            recipient={label(recipient)}
-            requests={[
-              isDocument
-                ? { selectedText }
-                : {
-                    taskContext: {
-                      materials: items.map(({ id, excerpt, note }) => ({
-                        name: id,
-                        text: excerpt + note,
-                      })),
-                    },
-                  },
-            ]}
-            limit={callLimit}
-            fixed
-            disabled={busy}
-          />
-        )}
-        <div className="flex flex-wrap gap-1.5">
-          <button
-            type="submit"
-            aria-label={submitLabel}
-            title={submitLabel}
-            className="mint-btn mint-btn-primary max-w-full shrink"
-            disabled={!canSend || busy}
-          >
-            <Icon name="arrowUp" size={14} className="shrink-0" />
-            {t("writing.send")}
-          </button>
-          <button type="button" className="mint-btn mint-btn-ghost" onClick={onSettings}>
-            {t("writing.manage")}
-          </button>
-        </div>
-        {busy && (
-          <p role="status" className="mint-working">
-            {t("annotationReview.working")}
-          </p>
-        )}
-        {!busy && <WritingReportedUsage usage={usage} />}
-        {error && (
-          <p role="alert" className="mint-notice mint-notice-error">
-            {t(error)}
-          </p>
-        )}
+        <RunProblem state={state} />
       </form>
-      {isDocument && findingCount !== null && (
-        <p role="status" className="mint-notice">
-          {findingCount === 0
-            ? t("annotationReview.noFindings")
-            : t("annotationReview.findings", { count: String(findingCount) })}
+      {children}
+    </Section>
+  );
+}
+
+function Section({ children }: { readonly children: ReactNode }) {
+  return <div className="mt-3 space-y-3 border-t border-(--mint-line) pt-3">{children}</div>;
+}
+
+function BatchResults({
+  review,
+  unresolved,
+  onResolve,
+}: {
+  readonly review: AnnotationBatchReview;
+  readonly unresolved: readonly Annotation[];
+  readonly onResolve: (id: string) => void;
+}) {
+  const t = useT();
+  const { results, action, blocked, applying } = useStore(review, (state) => state);
+  const [source, setSource] = useState(false);
+  if (!results) return null;
+  const applied = results.filter(
+    ({ outcome }) => outcome.kind === "edit" && outcome.status === "applied",
+  ).length;
+  return (
+    <section aria-label={t("annotationReview.results")} className="space-y-2">
+      <h3 className="font-medium">{t("annotationReview.results")}</h3>
+      {action === "direct" && (
+        <p role="status" className="mint-badge mint-badge-success w-fit">
+          {applied === 1
+            ? t("annotationReview.appliedOne")
+            : t("annotationReview.applied", { count: String(applied) })}
         </p>
       )}
-      {!isDocument && results && (
-        <section aria-label={t("annotationReview.results")} className="space-y-2">
-          <h3 className="font-medium">{t("annotationReview.results")}</h3>
-          {sentAction === "direct" && (
-            <p role="status" className="mint-badge mint-badge-success w-fit">
-              {appliedCount === 1
-                ? t("annotationReview.appliedOne")
-                : t("annotationReview.applied", { count: String(appliedCount) })}
-            </p>
-          )}
-          {results.some(({ outcome }) => outcome.kind === "edit") && (
-            <label className="mint-hint flex items-center gap-1.5">
-              <input
-                type="checkbox"
-                className="mint-check"
-                checked={source}
-                onChange={(event) => setSource(event.currentTarget.checked)}
-              />
-              {t("writing.edit.source")}
-            </label>
-          )}
-          <ol>
-            {results.map((item, index) => {
-              const { sent, outcome } = item;
-              return (
-                <li key={sent.id} className="space-y-1.5 border-t border-(--mint-line) py-2.5">
-                  <blockquote className="border-s-2 border-(--mint-accent) ps-2.5 wrap-anywhere whitespace-pre-wrap text-(--mint-muted)">
-                    {sent.excerpt || t("annotations.emptyCell")}
-                  </blockquote>
-                  <p className="whitespace-pre-wrap wrap-anywhere">{sent.note}</p>
-                  {outcome.kind === "reply" && (
-                    <>
-                      <p className="mint-panel mint-prose">{outcome.text}</p>
-                      {unresolved.some(({ id }) => id === sent.id) && (
-                        <button
-                          type="button"
-                          className="mint-btn mint-btn-sm"
-                          onClick={() => onResolve(sent.id)}
-                        >
-                          <Icon name="check" size={13} />
-                          {t("annotations.resolve")}
-                        </button>
-                      )}
-                    </>
-                  )}
-                  {outcome.kind === "missing" && (
-                    <p className="mint-notice mint-notice-warn whitespace-pre-wrap">
-                      {t("annotationReview.missing", { material: outcome.text })}
-                    </p>
-                  )}
-                  {outcome.kind === "unanswered" && (
-                    <p className="mint-hint">{t("annotationReview.unanswered")}</p>
-                  )}
-                  {outcome.kind === "edit" && (
-                    <ProposedSelectionEdit
-                      before={sent.excerpt}
-                      after={outcome.text}
-                      label={t("writing.edit.position", {
-                        index: String(index + 1),
-                        total: String(results.length),
-                      })}
-                      status={outcome.status}
-                      source={source}
-                      blocked={blocked[sent.id] ?? (item.range ? undefined : "boundaries")}
-                      busy={busy}
-                      onApply={
-                        outcome.status === "preview" && item.range
-                          ? () => void apply(item)
-                          : undefined
-                      }
-                      onDiscard={
-                        outcome.status === "preview" ? () => decide(item, "discarded") : undefined
-                      }
-                    />
-                  )}
-                </li>
-              );
-            })}
-          </ol>
-        </section>
+      {results.some(({ outcome }) => outcome.kind === "edit") && (
+        <Checkbox
+          className="mint-hint"
+          checked={source}
+          onChange={setSource}
+          label={t("writing.edit.source")}
+        />
       )}
-    </div>
+      <ol>
+        {results.map((item, index) => (
+          <li key={item.sent.id} className="space-y-1.5 border-t border-(--mint-line) py-2.5">
+            <blockquote className="border-s-2 border-(--mint-accent) ps-2.5 wrap-anywhere whitespace-pre-wrap text-(--mint-muted)">
+              {item.sent.excerpt || t("annotations.emptyCell")}
+            </blockquote>
+            <p className="whitespace-pre-wrap wrap-anywhere">{item.sent.note}</p>
+            <Outcome
+              item={item}
+              label={t("writing.edit.position", {
+                index: String(index + 1),
+                total: String(results.length),
+              })}
+              source={source}
+              blocked={blocked[item.sent.id]}
+              busy={applying}
+              onResolve={
+                unresolved.some(({ id }) => id === item.sent.id)
+                  ? () => onResolve(item.sent.id)
+                  : undefined
+              }
+              onApply={() => void review.apply(item)}
+              onDiscard={() => review.discard(item)}
+            />
+          </li>
+        ))}
+      </ol>
+    </section>
   );
+}
+
+function Outcome({
+  item: { sent, range, outcome },
+  label,
+  source,
+  blocked,
+  busy,
+  onResolve,
+  onApply,
+  onDiscard,
+}: {
+  readonly item: AnnotationResult;
+  readonly label: string;
+  readonly source: boolean;
+  readonly blocked: "disk" | "boundaries" | undefined;
+  readonly busy: boolean;
+  /** Absent once the annotation is resolved. */
+  readonly onResolve: (() => void) | undefined;
+  readonly onApply: () => void;
+  readonly onDiscard: () => void;
+}) {
+  const t = useT();
+  switch (outcome.kind) {
+    case "reply":
+      return (
+        <>
+          <p className="mint-panel mint-prose">{outcome.text}</p>
+          {onResolve && (
+            <Button icon="check" className="mint-btn-sm" onClick={onResolve}>
+              {t("annotations.resolve")}
+            </Button>
+          )}
+        </>
+      );
+    case "missing":
+      return (
+        <p className="mint-notice mint-notice-warn whitespace-pre-wrap">
+          {t("annotationReview.missing", { material: outcome.text })}
+        </p>
+      );
+    case "unanswered":
+      return <p className="mint-hint">{t("annotationReview.unanswered")}</p>;
+    case "edit": {
+      const undecided = outcome.status === "preview";
+      return (
+        <ProposedSelectionEdit
+          before={sent.excerpt}
+          after={outcome.text}
+          label={label}
+          status={outcome.status}
+          source={source}
+          blocked={blocked ?? (undecided && !range ? "boundaries" : undefined)}
+          busy={busy}
+          onApply={undecided && range ? onApply : undefined}
+          onDiscard={undecided ? onDiscard : undefined}
+        />
+      );
+    }
+  }
 }

@@ -1,7 +1,6 @@
 import type { ExternalAgentPlatform } from "../ai/external-agent.ts";
 import type { McpTransport } from "../ai/mcp.ts";
 import type { NewModelConnection, SavedModelConnection, SendModelMessage } from "../ai/model.ts";
-import type { StoredWritingPreference } from "../ai/writing-preferences.ts";
 import type { WritingTasksPlatform } from "../ai/writing-tasks.ts";
 import type { PrintJob } from "../print/protocol.ts";
 
@@ -17,7 +16,8 @@ export type StoredAnnotations = Readonly<Record<string, unknown>>;
 export interface Platform {
   readonly externalAgent: ExternalAgentPlatform;
   readonly writingTasks: WritingTasksPlatform;
-  saveWritingPreference(preference: StoredWritingPreference): Promise<void>;
+  /** Whether `writingTasks.list(path)` has any task, without loading them. */
+  hasWritingTasks(path: string): Promise<boolean>;
   readonly sendMcpRequest: McpTransport;
   readonly sendModelMessage: SendModelMessage;
   listModelConnections(): Promise<readonly SavedModelConnection[]>;
@@ -37,7 +37,24 @@ export interface Platform {
   readTextFile(path: string): Promise<string>;
   readBinaryFile(path: string): Promise<ArrayBuffer>;
 
-  /** Write text as UTF-8 atomically: either the whole new content lands or the old file stays intact. */
+  /**
+   * Save a document as UTF-8, atomically. With `expected`, write only if the file
+   * still holds exactly that text; otherwise leave it alone and answer `conflict`.
+   * A missing file is no conflict and is written again. `null` writes in any case.
+   */
+  saveDocument(path: string, text: string, expected: string | null): Promise<"saved" | "conflict">;
+
+  /**
+   * The path of a document or folder as the disk stores it, with symbolic links and
+   * letter case resolved, so that each has one path however it was named. A missing
+   * one keeps its path. Rejects outside the documents and folders the user opened.
+   */
+  resolveDocumentPath(path: string): Promise<string>;
+
+  /**
+   * Write an export or a new file as UTF-8, atomically: either the whole new content
+   * lands or the old file stays intact.
+   */
   writeTextFile(path: string, text: string): Promise<void>;
 
   /** Atomically write the bytes of an exported file to its selected destination. */
@@ -99,7 +116,7 @@ export interface Platform {
   /**
    * Search the names and text of the files of a folder (the same files `listFolderFiles`
    * lists) in the background. Each file with matches is passed to `onFile` as
-   * soon as it is searched, in path order; `onDone` is called last, unless the
+   * soon as it is searched, in no particular order; `onDone` is called last, unless the
    * search is cancelled. Rejects at once if `query.regexp` is set and the pattern
    * is not a valid regular expression. Resolves to a function that cancels it.
    */
@@ -198,6 +215,12 @@ export interface Platform {
   closeWindow(): Promise<void>;
 
   /**
+   * Ask every window to close through its close-request handler. MINT exits once
+   * they all have; a window that stays open keeps it running.
+   */
+  quit(): Promise<void>;
+
+  /**
    * Intercept requests to close this window. The window closes only if the
    * handler resolves to `true`. Returns an unsubscribe function.
    */
@@ -207,7 +230,8 @@ export interface Platform {
    * Call `listener` with documents and folders handed to MINT from outside the
    * window: double-clicking a document (file association), the command line, or
    * a second launch forwarding its paths. Paths that arrived before the listener
-   * was registered are delivered right away. Each path goes to one window only.
+   * was registered are delivered right away. Each path goes to one window only, the
+   * one the user worked in last.
    * Returns a function that stops listening.
    */
   onOpenPaths(listener: (paths: readonly OpenedPath[]) => void): () => void;
@@ -218,8 +242,12 @@ export interface Platform {
   /** Read and parse settings.json. Values are not validated; that is the shell's job. */
   readSettings(): Promise<SettingsFile>;
 
-  /** Replace settings.json with `values`, pretty-printed, atomically. */
-  writeSettings(values: SettingsValues): Promise<void>;
+  /**
+   * Set one key of settings.json, or remove it if `value` is `undefined` (or `null`),
+   * and keep everything else in the file. Calls apply in order. Rejects without
+   * writing when the file cannot be parsed.
+   */
+  patchSettings(key: string, value: unknown): Promise<void>;
 
   /**
    * Call `listener` with the reloaded file whenever settings.json changes on disk,
@@ -272,7 +300,11 @@ export type UpdateCheck =
 
 export interface AvailableUpdate {
   readonly version: string;
-  /** Download and install the new version, then restart MINT into it. Rejects if any step fails. */
+  /**
+   * Download and install the new version, then restart MINT into it once every window
+   * has closed as for `quit`. Resolves without a restart if one stays open; rejects if
+   * any step fails.
+   */
   install(): Promise<void>;
 }
 
@@ -301,8 +333,13 @@ export interface FileMatches {
 export interface LineMatch {
   /** 1-based line number (lines end at a line feed). */
   readonly line: number;
-  /** The line without its line ending; a byte order mark on line 1 is kept. */
+  /**
+   * The line without its line ending (a byte order mark on line 1 is kept), or the
+   * part around the first match if the line is very long.
+   */
   readonly text: string;
+  /** Where such a part starts in the line, as a UTF-16 offset. */
+  readonly offset?: number;
   /** The matches in `text` as `[start, end)` UTF-16 offsets. */
   readonly ranges: readonly (readonly [number, number])[];
 }
@@ -380,7 +417,7 @@ export type MenuItemSpec =
   | { readonly kind: "separator" }
   | {
       readonly kind: "native";
-      readonly action: "cut" | "copy" | "paste" | "selectAll" | "quit";
+      readonly action: "cut" | "copy" | "paste" | "selectAll";
       readonly label: string;
     };
 

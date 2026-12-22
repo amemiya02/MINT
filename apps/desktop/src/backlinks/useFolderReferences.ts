@@ -1,35 +1,21 @@
-import { useEffect, useState } from "react";
-import type { FolderTree } from "../folder/file-tree.ts";
-import { useFolderRows } from "../folder/useFolderRows.ts";
-import type { Platform } from "../platform/platform.ts";
+import { useMemo } from "react";
+import type { FolderIndex } from "../folder/folder-index.ts";
+import { useFolderValues } from "../folder/useFolderValues.ts";
 import { useDialect } from "../settings/useDialect.ts";
-import { type FolderReference, folderReferences } from "./references.ts";
+import { folderReferences, linksIn } from "./references.ts";
 
+/** The links to `target`, or every link between the folder's documents; none until known. */
 export function useFolderReferences(
-  platform: Platform,
-  tree: FolderTree | null,
+  index: FolderIndex | null,
   wikilinks: boolean,
   target?: string,
-  hasAccess?: () => boolean,
 ) {
-  const revision = useFolderRows(tree);
   const dialect = useDialect(wikilinks);
-  const [results, setResults] = useState<FolderReference[] | "error" | null>(null);
-  useEffect(() => {
-    if (!tree || !revision) return;
-    let active = true;
-    const canRead = () => active && (hasAccess?.() ?? true);
-    void folderReferences(platform, tree.root, dialect, canRead, target).then(
-      (links) => {
-        if (canRead()) setResults(links);
-      },
-      () => {
-        if (canRead()) setResults("error");
-      },
-    );
-    return () => {
-      active = false;
-    };
-  }, [platform, tree, target, dialect, revision, hasAccess]);
-  return results;
+  const { state, paths, values } = useFolderValues(index, linksIn(dialect));
+  const root = index?.root ?? "";
+  const links = useMemo(
+    () => folderReferences(root, { paths, values }, dialect, target),
+    [root, paths, values, dialect, target],
+  );
+  return { state, links };
 }

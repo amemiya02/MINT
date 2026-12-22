@@ -32,16 +32,25 @@ apps/desktop/            Tauri app
   src/                   React shell
     platform/            Platform interface + Tauri and in-memory implementations
     i18n/                UI strings (en is the reference, zh-CN must match it)
-    folder/              Folder sidebar: file tree, recent list; opens documents via the tab store
+    ui/                  Shared pieces (notices, panes, icons, dialogs, long lists) and their CSS classes
+    folder/              Folder sidebar: file tree, bookmarks, recent list, moves with their links, and the
+                         folder index that Backlinks and the plugin panes read
     paths.ts             Every path helper of the shell (separators, names, resolving and relative paths)
     quick-open/          Quick open (⌘P): fuzzy file-name search over the folder's documents
     search/              Global search (⌘⇧F): text search over the folder's documents, streamed from the Rust backend
     tabs/                Tab store of one window; show a document with useTabStore().openDocument(path[, range]).
                          It also watches each open document and reloads it or reports conflicts
     commands.ts          Command registry (menus and shortcuts derive from it)
-    App.tsx              One window: wires the tab store, commands, sidebar and overlays together
-    window/              Parts of a window: tab panel, status bar, welcome screen, overlay state, dialogs it asks
+    App.tsx              One window: puts the parts in window/ together; holds little state of its own
+    window/              Parts of a window: editor area, side pane, status bar, notices, dialogs, and a hook
+                         for each thing it keeps track of (work folder, document moves, commands, writing desk)
     settings/            Settings schema, store synced with settings.json, settings window
+    ai/                  AI writing: what a message sends, its connections, the lists of tasks
+      session/           One writing task without React: its requests, suggestions and saved record
+      panel/             The views of a writing task, loaded when its panel first opens
+    annotations/         The annotations of a document and their AI reviews
+    plugins/             Plugin manifests and what the bundled plugins add (see docs/plugins/README.md)
+    export/              Export dialog and formats
     updates/             Update checks and the update notice (Platform.checkForUpdate)
     print/               The print window PDF export opens (see the exception below)
   src-tauri/             Rust backend (kept thin, see ADR-0005)
@@ -70,8 +79,9 @@ packaging/               Homebrew cask and winget manifest templates (see Distri
 - New settings are one entry in `src/settings/schema.ts` (key, kind, default,
   label) plus its strings in `src/i18n`. Validation of settings.json and the
   control in the settings window are derived from that entry; read the value
-  with `useSettings().settings.<key>`. The Rust side only reads, writes and
-  watches the file and never needs to change.
+  with `useSettings().settings.<key>`. The Rust side only reads and
+  watches the file and changes one key at a time (`Platform.patchSettings`), so
+  it never needs to change.
 
 ## Security and privacy
 
@@ -89,7 +99,7 @@ packaging/               Homebrew cask and winget manifest templates (see Distri
   is sanitized (`renderHtml` in `packages/markdown`: GitHub's schema plus
   MINT's own elements; ids get a `user-content-` prefix). An exported HTML file
   keeps the HTML written in the document, minus `<script>`, `on…` handlers and
-  `javascript:` URLs (`renderExportHtml`).
+  `javascript:` URLs (`exportHtml`).
 - **Remote images (privacy).** Documents may show images from `http(s)` URLs,
   as ticket #5 requires, so opening a document can make requests to the servers
   those images live on (revealing your IP address and when you read it). The

@@ -1,7 +1,11 @@
 import type { FindQuery, FindStatus, MintEditor } from "@mint/editor";
-import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { useT } from "../i18n/index.ts";
+import { isComposing } from "../ui/composing.ts";
+import { Button } from "../ui/controls.tsx";
 import { Icon } from "../ui/Icon.tsx";
+import { IconButton } from "../ui/IconButton.tsx";
+import { MatchOptions, plainMatching } from "../ui/MatchOptions.tsx";
 
 export type FindMode = "find" | "replace";
 
@@ -22,9 +26,7 @@ export function FindBar({ mode, request, editorKey, getEditor, onClose }: FindBa
   const t = useT();
   const [search, setSearch] = useState("");
   const [replace, setReplace] = useState("");
-  const [caseSensitive, setCaseSensitive] = useState(false);
-  const [wholeWord, setWholeWord] = useState(false);
-  const [regexp, setRegexp] = useState(false);
+  const [options, setOptions] = useState(plainMatching);
   const [status, setStatus] = useState<FindStatus>(noStatus);
   const searchField = useRef<HTMLInputElement>(null);
   const getEditorRef = useRef(getEditor);
@@ -43,26 +45,28 @@ export function FindBar({ mode, request, editorKey, getEditor, onClose }: FindBa
     searchField.current?.select();
   }, [request]);
 
-  // Push the query to the editor and jump to the first match from where the selection starts.
+  // Show the matches in the active document. Coming to another tab must not move its cursor.
   // biome-ignore lint/correctness/useExhaustiveDependencies: editorKey re-applies the query to a newly active tab.
   useEffect(() => {
     const editor = getEditorRef.current();
     if (!editor) return;
-    const query: FindQuery = { search, replace, caseSensitive, wholeWord, regexp };
+    const query: FindQuery = { search, replace, ...options };
     editor.execute("setFindQuery", search ? query : null);
+    setStatus(editor.getFindStatus());
+  }, [search, replace, options, editorKey]);
+
+  // Changing what is searched for goes to the first match from where the selection starts.
+  const searched = useRef({ search, options });
+  useEffect(() => {
+    if (searched.current.search === search && searched.current.options === options) return;
+    searched.current = { search, options };
+    const editor = getEditorRef.current();
+    if (!editor || !search) return;
     const { anchor, head } = editor.getSelection();
     editor.setSelection({ anchor: Math.min(anchor, head) });
     editor.execute("findNext");
     setStatus(editor.getFindStatus());
-  }, [search, caseSensitive, wholeWord, regexp, editorKey]);
-
-  // The replacement does not move the selection.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: editorKey re-applies the query to a newly active tab.
-  useEffect(() => {
-    const editor = getEditorRef.current();
-    if (!editor || !search) return;
-    editor.execute("setFindQuery", { search, replace, caseSensitive, wholeWord, regexp });
-  }, [replace, editorKey]);
+  }, [search, options]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: resubscribe when the active tab changes.
   useEffect(() => {
@@ -101,13 +105,13 @@ export function FindBar({ mode, request, editorKey, getEditor, onClose }: FindBa
   }
 
   function onSearchKeyDown(event: KeyboardEvent<HTMLInputElement>) {
-    if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+    if (event.key !== "Enter" || isComposing(event)) return;
     event.preventDefault();
     run(event.shiftKey ? "findPrevious" : "findNext");
   }
 
   function onReplaceKeyDown(event: KeyboardEvent<HTMLInputElement>) {
-    if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+    if (event.key !== "Enter" || isComposing(event)) return;
     event.preventDefault();
     run(event.metaKey || event.ctrlKey ? "replaceAll" : "replaceNext");
   }
@@ -146,20 +150,8 @@ export function FindBar({ mode, request, editorKey, getEditor, onClose }: FindBa
             className="mint-field w-64 bg-(--mint-bg) ps-8 aria-invalid:border-(--mint-error-fg)"
           />
         </div>
-        <div className="flex items-center gap-0.5 rounded-(--mint-radius-s) border border-(--mint-line) bg-(--mint-bg) p-0.5">
-          <Toggle
-            pressed={caseSensitive}
-            onChange={setCaseSensitive}
-            label={t("find.caseSensitive")}
-          >
-            Aa
-          </Toggle>
-          <Toggle pressed={wholeWord} onChange={setWholeWord} label={t("find.wholeWord")}>
-            <span className="underline decoration-dotted underline-offset-2">ab</span>
-          </Toggle>
-          <Toggle pressed={regexp} onChange={setRegexp} label={t("find.regexp")}>
-            .*
-          </Toggle>
+        <div className="rounded-(--mint-radius-s) border border-(--mint-line) bg-(--mint-bg) p-0.5">
+          <MatchOptions value={options} onChange={setOptions} />
         </div>
         <output aria-live="polite" className="mint-hint min-w-20 px-1.5 tabular-nums">
           {message}
@@ -188,56 +180,13 @@ export function FindBar({ mode, request, editorKey, getEditor, onClose }: FindBa
             spellCheck={false}
             className="mint-field w-64 bg-(--mint-bg)"
           />
-          <TextButton onClick={() => run("replaceNext")} disabled={status.total === 0}>
-            {t("find.replace")}
-          </TextButton>
-          <TextButton onClick={() => run("replaceAll")} disabled={status.total === 0}>
-            {t("find.replaceAll")}
-          </TextButton>
+          {(["replaceNext", "replaceAll"] as const).map((command) => (
+            <Button key={command} onClick={() => run(command)} disabled={status.total === 0}>
+              {t(command === "replaceNext" ? "find.replace" : "find.replaceAll")}
+            </Button>
+          ))}
         </div>
       )}
     </search>
-  );
-}
-
-export function Toggle(props: {
-  pressed: boolean;
-  onChange: (pressed: boolean) => void;
-  label: string;
-  children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      aria-label={props.label}
-      title={props.label}
-      aria-pressed={props.pressed}
-      onClick={() => props.onChange(!props.pressed)}
-      className="mint-icon-btn font-mono text-xs"
-    >
-      {props.children}
-    </button>
-  );
-}
-
-export function IconButton(props: { label: string; onClick: () => void; children: ReactNode }) {
-  return (
-    <button
-      type="button"
-      aria-label={props.label}
-      title={props.label}
-      onClick={props.onClick}
-      className="mint-icon-btn"
-    >
-      {props.children}
-    </button>
-  );
-}
-
-function TextButton(props: { onClick: () => void; disabled: boolean; children: ReactNode }) {
-  return (
-    <button type="button" onClick={props.onClick} disabled={props.disabled} className="mint-btn">
-      {props.children}
-    </button>
   );
 }

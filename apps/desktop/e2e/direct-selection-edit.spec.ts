@@ -234,6 +234,7 @@ test("reverting a restored task across turns preserves later manuscript edits", 
       instruction === title
         ? source.replace("Opening draft.", "Opening revision.")
         : source
+            .replace("Opening draft.", "Opening revision.")
             .replace("Middle draft.", "Middle revision.")
             .replace("Closing draft.", "Closing revision.");
     return route.fulfill({ json: replacementReply(replacement.slice(1)) });

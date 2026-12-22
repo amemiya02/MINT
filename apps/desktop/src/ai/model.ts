@@ -1,4 +1,4 @@
-import { mcpIsEventStream, validatedHttpUrl } from "./mcp.ts";
+import { isLoopbackHost, mcpIsEventStream, validatedHttpUrl } from "./mcp.ts";
 import { outboundWritingPreferences, writingPreferenceInstruction } from "./writing-preferences.ts";
 import {
   materialImageLimit,
@@ -13,7 +13,7 @@ import {
   type WritingSender,
 } from "./writing-sender.ts";
 
-export interface ModelConnection {
+interface ModelConnection {
   readonly address: string;
   readonly model: string;
 }
@@ -32,11 +32,11 @@ export interface NewModelConnection extends ModelConnection {
   readonly lifetime: SavedModelConnection["lifetime"];
 }
 
-export type ModelMessagePart =
+type ModelMessagePart =
   | { readonly type: "text"; readonly text: string }
   | { readonly type: "image_url"; readonly image_url: { readonly url: string } };
 
-export interface ModelMessage {
+interface ModelMessage {
   readonly role: "system" | "user" | "assistant";
   readonly content: string | readonly ModelMessagePart[];
 }
@@ -51,7 +51,7 @@ interface ModelReply extends WritingReply {
   readonly finishReason: string | null;
 }
 
-export type ModelTarget = ModelConnection | Pick<SavedModelConnection, "id">;
+type ModelTarget = ModelConnection | Pick<SavedModelConnection, "id">;
 
 export type SendModelMessage = (
   connection: ModelTarget,
@@ -171,10 +171,6 @@ type ModelTransport = (
 export const modelTimeoutMs = 120_000;
 export const modelResponseLimit = 2 * 1024 * 1024;
 
-export function isLoopbackHost(host: string) {
-  return host === "localhost" || host === "[::1]" || /^127\.(\d+\.){2}\d+$/.test(host);
-}
-
 /** A validated endpoint on the author's machine. */
 export function isLocalModelEndpoint(endpoint: string) {
   return isLoopbackHost(new URL(endpoint).hostname);
@@ -240,9 +236,7 @@ export function createModelSender(transport: ModelTransport): SendModelMessage {
     let finishReason: string | null = null;
     let usage: WritingReply["usage"];
     let sawEnd = false;
-    let malformed = false;
-    let limitReached = false;
-    let contextRejected = false;
+    let problem: "materialCapacity" | "limit" | "invalidReply" | undefined;
     let buffer = "";
     let eventData: string[] = [];
 
@@ -250,7 +244,7 @@ export function createModelSender(transport: ModelTransport): SendModelMessage {
       if (!eventData.length) return;
       const payload = eventData.join("\n");
       eventData = [];
-      if (sawEnd || malformed || limitReached || contextRejected) return;
+      if (sawEnd || problem) return;
       if (payload === "[DONE]") {
         sawEnd = true;
         return;
@@ -259,11 +253,11 @@ export function createModelSender(transport: ModelTransport): SendModelMessage {
         const event = JSON.parse(payload);
         const code = event?.error?.code;
         if (code === "context_length_exceeded") {
-          contextRejected = true;
+          problem = "materialCapacity";
           return;
         }
         if (code === "insufficient_quota" || code === "rate_limit_exceeded") {
-          limitReached = true;
+          problem = "limit";
           return;
         }
         const choice = readChoice(event);
@@ -275,7 +269,7 @@ export function createModelSender(transport: ModelTransport): SendModelMessage {
           onDelta?.(delta);
         }
       } catch {
-        malformed = true;
+        problem = "invalidReply";
       }
     }
 
@@ -287,8 +281,7 @@ export function createModelSender(transport: ModelTransport): SendModelMessage {
           break;
         case "data": {
           buffer += decoder.decode(event.bytes, { stream: true });
-          if (!streamed) break;
-          let newline = buffer.indexOf("\n");
+          let newline = streamed ? buffer.indexOf("\n") : -1;
           while (newline >= 0) {
             const line = buffer.slice(0, newline).replace(/\r$/, "");
             buffer = buffer.slice(newline + 1);
@@ -296,6 +289,8 @@ export function createModelSender(transport: ModelTransport): SendModelMessage {
             if (line.startsWith("data:")) eventData.push(line.slice(5).replace(/^ /, ""));
             newline = buffer.indexOf("\n");
           }
+          // Limit what the reply says, not the JSON a service wraps around each token.
+          if (Math.max(buffer.length, text.length) > modelResponseLimit) throw "invalidReply";
           break;
         }
         case "done":
@@ -315,9 +310,7 @@ export function createModelSender(transport: ModelTransport): SendModelMessage {
       await transport({ url, apiKey, body: { ...body, model } }, receive, options?.signal);
     }
     if (streamed) {
-      if (contextRejected) throw "materialCapacity";
-      if (limitReached) throw "limit";
-      if (malformed) throw "invalidReply";
+      if (problem) throw problem;
       if (!sawEnd && !finishReason) throw "interrupted";
     } else {
       try {

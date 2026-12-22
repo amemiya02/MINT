@@ -1,24 +1,24 @@
+import { rawLines } from "../tabs/line-diff.ts";
 import {
   loadMaterialSource,
   prepareRangedMaterial,
   rangedSource,
   readMaterialText,
-  sourceLines,
 } from "./material-source.ts";
-import { type SourceExcerpt, sourceMaterials } from "./source-passages.ts";
-import type { TaskContext } from "./writing-sender.ts";
-import { mapReviewRanges } from "./writing-tasks.ts";
+import { mapReviewRanges } from "./session/review-ranges.ts";
+import type { SourceExcerpt } from "./source-passages.ts";
+import { allowedMaterials, type TaskContext } from "./writing-sender.ts";
 
 export function sentSource(excerpt: SourceExcerpt, context?: TaskContext) {
   if (excerpt.imageId)
-    return sourceMaterials(context).find(({ imageId }) => imageId === excerpt.imageId);
-  const count = sourceLines(excerpt.quote).length;
-  const matching = sourceMaterials(context).filter(
+    return allowedMaterials(context).find(({ imageId }) => imageId === excerpt.imageId);
+  const count = rawLines(excerpt.quote).length;
+  const matching = allowedMaterials(context).filter(
     (material) =>
       material.name === excerpt.name &&
       material.format === excerpt.format &&
       JSON.stringify(material.range) === JSON.stringify(excerpt.range) &&
-      sourceLines(material.text)
+      rawLines(material.text)
         .slice(excerpt.line - 1, excerpt.line - 1 + count)
         .join("")
         .includes(excerpt.quote),
@@ -48,8 +48,8 @@ export function compareSource(excerpt: SourceExcerpt, revised: string, sent?: st
   const normalizedQuote = normalize(quote);
   const normalizedRevision = normalize(revised);
   const first = normalizedRevision.indexOf(normalizedQuote);
-  const length = sourceLines(quote).length;
-  const sentLines = sent === undefined ? undefined : sourceLines(sent);
+  const length = rawLines(quote).length;
+  const sentLines = sent === undefined ? undefined : rawLines(sent);
   const original = sentLines?.slice(line - 1, line - 1 + length).join("");
   if (first >= 0 && normalizedRevision.indexOf(normalizedQuote, first + 1) < 0) {
     if (original === undefined) return quote;
@@ -61,7 +61,7 @@ export function compareSource(excerpt: SourceExcerpt, revised: string, sent?: st
   }
   if (sent === undefined || !sentLines || original === undefined || excerpt.sourceFile) {
     const start = (excerpt.sourceFile?.line ?? 1) + line - 2;
-    return sourceLines(revised)
+    return rawLines(revised)
       .slice(start, start + length)
       .join("")
       .trim();

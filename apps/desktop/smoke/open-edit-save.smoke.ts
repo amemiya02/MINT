@@ -9,7 +9,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { after, before, test } from "node:test";
 import { promisify } from "node:util";
-import JSZip from "jszip";
+import { strFromU8, unzipSync, zipSync } from "fflate";
 import type { SavedWritingTask } from "../src/ai/writing-tasks.ts";
 import {
   selectedPageText,
@@ -439,10 +439,9 @@ test("import a hidden Notion attachment and embed its granted bytes in a native 
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
     "base64",
   );
-  const input = await new JSZip()
-    .file("Map.md", doc)
-    .file(".attachments/map.png", png)
-    .generateAsync({ type: "nodebuffer" });
+  const input = Buffer.from(
+    zipSync({ "Map.md": Buffer.from(doc), ".attachments/map.png": Uint8Array.from(png) }),
+  );
   await writeFile(archive, input);
   await restart([folder]);
   await waitForView(
@@ -490,9 +489,10 @@ test("import a hidden Notion attachment and embed its granted bytes in a native 
   const out = join(imported, "share.docx");
   await chooseNativePath("Export", "Export as DOCX", out, "Save");
   const bytes = await until("the DOCX on disk", () => readFile(out));
-  const word = await JSZip.loadAsync(bytes);
-  assert.match((await word.file("word/document.xml")?.async("string")) ?? "", /<w:drawing>/);
-  assert.deepEqual(await word.file(/^word\/media\/.+\.png$/i)[0]?.async("nodebuffer"), png);
+  const word = unzipSync(Uint8Array.from(bytes));
+  assert.match(strFromU8(word["word/document.xml"] ?? new Uint8Array()), /<w:drawing>/);
+  const image = Object.keys(word).find((path) => /^word\/media\/.+\.png$/i.test(path));
+  assert.deepEqual(Buffer.from(word[image ?? ""] ?? []), png);
 });
 
 test("moving a Kanban card changes only its status on disk after the writer grants access", async () => {
@@ -866,26 +866,35 @@ test("the native statistics view refuses a denied read and allows an explicit gr
     "return document.activeElement?.matches('.cm-content') && document.activeElement.textContent === 'a native draft';",
   );
   await openSettings();
-  await clickPath(
-    "//fieldset[@aria-label='Writing statistics']//button[normalize-space(.)='Install']",
+  const manifest = join(dir, "statistics.mint.json");
+  await writeFile(
+    manifest,
+    JSON.stringify({
+      apiVersion: 1,
+      id: "smoke.statistics",
+      name: "Smoke statistics",
+      permissions: ["document.read"],
+      statistics: ["words"],
+    }),
   );
+  await chooseWebViewFile("Install a MINT plugin file", manifest);
   await shows("Read the current document");
-  await clickPluginReview("Writing statistics", "Deny access");
+  await clickPluginReview("Smoke statistics", "Deny access");
   await click("Close");
-  await click("Writing statistics");
+  await click("Smoke statistics");
   await shows("Permission to read the current document was denied.");
   await click("Close");
   await openSettings();
   await clickPath(
-    "//fieldset[@aria-label='Writing statistics']//button[normalize-space(.)='Allow access']",
+    "//fieldset[@aria-label='Smoke statistics']//button[normalize-space(.)='Allow access']",
   );
   await click("Close");
-  await click("Writing statistics");
+  await click("Smoke statistics");
   await shows("Words: 3");
   await click("Close");
   await openSettings();
   await clickPath(
-    "//fieldset[@aria-label='Writing statistics']//button[normalize-space(.)='Uninstall']",
+    "//fieldset[@aria-label='Smoke statistics']//button[normalize-space(.)='Uninstall']",
   );
   await click("Close");
 });
@@ -1004,21 +1013,29 @@ const waitForActiveDocument = (path: string) =>
        document.activeElement.closest('[role=tabpanel]')?.id === tab.getAttribute('aria-controls');`,
   );
 
-const chooseCustomDraftConnection = () =>
+/** Save a model for this launch, before the composer that is to use it opens. */
+const connectModel = (name: string, address: string, model: string, apiKey = "") =>
+  invokeNative("save_model_connection", {
+    connection: { name, address, model, apiKey, lifetime: "session" },
+  });
+
+const chooseDraftConnection = (name: string) =>
   waitForView(
-    "the custom compatible service in Draft with AI",
+    `${name} in Draft with AI`,
     `const form = document.querySelector('[role="tabpanel"]:not([hidden]) form[aria-labelledby]');
-     if (!form) return false;
-     const control = name => [...form.querySelectorAll('label')]
-       .find(label => label.firstChild?.textContent.trim() === name)?.control;
-     const select = control('Writing connection');
-     if (!select) return !!control('API address');
-     const option = [...select.options].find(option => option.label === 'Custom compatible service');
+     const select = [...(form?.querySelectorAll('label') ?? [])]
+       .find(label => label.firstChild?.textContent.trim() === 'Writing connection')?.control;
+     const option = [...(select?.options ?? [])]
+       .find(option => option.label.startsWith(${JSON.stringify(`${name} · `)}));
      if (!option) return false;
      select.value = option.value;
      select.dispatchEvent(new Event('change', { bubbles: true }));
      return true;`,
   );
+
+/** Open the line of a composer that says what goes to whom. */
+const showSendDetails = () =>
+  clickPath("//form//summary[starts-with(normalize-space(.),'Sends ')]");
 
 test("the task summary reads only granted folder documents and preserves their bytes", async () => {
   const folder = await mkdtemp(join(dir, "tasks-"));
@@ -1377,15 +1394,17 @@ test("native citation verification reads Zotero only after approval and edits on
     await clickPath(`${picker}//button[not(@disabled) and normalize-space(.)='Search']`);
     await clickPath(`${picker}//button[normalize-space(.)='Ridge study']`);
     const recipient = `Zotero review fixture · ${endpoint}`;
+    await showSendDetails();
     await waitForView(
       "the selected Zotero fields, tool and writing recipient before sending",
-      `const context = document.querySelector('section[aria-label="Ask AI"] form fieldset fieldset');
+      `const context = [...document.querySelectorAll('section[aria-label="Ask AI"] form fieldset')]
+          .find((group) => group.querySelector(':scope > legend')?.textContent === 'Task context to send');
         return context?.innerText.includes(${JSON.stringify(recipient)}) &&
           context.innerText.includes('Zotero (read only)') &&
           [...context.querySelectorAll('pre')].some((card) => card.textContent === ${JSON.stringify(material)});`,
     );
     assert.deepEqual(modelRequests, []);
-    await clickPath(`${assistant}//form//input`);
+    await clickPath(`${assistant}//form//textarea[@aria-label='Instruction']`);
     await keyActions(typing(instruction));
     const send = `Apply directly · Current selection · ${recipient}`;
     await clickPath(
@@ -1543,7 +1562,7 @@ test("a native model receives only the sample or live selection and edits throug
         option.parentElement.dispatchEvent(new Event('change', { bubbles: true }));`,
       args: [],
     });
-    await clickPath("//section[@aria-label='Ask AI']//input");
+    await clickPath("//section[@aria-label='Ask AI']//textarea[@aria-label='Instruction']");
     await keyActions(typing(instruction));
     if (authorization) {
       await waitForView(
@@ -2022,9 +2041,7 @@ test("a saved writing review resumes after a native restart without contacting i
     `,
     );
     await addPastedWritingMaterial(excerpt);
-    await clickPath(
-      "//section[@aria-label='Ask AI']//label[normalize-space(.)='Instruction']/input",
-    );
+    await clickPath("//section[@aria-label='Ask AI']//textarea[@aria-label='Instruction']");
     await keyActions([...typing(instruction), ...typing(keys.enter)]);
     await waitForView(
       "the review proposal to arrive",
@@ -2076,7 +2093,7 @@ test("a saved writing review resumes after a native restart without contacting i
     await pressReviewButton("Leave comment");
     await waitForView(
       "the review comment to receive keyboard focus",
-      `return ${reviewRoot}?.querySelector('form input') === document.activeElement;`,
+      `return ${reviewRoot}?.querySelector('form textarea') === document.activeElement;`,
     );
     await keyActions([...typing(note), ...typing(keys.enter)]);
     await focusedEdit(4);
@@ -2152,7 +2169,7 @@ test("a saved writing review resumes after a native restart without contacting i
     const changed = accepted.replace("Third draft.", "External third.");
     await writeFile(renamedDraft, changed);
     await restart([renamedDraft]);
-    await click("Writing tasks");
+    await nativeMenuItem("AI", "Writing tasks");
     await click(instruction);
     await waitForView(
       "the saved decisions and only the changed proposal marked for comparison",
@@ -2235,7 +2252,7 @@ test("a saved writing review resumes after a native restart without contacting i
          panel?.querySelector('.cm-content')?.textContent.includes("Author's first edit.");`,
     );
     await click("Open renamed-writing-review.md in other pane", "aria-label");
-    await click("Writing tasks");
+    await nativeMenuItem("AI", "Writing tasks");
     await click(instruction);
     const first = "//fieldset[@aria-label='Proposed edit 1 of 6']";
     await clickPath(`${first}//button[normalize-space(.)='Revert to selected text']`);
@@ -2442,7 +2459,11 @@ test("inline completion sends the live manuscript excerpt through the native mod
     ).catch(explain);
   } finally {
     try {
-      if (previousSettings) await invokeNative("write_settings", { values: previousSettings });
+      if (previousSettings)
+        await writeFile(
+          await invokeNative<string>("settings_path", {}),
+          JSON.stringify(previousSettings),
+        );
     } finally {
       endpoint.closeAllConnections();
       await new Promise<void>((resolve) => endpoint.close(() => resolve()));
@@ -2739,19 +2760,17 @@ test("a native model reply stays editable and untitled until the author chooses 
     assert.ok(address && typeof address !== "string");
     await restart([sources, document]);
     await waitForActiveDocument(document);
+    await connectModel(
+      "Native draft fixture",
+      `http://127.0.0.1:${address.port}/v1`,
+      "native-draft-fixture",
+      "draft-fixture-secret",
+    );
     await nativeShortcut("ctrl+n");
     await click("Draft with AI");
-    await chooseCustomDraftConnection();
-
-    for (const [label, value] of [
-      ["API address", `http://127.0.0.1:${address.port}/v1`],
-      ["Model name", "native-draft-fixture"],
-      ["API key (optional, for this draft)", "draft-fixture-secret"],
-      ["Drafting instruction", instruction],
-    ] as const) {
-      await clickPath(`//form//label[normalize-space(.)='${label}']/input`);
-      await keyActions(typing(value));
-    }
+    await chooseDraftConnection("Native draft fixture");
+    await clickPath("//form//textarea[@aria-label='Drafting instruction']");
+    await keyActions(typing(instruction));
     await addPastedWritingMaterial("Field notes are for the visitor bulletin.");
     await chooseWebViewFile("Choose material file", pdf, "body");
     await clickPath(
@@ -2761,6 +2780,7 @@ test("a native model reply stays editable and untitled until the author chooses 
     await clickPath(
       "//form//fieldset[legend='deck-observations.pdf']//button[not(@disabled) and normalize-space(.)='Use selected material']",
     );
+    await showSendDetails();
     await showsIn("form", "deck-observations.pdf · Page 2 of 2 · Extracted text");
     await clickPath(
       "//form//label[normalize-space(.)='Allow searching the current working folder']/input",
@@ -3070,9 +3090,7 @@ test("a slash writing skill sends the approved plan and remembers its folder act
     await clickPath("//div[contains(concat(' ', normalize-space(@class), ' '), ' cm-content ')]");
     await keyActions(chord(keys.control, "a"));
     await click("Ask AI");
-    await clickPath(
-      "//section[@aria-label='Ask AI']//label[normalize-space(.)='Instruction']/input",
-    );
+    await clickPath("//section[@aria-label='Ask AI']//textarea[@aria-label='Instruction']");
     await keyActions(typing("/copyedit"));
     await showsIn(composer, "Correct spelling, punctuation, and grammar.");
   };
@@ -3213,7 +3231,7 @@ test("a shared writing skill uses fresh materials and the recipient's native con
     await keyActions(chord(keys.control, "a"));
     return `Comment only · Current selection · ${name} · ${base}/chat/completions`;
   }
-  const skillsMenu = () => nativeMenuItem("Edit", "Writing Skills…");
+  const skillsMenu = () => nativeMenuItem("AI", "Writing Skills…");
   const chooseRecipient = (name: string) =>
     waitForView(
       `the ${name} connection to be available`,
@@ -3363,17 +3381,12 @@ test("native writing sends only the approved excerpt after a model capacity erro
     const model = `http://127.0.0.1:${address.port}/v1`;
     await restart([document]);
     await waitForActiveDocument(document);
+    await connectModel("Bounded native fixture", model, "bounded-native-fixture");
     await nativeShortcut("ctrl+n");
     await click("Draft with AI");
-    await chooseCustomDraftConnection();
-    for (const [label, value] of [
-      ["API address", model],
-      ["Model name", "bounded-native-fixture"],
-      ["Drafting instruction", "Write a ridge bulletin."],
-    ] as const) {
-      await clickPath(`//form//label[normalize-space(.)='${label}']/input`);
-      await keyActions(typing(value));
-    }
+    await chooseDraftConnection("Bounded native fixture");
+    await clickPath("//form//textarea[@aria-label='Drafting instruction']");
+    await keyActions(typing("Write a ridge bulletin."));
     await clickPath("//form//summary[normalize-space(.)='Add files or paste text']");
     await clickPath("//form//label[normalize-space(.)='Pasted material']/textarea");
     await keyActions([
@@ -3405,7 +3418,7 @@ test("native writing sends only the approved excerpt after a model capacity erro
     await waitForView(
       "the exact excerpt and loopback recipient before sending",
       `const plan = document.querySelector('section[aria-label="Material send plan"]');
-        return plan?.innerText.includes("Excerpt · ${model}/chat/completions") &&
+        return plan?.innerText.includes("Excerpt · Bounded native fixture · ${model}/chat/completions") &&
           plan.innerText.includes("Pasted text · lines 1–1") &&
           !plan.textContent.includes("Private ranger contact details.");`,
     );
@@ -3494,17 +3507,16 @@ test("a native first model receives the selected PDF page and image crop as inli
     assert.ok(address && typeof address !== "string");
     await restart([document]);
     await waitForActiveDocument(document);
+    await connectModel(
+      "Native vision fixture",
+      `http://127.0.0.1:${address.port}/v1`,
+      "native-vision-fixture",
+    );
     await nativeShortcut("ctrl+n");
     await click("Draft with AI");
-    await chooseCustomDraftConnection();
-    for (const [label, value] of [
-      ["API address", `http://127.0.0.1:${address.port}/v1`],
-      ["Model name", "native-vision-fixture"],
-      ["Drafting instruction", instruction],
-    ] as const) {
-      await clickPath(`//form//label[normalize-space(.)='${label}']/input`);
-      await keyActions(typing(value));
-    }
+    await chooseDraftConnection("Native vision fixture");
+    await clickPath("//form//textarea[@aria-label='Drafting instruction']");
+    await keyActions(typing(instruction));
     await clickPath("//form//summary[normalize-space(.)='Add files or paste text']");
     await chooseWebViewFile("Choose material file", pdf, "body");
     await chooseWebViewFile("Choose material file", chart, "body");
@@ -3523,6 +3535,7 @@ test("a native first model receives the selected PDF page and image crop as inli
     assert.doesNotMatch(JSON.stringify(received[0]), /field-notes|chart\.png|marked evidence/);
     await acceptVisual("field-notes.pdf");
     await acceptVisual("chart.png");
+    await showSendDetails();
     await waitForView(
       "the exact page and crop in the native draft send list",
       `const list = document.querySelector('form')?.innerText;
@@ -3662,18 +3675,14 @@ test("native MCP calls modify only the explicitly authorized target", async () =
     const base = `http://127.0.0.1:${address.port}`;
     await restart([document]);
     await waitForActiveDocument(document);
+    await connectModel("MCP model fixture", `${base}/v1`, "mcp-model-fixture");
     for (const scenario of ["Deny", "Outside", "Approve"]) {
       await nativeShortcut("ctrl+n");
       await click("Draft with AI");
-      await chooseCustomDraftConnection();
-      for (const [label, value] of [
-        ["API address", `${base}/v1`],
-        ["Model name", "mcp-model-fixture"],
-        ["Drafting instruction", `${scenario} the update and draft a bulletin.`],
-      ] as const) {
-        await clickPath(`//form//label[normalize-space(.)='${label}']/input`);
-        await keyActions(typing(value));
-      }
+      await chooseDraftConnection("MCP model fixture");
+      await clickPath("//form//textarea[@aria-label='Drafting instruction']");
+      await keyActions(typing(`${scenario} the update and draft a bulletin.`));
+      await showSendDetails();
       await clickPath("//form//summary[normalize-space(.)='MCP tools']");
       await clickPath("//form//label[normalize-space(.)='MCP endpoint']/input");
       await keyActions(typing(`${base}/mcp`));
@@ -3704,11 +3713,12 @@ test("native MCP calls modify only the explicitly authorized target", async () =
       if (scenario === "Approve") {
         await waitForView(
           "the loopback model and MCP endpoint in the call plan",
-          `const plan = [...document.querySelectorAll('form fieldset')].find(
-            field => field.querySelector(':scope > legend')?.textContent === 'Task call plan'
+          `const group = (name) => [...document.querySelectorAll('form fieldset')].find(
+            field => field.querySelector(':scope > legend')?.textContent === name
           );
-          return plan?.innerText.includes('${base}/v1/chat/completions') &&
-            plan.innerText.includes('${base}/mcp') &&
+          const plan = group('Task call plan');
+          return group('Task context to send')?.innerText.includes('${base}/v1/chat/completions') &&
+            plan?.innerText.includes('${base}/mcp') &&
             plan.innerText.includes('1 planned writing call');`,
         );
         await clickPath("//form//label[normalize-space(.)='Task call limit']/input");
@@ -4066,7 +4076,7 @@ test("external Agent consent gates a real CLI process and keeps the manuscript o
     waitForView(
       "the approved Codex connection to be selected in Ask AI",
       `const option = [...document.querySelectorAll('section[aria-label="Ask AI"] select option')]
-         .find(option => option.textContent === ${JSON.stringify(`Codex · ${executable}`)});
+         .find(option => option.value === ${JSON.stringify(`agent:${executable}`)});
        if (!option || option.disabled) return false;
        option.parentElement.value = option.value;
        option.parentElement.dispatchEvent(new Event('change', { bubbles: true }));
@@ -4191,7 +4201,7 @@ if (prompt.instruction === ${JSON.stringify(cancelInstruction)}) {
     "the selected PDF page and text format before the CLI send",
     `return document.querySelector('section[aria-label="Ask AI"]')?.innerText.includes('field-notes.pdf · Page 2 of 2 · Extracted text');`,
   );
-  await clickPath("//section[@aria-label='Ask AI']//input[not(@type='checkbox')]");
+  await clickPath("//section[@aria-label='Ask AI']//textarea[@aria-label='Instruction']");
   await keyActions([...typing("Is the selected line clear?"), ...typing(keys.enter)]);
   await waitForView(
     "the inline reply from the CLI",
@@ -4218,7 +4228,7 @@ if (prompt.instruction === ${JSON.stringify(cancelInstruction)}) {
     `return [...document.querySelectorAll('aside[aria-label="Writing Assistant"] label')]
       .find(label => label.textContent.trim() === ${JSON.stringify(historyLabel)})?.control.checked === true;`,
   );
-  await clickPath("//aside[@aria-label='Writing Assistant']//input[not(@type='checkbox')]");
+  await clickPath("//aside[@aria-label='Writing Assistant']//textarea[@aria-label='Instruction']");
   await keyActions([...typing("What would help?"), ...typing(keys.enter)]);
   await waitForView(
     "both CLI replies in the sidebar",
@@ -4389,7 +4399,7 @@ if (prompt.instruction === ${JSON.stringify(cancelInstruction)}) {
   const history = await invokeNative<number[]>("list_versions", { path: draft });
   assert.ok(history.length);
   await restart([draft]);
-  await click("Writing tasks");
+  await nativeMenuItem("AI", "Writing tasks");
   await click("Is the selected line clear?");
   await waitForView(
     "both saved CLI replies without another launch",
@@ -4420,7 +4430,7 @@ if (prompt.instruction === ${JSON.stringify(cancelInstruction)}) {
     "Settings to close before drafting",
     "return !document.querySelector('dialog:modal');",
   );
-  await nativeMenuItem("File", "Draft with AI");
+  await nativeMenuItem("AI", "Draft with AI");
   await waitForView(
     "the native Draft with AI command to open the composer in a new untitled tab",
     `const tab = document.querySelector('[role=tab][aria-selected=true]');
@@ -4430,15 +4440,15 @@ if (prompt.instruction === ${JSON.stringify(cancelInstruction)}) {
   await until("the approved Agent to appear as a draft recipient", () =>
     command<boolean>("POST", `/session/${session}/execute/sync`, {
       script: `const select = document.querySelector('[role="tabpanel"]:not([hidden]) form[aria-labelledby] select');
-        const option = Array.from(select?.options ?? []).find(option => option.label === arguments[0]);
+        const option = Array.from(select?.options ?? []).find(option => option.value === arguments[0]);
         if (!option) return false;
         select.value = option.value;
         select.dispatchEvent(new Event('change', { bubbles: true }));
         return true;`,
-      args: [path],
+      args: [`agent:${path}`],
     }).then((ready) => ready || null),
   ).catch(explain);
-  await clickPath("//label[normalize-space(.)='Drafting instruction']/input");
+  await clickPath("//textarea[@aria-label='Drafting instruction']");
   await keyActions(typing("Draft one paragraph about the ridge."));
   await addPastedWritingMaterial("A named detail for the Agent.");
   await clickPath("//button[not(@disabled) and normalize-space(.)='Generate draft']");
@@ -4477,7 +4487,7 @@ if (prompt.instruction === ${JSON.stringify(cancelInstruction)}) {
       action.dispatchEvent(new Event('change', { bubbles: true }));`,
     args: [],
   });
-  await clickPath("//section[@aria-label='Ask AI']//label[normalize-space(.)='Instruction']/input");
+  await clickPath("//section[@aria-label='Ask AI']//textarea[@aria-label='Instruction']");
   await keyActions([...typing(cancelInstruction), ...typing(keys.enter)]);
   await showsIn('section[aria-label="Ask AI"]', "Partial Agent reply.");
   const runningCall = JSON.parse((await readFile(calls, "utf8")).trim().split("\n").at(-1) ?? "");
@@ -4518,7 +4528,7 @@ if (prompt.instruction === ${JSON.stringify(cancelInstruction)}) {
   await chooseAgentRecipient();
   await clickPath(`${composer}//label[normalize-space(.)='Temporary session']/input`);
   await addPastedWritingMaterial(privateMaterial);
-  await clickPath(`${composer}//label[normalize-space(.)='Instruction']/input`);
+  await clickPath(`${composer}//textarea[@aria-label='Instruction']`);
   await keyActions([...typing(temporaryInstruction), ...typing(keys.enter)]);
   await clickPath(`${composer}//button[normalize-space(.)='View changes']`);
   const assistant = "//aside[@aria-label='Writing Assistant']";
@@ -4824,15 +4834,13 @@ console.log(JSON.stringify({ type: "turn.completed" }));
     await waitForView(
       "the task copy recipient to load",
       `return [...document.querySelectorAll('section[aria-label="Ask AI"] select option')]
-        .some(option => option.textContent.includes(${JSON.stringify(executable)}));`,
+        .some(option => option.value === ${JSON.stringify(`agent:${executable}`)});`,
     );
-    await select("Recipient", `Codex · ${executable}`);
+    await select("Recipient", `agent:${executable}`);
     await select("Scope", "document");
     await select("Action", action);
     await addPastedWritingMaterial(approved);
-    await clickPath(
-      "//section[@aria-label='Ask AI']//label[normalize-space(.)='Instruction']/input",
-    );
+    await clickPath("//section[@aria-label='Ask AI']//textarea[@aria-label='Instruction']");
     await keyActions(typing("/copyedit Revise the original sentence."));
     await clickPath("//section[@aria-label='Ask AI']//button[@type='submit' and not(@disabled)]");
   }
@@ -4988,9 +4996,9 @@ console.log(JSON.stringify({ type: "turn.completed" }));
   await waitForView(
     "the working-folder Codex recipient to load",
     `return [...document.querySelectorAll('aside[aria-label="Writing Assistant"] option')]
-      .some(option => option.textContent === ${JSON.stringify(`Codex · ${executable}`)});`,
+      .some(option => option.value === ${JSON.stringify(`agent:${executable}`)});`,
   );
-  await select("Recipient", `Codex · ${executable}`);
+  await select("Recipient", `agent:${executable}`);
   await waitForView(
     "the folder task-copy document checklist",
     `return [...document.querySelectorAll('aside[aria-label="Writing Assistant"] label')]
@@ -4999,6 +5007,7 @@ console.log(JSON.stringify({ type: "turn.completed" }));
   for (const path of ["manuscript.md", "index.md", "old.md"]) {
     await clickPath(`${assistant}//label[normalize-space(.)='${path}']/input[@type='checkbox']`);
   }
+  await showSendDetails();
   const preferenceBox = `${assistant}//fieldset[legend[normalize-space(.)='Writing preferences to send']]`;
   await clickPath(`${preferenceBox}//summary[normalize-space(.)='Remember a correction']`);
   await select("Remember for", "folder");
@@ -5008,7 +5017,7 @@ console.log(JSON.stringify({ type: "turn.completed" }));
   await keyActions(typing(preference.guidance));
   await clickPath(`${preferenceBox}//button[normalize-space(.)='Save writing preference']`);
   await showsIn('aside[aria-label="Writing Assistant"]', preference.guidance);
-  await clickPath(`${assistant}//label[normalize-space(.)='Instruction']/input`);
+  await clickPath(`${assistant}//textarea[@aria-label='Instruction']`);
   await keyActions([...typing("Organize these documents."), ...typing(keys.enter)]);
   await showsIn('aside[aria-label="Writing Assistant"]', "Requires chapter/renamed.md, notes.md");
   await showsIn(
@@ -5077,9 +5086,9 @@ console.log(JSON.stringify({ type: "turn.completed" }));
   await waitForView(
     "the folder Agent to load for the authorized batch",
     `return [...document.querySelectorAll('aside[aria-label="Writing Assistant"] option')]
-      .some(option => option.textContent === ${JSON.stringify(`Codex · ${executable}`)});`,
+      .some(option => option.value === ${JSON.stringify(`agent:${executable}`)});`,
   );
-  await select("Recipient", `Codex · ${executable}`);
+  await select("Recipient", `agent:${executable}`);
   await select("Action", "direct");
   for (const path of ["manuscript.md", "index.md", "batch-appendix.md", "batch-old.md"]) {
     await clickPath(`${assistant}//label[normalize-space(.)='${path}']/input[@type='checkbox']`);
@@ -5097,7 +5106,7 @@ console.log(JSON.stringify({ type: "turn.completed" }));
       .map(item => item.textContent)) === ${JSON.stringify(JSON.stringify(writeTargets))};`,
   );
   await assert.rejects(readFile(batchReceived), { code: "ENOENT" });
-  await clickPath(`${assistant}//label[normalize-space(.)='Instruction']/input`);
+  await clickPath(`${assistant}//textarea[@aria-label='Instruction']`);
   await keyActions([...typing(instruction), ...typing(keys.enter)]);
   try {
     const request = await until("the native Agent to receive its write targets", async () =>

@@ -1,9 +1,10 @@
 import type { MintEditor } from "@mint/editor";
 import { useLayoutEffect, useState } from "react";
 import { useT } from "../i18n/index.ts";
-import type { Platform } from "../platform/platform.ts";
+import { usePlatform } from "../platform/context.ts";
 import { useSettingsStore } from "../settings/useSettings.ts";
-import { Icon } from "../ui/Icon.tsx";
+import { Button } from "../ui/controls.tsx";
+import { jsonReply } from "./json-reply.ts";
 import { modelWritingSender } from "./model.ts";
 
 const quietPeriodMs = 800;
@@ -25,7 +26,7 @@ function samePassage(a: Passage, b: Passage) {
 function readCorrection(reply: string, passage: NonNullable<Passage>): Correction | null {
   let result: unknown;
   try {
-    result = JSON.parse(reply);
+    result = jsonReply(reply);
   } catch {
     return null;
   }
@@ -50,20 +51,19 @@ function readCorrection(reply: string, passage: NonNullable<Passage>): Correctio
 export function Proofreading({
   editor,
   modelId,
-  platform,
 }: {
   readonly editor: MintEditor;
   readonly modelId: string;
-  readonly platform: Platform;
 }) {
   const t = useT();
+  const platform = usePlatform();
   const settings = useSettingsStore();
   const [correction, setCorrection] = useState<Correction | null>(null);
 
   useLayoutEffect(() => {
     const send = modelWritingSender(platform.sendModelMessage, { id: modelId });
     let reviewed: Passage = null;
-    let revision = 0;
+    let request = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
 
     function check() {
@@ -73,12 +73,14 @@ export function Proofreading({
       if (samePassage(passage, reviewed)) return;
       reviewed = passage;
       setCorrection(null);
-      const request = ++revision;
+      request.abort();
       if (!passage) return;
-      void send({ instruction, selectedText: passage.text }).then(
+      request = new AbortController();
+      const { signal } = request;
+      void send({ instruction, selectedText: passage.text }, { signal }).then(
         ({ text, finishReason }) => {
           if (
-            request === revision &&
+            !signal.aborted &&
             (finishReason === null || finishReason === "stop") &&
             samePassage(passage, editor.getProofreadingPassage())
           )
@@ -97,21 +99,21 @@ export function Proofreading({
 
     const unsubscribe = editor.subscribe((event) => {
       if (event.type === "change") {
-        revision++;
+        request.abort();
         setCorrection(null);
         // Undoing a correction is also a decision to leave that wording as it was.
         reviewed = event.fromHistory ? editor.getProofreadingPassage() : null;
         schedule();
       } else if (event.type === "selection" && event.restored) {
         clearTimeout(timer);
-        revision++;
+        request.abort();
         reviewed = editor.getProofreadingPassage();
         setCorrection(null);
       } else if (event.type === "selection" || event.type === "compositionEnd") schedule();
     });
     schedule();
     return () => {
-      revision++;
+      request.abort();
       clearTimeout(timer);
       unsubscribe();
     };
@@ -143,9 +145,9 @@ export function Proofreading({
         </span>{" "}
         <ins className="font-medium text-(--mint-success-fg) no-underline">{replacement}</ins>
       </span>
-      <button
-        type="button"
-        className="mint-btn mint-btn-ghost mint-btn-sm"
+      <Button
+        icon="locate"
+        className="mint-btn-ghost mint-btn-sm"
         onClick={() => {
           if (stillApplies()) {
             editor.setSelection({ anchor: from, head: to, scrollIntoView: true });
@@ -153,12 +155,11 @@ export function Proofreading({
           } else setCorrection(null);
         }}
       >
-        <Icon name="locate" size={13} />
         {t("proofreading.show")}
-      </button>
-      <button
-        type="button"
-        className="mint-btn mint-btn-accept mint-btn-sm bg-(--mint-bg)"
+      </Button>
+      <Button
+        icon="check"
+        className="mint-btn-accept mint-btn-sm bg-(--mint-bg)"
         onClick={() => {
           if (stillApplies()) {
             editor.replaceRange({ from, to }, replacement);
@@ -167,9 +168,8 @@ export function Proofreading({
           setCorrection(null);
         }}
       >
-        <Icon name="check" size={13} />
         {t("proofreading.apply")}
-      </button>
+      </Button>
     </section>
   );
 }

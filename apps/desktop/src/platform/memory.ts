@@ -6,9 +6,9 @@ import {
   modelEndpoint,
   type SavedModelConnection,
 } from "../ai/model.ts";
-import { readWritingPreferences, writingPreferencesFile } from "../ai/writing-preferences.ts";
 import { hasProposedEdits, type SavedWritingTask } from "../ai/writing-tasks.ts";
 import { imageMimeType } from "../assets/image-mime.ts";
+import { reasonOf } from "../errors.ts";
 import { isMac } from "../keys.ts";
 import { baseName, isWithin, parentPath } from "../paths.ts";
 import { createIgnoreRules } from "./gitignore.ts";
@@ -193,9 +193,9 @@ export function createMemoryPlatform(options: MemoryPlatformOptions = {}): Memor
     if (text === undefined) return { status: "missing" };
     let values: unknown;
     try {
-      values = JSON.parse(text);
+      values = JSON.parse(text.replace(/^\uFEFF/, ""));
     } catch (e) {
-      return { status: "invalid", message: e instanceof Error ? e.message : String(e) };
+      return { status: "invalid", message: reasonOf(e) };
     }
     if (typeof values !== "object" || values === null || Array.isArray(values)) {
       return { status: "invalid", message: "the file must contain a JSON object" };
@@ -386,12 +386,8 @@ export function createMemoryPlatform(options: MemoryPlatformOptions = {}): Memor
       options.externalAgent,
       (id) => temporaryTasks.has(id) || appData.has(taskRecord(id)),
     ),
-    async saveWritingPreference(preference) {
-      const saved = readWritingPreferences(appData.get(writingPreferencesFile) ?? null);
-      const next = saved.filter(
-        ({ key, folder }) => key !== preference.key || folder !== preference.folder,
-      );
-      appData.set(writingPreferencesFile, JSON.stringify([...next, preference]));
+    async hasWritingTasks(path) {
+      return (await this.writingTasks.list(path)).length > 0;
     },
     writingTasks: {
       async list(path, all) {
@@ -399,6 +395,13 @@ export function createMemoryPlatform(options: MemoryPlatformOptions = {}): Memor
           if (!key.startsWith(taskRoot) || !key.endsWith("/review.json")) return [];
           const task = JSON.parse(json);
           return all || (!task.folder && task.path === path) ? [task] : [];
+        });
+      },
+      async has(path) {
+        return [...appData].some(([key, json]) => {
+          if (!key.startsWith(taskRoot) || !key.endsWith("/review.json")) return false;
+          const task: SavedWritingTask = JSON.parse(json);
+          return !task.folder && task.path === path;
         });
       },
       async listReviewsInFolder(folder) {
@@ -453,6 +456,13 @@ export function createMemoryPlatform(options: MemoryPlatformOptions = {}): Memor
       if (text === undefined) throw new Error(`No such file: ${path}`);
       return text;
     },
+    async resolveDocumentPath(path) {
+      if (exists(path)) return path;
+      const folded = path.toLowerCase();
+      return (
+        [...filePaths(), ...directories].find((known) => known.toLowerCase() === folded) ?? path
+      );
+    },
     async listVersions(path) {
       return JSON.parse(appData.get(`history:${path}`) ?? "[]") as number[];
     },
@@ -497,6 +507,11 @@ export function createMemoryPlatform(options: MemoryPlatformOptions = {}): Memor
       // Mirrors the backend's file watchers: every write is reported, MINT's own included.
       if (path === memorySettingsPath) notifySettings();
       notify(path);
+    },
+    async saveDocument(path, text, expected) {
+      if (expected !== null && isFile(path) && files.get(path) !== expected) return "conflict";
+      await this.writeTextFile(path, text);
+      return "saved";
     },
     get questions() {
       return questions;
@@ -740,6 +755,9 @@ export function createMemoryPlatform(options: MemoryPlatformOptions = {}): Memor
       closed = true;
       window.close();
     },
+    async quit() {
+      await this.closeWindow();
+    },
     onCloseRequested(handler) {
       closeHandler = handler;
       return () => {
@@ -760,7 +778,11 @@ export function createMemoryPlatform(options: MemoryPlatformOptions = {}): Memor
     async readSettings() {
       return readSettings();
     },
-    async writeSettings(values) {
+    async patchSettings(key, value) {
+      const file = readSettings();
+      if (file.status === "invalid") throw new Error(file.message);
+      // `undefined` leaves the key out of the JSON.
+      const values = { ...(file.status === "ok" && file.values), [key]: value ?? undefined };
       files.set(memorySettingsPath, `${JSON.stringify(values, null, 2)}\n`);
       notifySettings();
     },

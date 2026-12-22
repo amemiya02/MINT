@@ -5,7 +5,8 @@ import {
   writingMaterialChart,
   writingMaterialPdf,
 } from "../test-fixtures/writing-materials.ts";
-import { launch, pickFile, readFile, runMenuItem } from "./memory-platform.ts";
+import { chooseConnection, launch, pickFile, readFile, runMenuItem } from "./memory-platform.ts";
+import { connectModel, showSendDetails } from "./writing-fixtures.ts";
 
 const address = "https://ranges.example.test/v1";
 const endpoint = `${address}/chat/completions`;
@@ -49,14 +50,14 @@ test("draft from two materials and cite the selected PDF page after the source c
     directories: ["/notes"],
     saveDialogResults: [draftPath],
   });
+  await connectModel(page, "Draft model", address);
   await page.getByRole("button", { name: "Draft with AI" }).click();
   const composer = page.getByRole("form", { name: "Draft with AI" });
-  await composer.getByLabel("API address").fill(address);
-  await composer.getByLabel("Model name").fill("text-fixture");
   await composer.getByLabel("Drafting instruction").fill("Write a bulletin.");
+  await showSendDetails(composer);
   const context = composer.getByRole("group", { name: "Task context to send" });
   await dropPdf(context, true);
-  const pdf = context.getByRole("group", { name: "field-notes.pdf" });
+  const pdf = composer.getByRole("group", { name: "field-notes.pdf" });
   await expect(composer.getByRole("button", { name: "Generate draft" })).toBeDisabled();
   await pdf.getByLabel("PDF page").fill("2");
   await pdf.getByRole("button", { name: "Use selected material" }).click();
@@ -70,7 +71,7 @@ test("draft from two materials and cite the selected PDF page after the source c
     composer.getByRole("button", { name: "Generate draft" }).click(),
   ]);
   const body = request.postDataJSON();
-  expect(body.model).toBe("text-fixture");
+  expect(body.model).toBe("fixture-model");
   expect(body.messages).toContainEqual({
     role: "system",
     content: expect.stringContaining("<source-passages>"),
@@ -136,16 +137,17 @@ test("changing the selected PDF page requires a new summary before sending", asy
     });
   });
   await launch(page, { locale: "en-US" });
+  await connectModel(page, "Draft model", address);
   await page.getByRole("button", { name: "Draft with AI" }).click();
   const draft = page.getByRole("form", { name: "Draft with AI" });
-  await draft.getByLabel("API address").fill(address);
-  await draft.getByLabel("Model name").fill("text-fixture");
   await draft.getByLabel("Drafting instruction").fill("Write a bulletin.");
+  await showSendDetails(draft);
   await dropPdf(draft.getByRole("group", { name: "Task context to send" }));
 
   const pdf = draft.getByRole("group", { name: "field-notes.pdf", exact: true });
   const accept = pdf.getByRole("button", { name: "Use selected material" });
   await accept.click();
+  await draft.getByText("Long material", { exact: true }).click();
   await draft.getByLabel("Material handling").selectOption("summary");
   const summary = draft.getByLabel("Summary to send");
   const send = draft.getByRole("button", { name: "Generate draft" });
@@ -227,6 +229,7 @@ test("paste an image into Ask AI and transmit only the crop to the chosen visual
   let ask = page.getByRole("region", { name: "Ask AI" });
   await ask.getByLabel("Action").selectOption({ label: "Comment only" });
   await ask.getByLabel("Instruction", { exact: true }).fill("Read the marked region.");
+  await showSendDetails(ask);
   let context = ask.getByRole("group", { name: "Task context to send" });
   await ask.getByLabel("Instruction", { exact: true }).evaluate((element, png) => {
     const clipboard = new DataTransfer();
@@ -235,7 +238,7 @@ test("paste an image into Ask AI and transmit only the crop to the chosen visual
     element.dispatchEvent(new ClipboardEvent("paste", { clipboardData: clipboard, bubbles: true }));
   }, writingMaterialChart);
 
-  let image = context.getByRole("group", { name: "chart.png" });
+  let image = ask.getByRole("group", { name: "chart.png" });
   await image.getByLabel("Left (px)").fill("5");
   await image.getByLabel("Top (px)").fill("1");
   await image.getByLabel("Width (px)").fill("2");
@@ -262,29 +265,30 @@ test("paste an image into Ask AI and transmit only the crop to the chosen visual
   ]);
   await ask.getByRole("button", { name: "Continue in sidebar" }).click();
   ask = page.getByRole("complementary", { name: "Writing Assistant" });
+  await showSendDetails(ask);
   context = ask.getByRole("group", { name: "Task context to send" });
-  await ask.getByLabel("Recipient").selectOption({ label: `Vision fixture · ${visionEndpoint}` });
-  await context.getByRole("button", { name: "Check image support" }).click();
-  await expect(context.getByText("Image support verified")).toBeVisible();
+  await chooseConnection(ask.getByLabel("Recipient"), "Vision fixture");
+  await ask.getByRole("button", { name: "Check image support" }).click();
+  await expect(ask.getByText("Image support verified")).toBeVisible();
   expect(received).toHaveLength(1);
   expect(JSON.stringify(received[0])).not.toContain("chart.png");
   await context.getByRole("button", { name: "Edit chart.png" }).click();
-  image = context.getByRole("group", { name: "chart.png" });
+  image = ask.getByRole("group", { name: "chart.png" });
   await image.getByLabel("Send as").selectOption({ label: "Image pixels" });
   await image.getByRole("button", { name: "Use selected material" }).click();
   await expect(context.getByText("chart.png · x 5, y 1 · 2 × 2 px · Image pixels")).toBeVisible();
   await dropPdf(context);
-  const pdf = context.getByRole("group", { name: "field-notes.pdf" });
+  const pdf = ask.getByRole("group", { name: "field-notes.pdf" });
   await pdf.getByLabel("PDF page").fill("2");
   await pdf.getByLabel("Send as").selectOption({ label: "Image pixels" });
   await pdf.getByRole("button", { name: "Use selected material" }).click();
   await expect(context.getByText("field-notes.pdf · Page 2 of 2 · Image pixels")).toBeVisible();
   await ask.getByLabel("Instruction", { exact: true }).fill("Check the crop pixels.");
-  await ask.getByLabel("Recipient").selectOption({ label: `Text fixture · ${endpoint}` });
+  await chooseConnection(ask.getByLabel("Recipient"), "Text fixture");
   await expect(
     ask.getByRole("button", { name: /^Comment only · Current selection · Text fixture/ }),
   ).toBeDisabled();
-  await ask.getByLabel("Recipient").selectOption({ label: `Vision fixture · ${visionEndpoint}` });
+  await chooseConnection(ask.getByLabel("Recipient"), "Vision fixture");
   await ask
     .getByRole("button", { name: /^Comment only · Current selection · Vision fixture/ })
     .click();
@@ -344,11 +348,11 @@ test("draft source review opens the exact image crop sent for a claim", async ({
     return route.fulfill({ json: { choices: [{ message: { content: reply } }] } });
   });
   await launch(page, { locale: "en-US" });
+  await connectModel(page, "Draft model", address);
   await page.getByRole("button", { name: "Draft with AI" }).click();
   const draft = page.getByRole("form", { name: "Draft with AI" });
-  await draft.getByLabel("API address").fill(address);
-  await draft.getByLabel("Model name").fill("vision-fixture");
   await draft.getByLabel("Drafting instruction").fill("Write using the chart.");
+  await showSendDetails(draft);
   const context = draft.getByRole("group", { name: "Task context to send" });
   await context.evaluate((element, png) => {
     const transfer = new DataTransfer();
@@ -356,9 +360,9 @@ test("draft source review opens the exact image crop sent for a claim", async ({
     transfer.items.add(new File([bytes], "chart.png", { type: "image/png" }));
     element.dispatchEvent(new DragEvent("drop", { bubbles: true, dataTransfer: transfer }));
   }, writingMaterialChart);
-  const image = context.getByRole("group", { name: "chart.png" });
-  await context.getByRole("button", { name: "Check image support" }).click();
-  await expect(context.getByText("Image support verified")).toBeVisible();
+  const image = draft.getByRole("group", { name: "chart.png" });
+  await draft.getByRole("button", { name: "Check image support" }).click();
+  await expect(draft.getByText("Image support verified")).toBeVisible();
   await image.getByLabel("Left (px)").fill("5");
   await image.getByLabel("Top (px)").fill("1");
   await image.getByLabel("Width (px)").fill("2");
@@ -372,4 +376,43 @@ test("draft source review opens the exact image crop sent for a claim", async ({
   const sent = review.getByRole("img", { name: /chart.png · x 5, y 1 · 2 × 2 px/ });
   expect(crop).toMatch(/^data:image\/png;base64,/);
   await expect(sent).toHaveAttribute("src", crop ?? "");
+});
+
+test("one check of image support serves every composer in the window", async ({ page }) => {
+  let checks = 0;
+  await page.route(endpoint, (route) => {
+    checks++;
+    return route.fulfill({
+      json: { choices: [{ message: { content: "green, yellow" }, finish_reason: "stop" }] },
+    });
+  });
+  const paths = ["/notes/a.md", "/notes/b.md"];
+  await launch(page, {
+    locale: "en-US",
+    files: Object.fromEntries(paths.map((path) => [path, "Notes."])),
+    openedPaths: paths.map((path) => ({ path, kind: "file" as const })),
+  });
+  await connectModel(page, "Vision fixture", address);
+  const ask = page.getByRole("region", { name: "Ask AI" });
+  const check = ask.getByRole("button", { name: "Check image support" });
+  async function askWithImage() {
+    await page.keyboard.press("ControlOrMeta+J");
+    await ask.getByLabel("Instruction", { exact: true }).evaluate((element, png) => {
+      const clipboard = new DataTransfer();
+      const bytes = Uint8Array.from(atob(png), (character) => character.charCodeAt(0));
+      clipboard.items.add(new File([bytes], "chart.png", { type: "image/png" }));
+      element.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData: clipboard, bubbles: true }),
+      );
+    }, writingMaterialChart);
+  }
+  await askWithImage();
+  await check.click();
+  await expect(ask.getByText("Image support verified")).toBeVisible();
+
+  await page.getByRole("tab", { name: "a.md" }).click();
+  await askWithImage();
+  await expect(ask.getByText("Image support verified")).toBeVisible();
+  await expect(check).toHaveCount(0);
+  expect(checks).toBe(1);
 });

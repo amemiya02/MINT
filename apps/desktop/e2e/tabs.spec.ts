@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { launch, questionsAsked, readFile, settingsPath } from "./memory-platform.ts";
+import { failCalls, launch, questionsAsked, readFile, settingsPath } from "./memory-platform.ts";
 
 const files = {
   "/notes/a.md": "# Alpha\n",
@@ -133,6 +133,70 @@ test("closing a window with unsaved changes asks first and can be cancelled", as
   expect(closed).toBe(false);
   expect(await questionsAsked(page)).toHaveLength(1);
   await expect(page.getByRole("textbox")).toContainText("draft # Alpha");
+});
+
+test("cancelling while a window closes keeps every tab", async ({ page }) => {
+  await launch(page, {
+    files: { ...files, "/notes/c.md": "# Gamma\n" },
+    openDialogResults: ["/notes/a.md", "/notes/b.md", "/notes/c.md"],
+    // Save the first unsaved document, then change one's mind at the second.
+    questionDialogResults: ["yes", "cancel", "yes", "no"],
+    locale: "en-US",
+  });
+  for (const [name, text] of [
+    ["a.md", "# Alpha"],
+    ["b.md", "# Beta"],
+    ["c.md", "# Gamma"],
+  ] as const) {
+    await page.keyboard.press("ControlOrMeta+O");
+    await expect(page.getByRole("tabpanel", { name }).getByRole("textbox")).toContainText(text);
+    if (name !== "a.md") await page.keyboard.type("draft ");
+  }
+  const close = () =>
+    page.evaluate(async () => {
+      const platform = (
+        window as unknown as {
+          __MINT_MEMORY_PLATFORM__: { closeWindow(): Promise<void>; closed: boolean };
+        }
+      ).__MINT_MEMORY_PLATFORM__;
+      window.close = () => {};
+      await platform.closeWindow();
+      return platform.closed;
+    });
+
+  expect(await close()).toBe(false);
+  await expect(page.getByRole("tab")).toHaveText(["a.md", "b.md", "c.md"]);
+  expect(await questionsAsked(page)).toHaveLength(2);
+  expect(await readFile(page, "/notes/b.md")).toBe("# Beta\n");
+
+  expect(await close()).toBe(true);
+  expect(await readFile(page, "/notes/b.md")).toBe("draft # Beta\n");
+  expect(await readFile(page, "/notes/c.md")).toBe("# Gamma\n");
+});
+
+test("one document opened through two spellings of its path has one tab", async ({ page }) => {
+  await launch(page, {
+    files: { ...files, "/notes/links.md": "[beta](B.md)\n" },
+    openDialogResults: ["/notes/b.md", "/notes/B.md", "/notes/links.md"],
+    locale: "en-US",
+  });
+  await page.keyboard.press("ControlOrMeta+O");
+  await expect(page.getByRole("tab", { name: "b.md" })).toBeVisible();
+  await page.keyboard.type("draft ");
+
+  await page.keyboard.press("ControlOrMeta+O");
+  await page.waitForTimeout(300);
+  await expect(page.getByRole("tab")).toHaveText(["b.md"]);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+
+  await page.keyboard.press("ControlOrMeta+O");
+  await expect(page.getByRole("tab", { name: "links.md" })).toBeVisible();
+  await page
+    .getByRole("tabpanel", { name: "links.md" })
+    .getByText("beta")
+    .click({ modifiers: ["ControlOrMeta"] });
+  await expect(page.getByRole("tab", { name: "b.md" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tab")).toHaveText(["b.md", "links.md"]);
 });
 
 test("a new window has its own independent tabs", async ({ page }) => {
@@ -369,4 +433,38 @@ test("Save As protects both drafts when the destination already has an open tab"
   await expect(page.getByRole("textbox")).toHaveText("Unsaved B");
   await page.getByRole("tab", { name: "a.md" }).click();
   await expect(page.getByRole("textbox")).toHaveText("Unsaved A");
+});
+
+test("a document that cannot be saved stays reported until it is saved or dismissed", async ({
+  page,
+}) => {
+  await launch(page, {
+    files: { "/notes/a.md": "a\n", "/notes/b.md": "b\n" },
+    openFolderDialogResults: ["/notes"],
+    locale: "en-US",
+  });
+  await page.getByRole("button", { name: "Open Folder…" }).click();
+  await page.getByRole("treeitem", { name: "a.md" }).click();
+  await expect(page.getByRole("main").getByRole("textbox")).toContainText("a");
+  await failCalls(page, "writeTextFile", "Disk full", "/notes/a.md");
+
+  // An earlier message about something else does not hide the failure.
+  await page.getByRole("treeitem", { name: "b.md" }).press("F2");
+  const name = page.getByRole("textbox", { name: "Name" });
+  await name.fill("..");
+  await name.press("Enter");
+  await expect(page.getByRole("alert").filter({ hasText: "not a valid name" })).toBeVisible();
+  await page.getByRole("main").getByRole("textbox").click();
+  await page.keyboard.type("x");
+  const failure = page.getByRole("alert").filter({ hasText: "Could not save /notes/a.md" });
+  await expect(failure).toContainText("Disk full");
+
+  // Nor does saving another document.
+  await page.getByRole("treeitem", { name: "b.md" }).click();
+  await page.locator(".cm-content:visible").click();
+  await page.keyboard.type("y");
+  await expect.poll(() => readFile(page, "/notes/b.md")).toContain("y");
+  await expect(failure).toBeVisible();
+  await failure.getByRole("button", { name: "Dismiss" }).click();
+  await expect(failure).toHaveCount(0);
 });

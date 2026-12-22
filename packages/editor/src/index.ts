@@ -32,6 +32,7 @@ export type { PreviewContext, PreviewRenderer } from "./live-preview/preview.ts"
 export { previewRenderer } from "./live-preview/preview.ts";
 export type { OutlineHeading } from "./outline.ts";
 export { SharedDocument } from "./shared-document.ts";
+export type { OutlineView } from "./structure-watch.ts";
 export type { TableAlignment } from "./table/commands.ts";
 export { sanitizeCellText } from "./table/table-source.ts";
 export { tablePhrases } from "./table/table-widget.ts";

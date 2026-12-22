@@ -60,8 +60,8 @@ test("bundled themes have English names in Chinese and follow appearance", async
     files: { [`${themesPath}/bookleaf.css`]: paper("rgb(250, 240, 220)") },
   });
   await page.keyboard.press("ControlOrMeta+,");
-  const theme = page.getByLabel("主题", { exact: true });
-  await expect(theme.locator(":scope > option")).toHaveText([
+  const theme = page.getByRole("radiogroup", { name: "主题" });
+  await expect(theme.locator("label")).toHaveText([
     "GitHub (default)",
     "Academic",
     "Blueprint",
@@ -86,8 +86,11 @@ test("bundled themes have English names in Chinese and follow appearance", async
     "Ursine",
     "Vue",
     "Whitey",
-    "bookleaf",
+    ".cssbookleaf",
   ]);
+  await expect(theme.getByRole("radio", { checked: true })).toHaveAccessibleName(
+    "GitHub (default)",
+  );
   for (const [name, light, dark] of [
     ["Bookleaf", "rgb(250, 246, 236)", "rgb(37, 31, 29)"],
     ["Blueprint", "rgb(246, 249, 253)", "rgb(19, 28, 44)"],
@@ -96,7 +99,7 @@ test("bundled themes have English names in Chinese and follow appearance", async
     ["GitHub (default)", lightBackground, darkBackground],
     ["Vue", "rgb(255, 255, 255)", "rgb(29, 32, 34)"],
   ] as const) {
-    await theme.selectOption({ label: name });
+    await theme.getByRole("radio", { name, exact: true }).check();
     await expect.poll(() => background(page)).toBe(light);
     await page.emulateMedia({ colorScheme: "dark" });
     await expect.poll(() => background(page)).toBe(dark);
@@ -106,7 +109,7 @@ test("bundled themes have English names in Chinese and follow appearance", async
   expect(JSON.parse((await readFile(page, settingsPath)) ?? "")).toMatchObject({
     theme: "builtin/vue",
   });
-  await theme.selectOption({ label: "bookleaf" });
+  await theme.getByRole("radio", { name: "bookleaf", exact: true }).check();
   await expect.poll(() => background(page)).toBe("rgb(250, 240, 220)");
 });
 
@@ -119,12 +122,12 @@ test("a .css file in the theme folder can be chosen as the theme", async ({ page
 
   await page.keyboard.press("ControlOrMeta+,");
   await expect(page.getByText(themesPath)).toBeVisible();
-  await page.getByLabel("Theme").selectOption({ label: "paper" });
+  await page.getByRole("radio", { name: "paper", exact: true }).check();
 
   await expect.poll(() => background(page)).toBe("rgb(250, 240, 220)");
   expect(JSON.parse((await readFile(page, settingsPath)) ?? "")).toEqual({ theme: "paper" });
 
-  await page.getByLabel("Theme").selectOption({ label: "GitHub (default)" });
+  await page.getByRole("radio", { name: "GitHub (default)", exact: true }).check();
   await expect.poll(() => background(page)).toBe(lightBackground);
 });
 
@@ -149,11 +152,7 @@ test("a theme dropped into the folder shows up in the settings window without a 
   await page.keyboard.press("ControlOrMeta+,");
 
   await externalWrite(page, `${themesPath}/night.css`, paper("rgb(0, 0, 40)"));
-  await expect(
-    page.getByLabel("Theme").getByRole("option", { name: "night", exact: true }),
-  ).toBeAttached();
-
-  await page.getByLabel("Theme").selectOption({ label: "night" });
+  await page.getByRole("radio", { name: "night", exact: true }).check();
   await expect.poll(() => background(page)).toBe("rgb(0, 0, 40)");
 });
 

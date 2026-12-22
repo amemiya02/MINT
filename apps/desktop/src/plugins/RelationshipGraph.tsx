@@ -1,19 +1,11 @@
-import { useCallback, useId, useMemo } from "react";
+import { useId, useMemo } from "react";
 import type { FolderReference } from "../backlinks/references.ts";
 import { useFolderReferences } from "../backlinks/useFolderReferences.ts";
-import type { FolderTree } from "../folder/file-tree.ts";
 import { useT } from "../i18n/index.ts";
 import { relativePath } from "../paths.ts";
-import type { DocumentLocation } from "../tabs/tab-store.ts";
 import { Icon } from "../ui/Icon.tsx";
-import { FolderPluginPane } from "./FolderPluginPane.tsx";
-import type { FolderViewProps } from "./folder-documents.ts";
-import { canReadFolder } from "./host.ts";
-
-interface GraphProps extends FolderViewProps {
-  tree: FolderTree | null;
-  wikilinks: boolean;
-}
+import { useBatches } from "../ui/useBatches.tsx";
+import { FolderPluginPane, type FolderViewProps, permittedFolder } from "./FolderPluginPane.tsx";
 
 /** One row per document, with directed arcs in the gutter. The list below retains each citation. */
 function DocumentNetwork({
@@ -21,13 +13,13 @@ function DocumentNetwork({
   folder,
   onOpen,
 }: {
-  links: FolderReference[];
+  links: readonly FolderReference[];
   folder: string;
   onOpen: (path: string) => void;
 }) {
   const t = useT();
   const arrow = useId();
-  const { nodes, arcs } = useMemo(() => {
+  const documents = useMemo(() => {
     const documents = new Map<string, { row: number; targets: Set<number> }>();
     function node(path: string) {
       const existing = documents.get(path);
@@ -39,9 +31,15 @@ function DocumentNetwork({
     for (const { sourcePath, targetPath } of links) {
       node(sourcePath).targets.add(node(targetPath).row);
     }
+    return documents;
+  }, [links]);
+  const { limit, more } = useBatches(documents.size);
+  const { nodes, arcs } = useMemo(() => {
     const arcs = [];
     for (const { row, targets } of documents.values()) {
       for (const target of targets) {
+        // An arc between two documents further down is not in sight.
+        if (Math.min(row, target) >= limit) continue;
         const start = row * 32 + 12;
         const end = target * 32 + 20;
         const bend = Math.max(3, 35 - Math.abs(end - start) / 8);
@@ -53,8 +51,8 @@ function DocumentNetwork({
         );
       }
     }
-    return { nodes: [...documents.keys()], arcs };
-  }, [links]);
+    return { nodes: [...documents.keys()].slice(0, limit), arcs };
+  }, [documents, limit]);
   return (
     <nav aria-label={t("graph.documents")} className="relative shrink-0">
       <svg
@@ -91,88 +89,67 @@ function DocumentNetwork({
           {relativePath(folder, path)}
         </button>
       ))}
+      {more}
     </nav>
   );
 }
 
-export function RelationshipGraph({
-  manifest,
-  granted,
-  tree,
-  wikilinks,
-  platform,
-  onOpen,
-}: GraphProps) {
+export function RelationshipGraph(props: FolderViewProps & { readonly wikilinks: boolean }) {
   const t = useT();
-  const folder = tree?.root;
-  const hasAccess = useCallback(() => canReadFolder(manifest.id), [manifest.id]);
-  const links = useFolderReferences(
-    platform,
-    granted ? tree : null,
-    wikilinks,
-    undefined,
-    hasAccess,
-  );
-  function openDocument(path: string, location?: DocumentLocation) {
-    if (hasAccess()) onOpen(path, location);
-  }
+  const { index, root: folder, open } = permittedFolder(props);
+  const { state, links } = useFolderReferences(index, props.wikilinks);
+  const { limit, more } = useBatches(links.length);
   const node =
     "min-w-0 self-stretch break-all rounded-(--mint-radius-s) px-2 py-1 text-left text-[13px] hover:bg-(--mint-hover) focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--mint-accent)";
   return (
     <FolderPluginPane
-      manifest={manifest}
-      widthClass="w-72"
-      granted={granted}
-      folder={folder}
-      failed={links === "error"}
-      loading={!links}
-      empty={!links || links === "error" || links.length === 0}
-      needFolderText={t("graph.needFolder")}
-      loadingText={t("search.searching")}
-      emptyText={t("graph.empty")}
+      {...props}
+      width="w-72"
+      state={state}
+      empty={links.length === 0}
+      needFolderText="graph.needFolder"
+      loadingText="search.searching"
+      emptyText="graph.empty"
     >
-      {folder && Array.isArray(links) && (
-        <>
-          <DocumentNetwork links={links} folder={folder} onOpen={openDocument} />
-          <h3 className="mint-group-title mt-1 px-2">{t("graph.references")}</h3>
-          <ul aria-label={t("graph.references")} className="divide-y divide-(--mint-line)">
-            {links.map((link) => (
-              <li
-                key={JSON.stringify([link.sourcePath, link.from])}
-                className="grid grid-cols-[1fr_auto_1fr] items-center gap-1 py-1"
-              >
-                <button
-                  type="button"
-                  className={node}
-                  title={link.context}
-                  onClick={() => openDocument(link.sourcePath, { citation: link })}
-                >
-                  {relativePath(folder, link.sourcePath)}
-                  <small className="mint-hint block">
-                    {link.line}:{link.column}
-                  </small>
-                </button>
-                <Icon name="chevronRight" size={12} className="text-(--mint-muted)" />
-                <button
-                  type="button"
-                  className={node}
-                  onClick={() =>
-                    openDocument(
-                      link.targetPath,
-                      link.target.fragment ? { fragment: link.target.fragment } : undefined,
-                    )
-                  }
-                >
-                  {relativePath(folder, link.targetPath)}
-                  {link.target.fragment && (
-                    <small className="mint-hint block">#{link.target.fragment}</small>
-                  )}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
+      <DocumentNetwork links={links} folder={folder} onOpen={open} />
+      <h3 className="mint-group-title mt-1 px-2">{t("graph.references")}</h3>
+      <ul aria-label={t("graph.references")} className="divide-y divide-(--mint-line)">
+        {links.slice(0, limit).map((link) => (
+          <li
+            key={JSON.stringify([link.sourcePath, link.from])}
+            className="grid grid-cols-[1fr_auto_1fr] items-center gap-1 py-1"
+          >
+            <button
+              type="button"
+              className={node}
+              title={link.context}
+              onClick={() => open(link.sourcePath, { citation: link })}
+            >
+              {relativePath(folder, link.sourcePath)}
+              <small className="mint-hint block">
+                {link.line}:{link.column}
+              </small>
+            </button>
+            <Icon name="chevronRight" size={12} className="text-(--mint-muted)" />
+            <button
+              type="button"
+              className={node}
+              onClick={() =>
+                open(
+                  link.targetPath,
+                  link.target.fragment ? { fragment: link.target.fragment } : undefined,
+                )
+              }
+            >
+              {relativePath(folder, link.targetPath)}
+              {link.target.fragment && (
+                <small className="mint-hint block">#{link.target.fragment}</small>
+              )}
+            </button>
+          </li>
+        ))}
+      </ul>
+      {more}
     </FolderPluginPane>
   );
 }

@@ -12,7 +12,15 @@
   },
   "linter": {
     "enabled": true,
-    "rules": { "preset": "recommended" }
+    "rules": {
+      "preset": "recommended",
+      "a11y": {
+        "noLabelWithoutControl": {
+          "level": "error",
+          "options": { "inputComponents": ["MessageField"] }
+        }
+      }
+    }
   },
   "javascript": {
     "formatter": { "quoteStyle": "double", "semicolons": "always" }
@@ -20,5 +28,27 @@
   "css": {
     "parser": { "tailwindDirectives": true }
   },
+  "overrides": [
+    {
+      "includes": ["**/src/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "@codemirror/language": {
+                    "importNames": ["ensureSyntaxTree", "forceParsing"],
+                    "message": "Parsing on the spot blocks typing in long documents. Read syntaxTree(state), or follow the whole document with StructureWatch. A command that needs more may suppress this with its reason."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
   "assist": { "actions": { "source": { "organizeImports": "on" } } }
 }

@@ -1,8 +1,10 @@
 import { useRef, useState } from "react";
 import { useT } from "../i18n/index.ts";
-import type { Platform, ZoteroItem } from "../platform/platform.ts";
+import type { ZoteroItem } from "../platform/platform.ts";
+import { isComposing } from "../ui/composing.ts";
+import { Button, ErrorNotice, TextField, Working } from "../ui/controls.tsx";
 import { Icon } from "../ui/Icon.tsx";
-import { useZoteroLibrary, ZoteroPager } from "./useZoteroLibrary.tsx";
+import { useZoteroLibrary, ZoteroPager, type ZoteroSearch } from "./useZoteroLibrary.tsx";
 
 function bibliography(item: ZoteroItem, t: ReturnType<typeof useT>): string {
   return [
@@ -18,51 +20,49 @@ function bibliography(item: ZoteroItem, t: ReturnType<typeof useT>): string {
 }
 
 export function ZoteroMaterialPicker({
-  platform,
   add,
 }: {
-  readonly platform: Platform;
   readonly add: (name: string, text: string) => boolean;
 }) {
   const t = useT();
   const [access, setAccess] = useState<"closed" | "prompt" | "allowed">("closed");
   const [query, setQuery] = useState("");
-  const { loading, failed, results, load, reset } = useZoteroLibrary(platform);
+  const [search, setSearch] = useState<ZoteroSearch | null>(null);
+  const { page, loading, failed } = useZoteroLibrary(search);
   const trigger = useRef<HTMLButtonElement>(null);
 
+  function find() {
+    setSearch({ query: query.trim(), start: 0 });
+  }
+
   function close() {
-    reset();
+    setSearch(null);
     setAccess("closed");
     setQuery("");
     trigger.current?.focus();
   }
 
-  function read(nextQuery: string, start = 0) {
-    void load(nextQuery, start);
-  }
-
   return (
     <fieldset
       aria-label={t("materials.zotero.add")}
-      className="min-w-0 space-y-2"
+      className="min-w-0 space-y-2 has-[[aria-expanded=true]]:basis-full"
       onKeyDown={(event) => {
-        if (event.key === "Escape" && access !== "closed" && !event.nativeEvent.isComposing) {
+        if (event.key === "Escape" && access !== "closed" && !isComposing(event)) {
           event.preventDefault();
           event.stopPropagation();
           close();
         }
       }}
     >
-      <button
+      <Button
         ref={trigger}
-        type="button"
-        className="mint-btn mint-btn-sm"
+        icon="book"
+        className="mint-btn-sm"
         aria-expanded={access !== "closed"}
         onClick={() => (access === "closed" ? setAccess("prompt") : close())}
       >
-        <Icon name="book" size={14} />
         {t("materials.zotero.add")}
-      </button>
+      </Button>
       {access === "prompt" && (
         <fieldset
           aria-label={t("materials.zotero.tool")}
@@ -74,19 +74,18 @@ export function ZoteroMaterialPicker({
           </p>
           <p>{t("materials.zotero.disclosure")}</p>
           <div className="flex flex-wrap gap-2 pt-1">
-            <button
-              type="button"
-              className="mint-btn mint-btn-primary mint-btn-sm"
+            <Button
+              className="mint-btn-primary mint-btn-sm"
               onClick={() => {
                 setAccess("allowed");
-                void read("");
+                find();
               }}
             >
               {t("materials.allowOnce")}
-            </button>
-            <button type="button" className="mint-btn mint-btn-sm" onClick={close}>
+            </Button>
+            <Button className="mint-btn-sm" onClick={close}>
               {t("plugin.deny")}
-            </button>
+            </Button>
           </div>
         </fieldset>
       )}
@@ -96,53 +95,37 @@ export function ZoteroMaterialPicker({
           className="min-w-0 space-y-2 border-t border-(--mint-line) pt-2"
         >
           <div className="flex flex-wrap items-end gap-2">
-            <label className="grid min-w-0 flex-1 basis-40 gap-1">
-              <span className="mint-label">{t("materials.zotero.search")}</span>
-              <input
-                type="search"
-                className="mint-field w-full"
-                value={query}
-                maxLength={200}
-                onChange={(event) => setQuery(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
-                  event.preventDefault();
-                  if (!loading) void read(query.trim());
-                }}
-              />
-            </label>
-            <button
-              type="button"
-              className="mint-btn"
-              disabled={loading}
-              onClick={() => void read(query.trim())}
-            >
-              <Icon name="search" size={14} />
+            <TextField
+              label={t("materials.zotero.search")}
+              className="flex-1 basis-40"
+              type="search"
+              value={query}
+              maxLength={200}
+              onChange={setQuery}
+              onKeyDown={(event) => {
+                if (event.key !== "Enter" || isComposing(event)) return;
+                event.preventDefault();
+                if (!loading) find();
+              }}
+            />
+            <Button icon="search" disabled={loading} onClick={find}>
               {t("materials.zotero.searchButton")}
-            </button>
-            <button type="button" className="mint-btn mint-btn-ghost" onClick={close}>
+            </Button>
+            <Button className="mint-btn-ghost" onClick={close}>
               {t("settings.close")}
-            </button>
+            </Button>
           </div>
-          {loading && (
-            <p role="status">
-              <span className="mint-working">{t("zotero.loading")}</span>
-            </p>
-          )}
-          {failed && (
-            <p role="alert" className="mint-notice mint-notice-error">
-              {t("zotero.unavailable")}
-            </p>
-          )}
-          {results && (
+          {loading && <Working message="zotero.loading" />}
+          {failed && <ErrorNotice message="zotero.unavailable" />}
+          {search && page && (
             <>
-              {results.page.items.length === 0 && (
+              {page.items.length === 0 && (
                 <p role="status" className="mint-hint">
                   {t("zotero.empty")}
                 </p>
               )}
               <ul className="mint-scroll max-h-44 space-y-1 overflow-auto">
-                {results.page.items.map((item) => (
+                {page.items.map((item) => (
                   <li key={item.key} className="wrap-anywhere">
                     <button
                       type="button"
@@ -168,9 +151,9 @@ export function ZoteroMaterialPicker({
                 ))}
               </ul>
               <ZoteroPager
-                start={results.start}
-                hasNext={results.page.next}
-                onNavigate={(nextStart) => read(results.query, nextStart)}
+                start={search.start}
+                hasNext={page.next}
+                onNavigate={(start) => setSearch({ ...search, start })}
               />
             </>
           )}

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { launch, readFile } from "./memory-platform.ts";
+import { externalWrite, launch, readFile } from "./memory-platform.ts";
 
 test("a writer grants folder access to browse tags and open the original document", async ({
   page,
@@ -64,4 +64,26 @@ test("a writer grants folder access to browse tags and open the original documen
   await settings.getByRole("button", { name: "Close", exact: true }).click();
   await expect(entry).toHaveCount(0);
   expect(await readFile(page, "/notes/trips/draft.md")).toBe(draft);
+});
+
+test("the open tag browser follows tags that change on disk", async ({ page }) => {
+  await launch(page, {
+    locale: "en-US",
+    files: { "/notes/a.md": "---\ntags: [travel]\nstatus: draft\n---\n", "/notes/b.md": "Plain" },
+    openFolderDialogResults: ["/notes"],
+  });
+  await page.getByRole("button", { name: "Open Folder…" }).click();
+  await page.keyboard.press("ControlOrMeta+,");
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings
+    .getByRole("group", { name: "Tag browser" })
+    .getByRole("button", { name: "Install", exact: true })
+    .click();
+  await settings.getByRole("button", { name: "Allow access" }).click();
+  await settings.getByRole("button", { name: "Close", exact: true }).click();
+  await page.getByRole("button", { name: "Tag browser" }).click();
+  const tags = page.getByRole("combobox", { name: "Tag" }).getByRole("option");
+  await expect(tags).toHaveText(["travel"]);
+  await externalWrite(page, "/notes/b.md", "---\ntags: [food]\n---\n");
+  await expect(tags).toHaveText(["food", "travel"]);
 });

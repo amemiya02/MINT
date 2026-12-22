@@ -1,9 +1,9 @@
 import { expect, type Page, test } from "@playwright/test";
 import {
   launch,
+  openExport,
   printedDocuments,
   readFile,
-  runMenuItem,
   savedDialogs,
   settingsPath,
 } from "./memory-platform.ts";
@@ -85,8 +85,7 @@ test("HTML and PDF exports render the extended syntax the editor has switched on
 }) => {
   await openExportDoc(page, '{ "extendedHighlight": true, "extendedSubscript": true }');
 
-  await runMenuItem(page, "file.exportHtml");
-  let dialog = page.getByRole("dialog", { name: "Export as HTML" });
+  let dialog = await openExport(page, "html");
   await dialog.getByRole("button", { name: "Export" }).click();
   await expect(dialog).toHaveCount(0, { timeout: 30_000 });
   expect(await savedDialogs(page)).toEqual(["/notes/typora.html"]);
@@ -96,8 +95,7 @@ test("HTML and PDF exports render the extended syntax the editor has switched on
   // Switched off: stays text, in the export as in the editor.
   expect(html).toContain("x^2^");
 
-  await runMenuItem(page, "file.exportPdf");
-  dialog = page.getByRole("dialog", { name: "Export as PDF" });
+  dialog = await openExport(page, "pdf");
   await dialog.getByRole("button", { name: "Print…" }).click();
   await expect(dialog).toHaveCount(0, { timeout: 30_000 });
   const printed = (await printedDocuments(page))[0]?.html ?? "";
@@ -111,8 +109,7 @@ test("HTML and PDF exports render the extended syntax the editor has switched on
 
 test("exports keep extended syntax as text while its switches are off", async ({ page }) => {
   await openExportDoc(page, null);
-  await runMenuItem(page, "file.exportHtml");
-  const dialog = page.getByRole("dialog", { name: "Export as HTML" });
+  const dialog = await openExport(page, "html");
   await dialog.getByRole("button", { name: "Export" }).click();
   await expect(dialog).toHaveCount(0, { timeout: 30_000 });
   const html = (await readFile(page, "/notes/out.html")) ?? "";

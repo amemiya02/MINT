@@ -28,6 +28,10 @@ export const mcpArgumentsLimit = 64 * 1024;
 
 const supportedVersions = ["2025-11-25", "2025-06-18", "2025-03-26"];
 
+export function isLoopbackHost(host: string) {
+  return /^(localhost|\[::1\]|127\.(\d+\.){2}\d+)$/.test(host);
+}
+
 export function validatedHttpUrl(address: string, trim = true): URL {
   let url: URL;
   try {
@@ -35,9 +39,8 @@ export function validatedHttpUrl(address: string, trim = true): URL {
   } catch {
     throw "invalidAddress";
   }
-  const loopback = /^(localhost|\[::1\]|127\.(\d+\.){2}\d+)$/.test(url.hostname);
   if (
-    (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) ||
+    (url.protocol !== "https:" && !(url.protocol === "http:" && isLoopbackHost(url.hostname))) ||
     url.username ||
     url.password ||
     url.hash ||

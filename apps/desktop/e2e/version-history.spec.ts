@@ -45,6 +45,11 @@ test("reopen a saved document and compare any two versions without changing the 
   await runMenuItem(next, "file.history");
   const dialog = next.getByRole("dialog", { name: "Version History" });
   await expect(dialog).toBeVisible();
+  // What the author came for: what the draft holds now, and the way back.
+  await expect(dialog.getByLabel("To version")).toHaveValue("0");
+  await expect(dialog.locator("del")).toContainText("Final draft");
+  await expect(dialog.locator("ins")).toContainText("Unpublished draft");
+  await expect(dialog.getByRole("button", { name: "Restore entire version" })).toBeVisible();
   await dialog.getByLabel("From version").selectOption({ index: 0 });
   await dialog.getByLabel("To version").selectOption({ index: 2 });
   await expect(dialog.locator("del")).toContainText("First draft");
@@ -54,6 +59,25 @@ test("reopen a saved document and compare any two versions without changing the 
   await expect(next.getByRole("textbox")).toHaveText("Unpublished draft");
   await expect(next.getByText("Unsaved changes")).toBeVisible();
   expect(await readFile(next, path)).toBe("Final draft");
+});
+
+test("a version that cannot be read does not hide the others", async ({ page }) => {
+  const path = "/notes/report.md";
+  await launch(page, {
+    files: { [path]: "Current draft" },
+    // The newest one is listed, but its text is lost.
+    appData: { [`history:${path}`]: "[1,2]", [`snapshot:1:${path}`]: "Earlier draft" },
+    openDialogResults: [path],
+    locale: "en-US",
+  });
+  await page.keyboard.press("ControlOrMeta+O");
+  await runMenuItem(page, "file.history");
+  const dialog = page.getByRole("dialog", { name: "Version History" });
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await dialog.getByLabel("From version").selectOption({ index: 0 });
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Restore entire version" }).click();
+  await expect.poll(() => readFile(page, path)).toBe("Earlier draft");
 });
 
 test("restore one change without disturbing newer paragraphs or mixed line endings, then undo", async ({

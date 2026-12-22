@@ -222,6 +222,7 @@ test("section acceptance preserves prior decisions and can be undone in one edit
   await page.keyboard.press("ControlOrMeta+Shift+P");
   await page.getByRole("combobox", { name: "Command Palette" }).fill("All writing tasks");
   await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "All writing tasks" }).click();
   const history = page.getByRole("dialog", { name: "All writing tasks" });
   await expect(
     history.getByRole("listitem").filter({ hasText: "Revise the manuscript." }),
@@ -246,6 +247,7 @@ test("section acceptance preserves prior decisions and can be undone in one edit
   await page.keyboard.press("ControlOrMeta+Shift+P");
   await page.getByRole("combobox", { name: "Command Palette" }).fill("All writing tasks");
   await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "All writing tasks" }).click();
   await tabTo(page, history.getByRole("button", { name: "Revise the manuscript.", exact: true }));
   await page.keyboard.press("Enter");
   const task = page.getByRole("complementary", { name: "Writing Assistant" });

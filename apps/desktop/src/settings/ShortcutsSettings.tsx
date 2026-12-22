@@ -8,6 +8,7 @@ import {
 } from "../commands.ts";
 import { useT } from "../i18n/index.ts";
 import { acceleratorFromEvent, formatAccelerator, sameShortcut } from "../keys.ts";
+import { Button } from "../ui/controls.tsx";
 import type { ShortcutOverrides } from "./schema.ts";
 import { useSettings, useSettingsStore } from "./useSettings.ts";
 
@@ -138,47 +139,37 @@ function ShortcutRow({
       <div className="flex items-center gap-1">
         <span className="min-w-0 flex-1 truncate text-[13px]">{title}</span>
         {recording ? (
-          <button
+          <Button
             ref={recorder}
-            type="button"
             onKeyDown={onRecorderKeyDown}
             onBlur={onStopRecording}
-            className="mint-btn mint-btn-sm border-(--mint-accent) text-(--mint-accent)"
+            className="mint-btn-sm border-(--mint-accent) text-(--mint-accent)"
           >
             {t("settings.shortcuts.recording")}
-          </button>
+          </Button>
         ) : (
           <>
             <kbd className={shortcut ? "mint-kbd me-1" : "mint-hint me-1"}>
               {shortcut ? formatAccelerator(shortcut) : t("settings.shortcuts.none")}
             </kbd>
-            <button
-              type="button"
+            <Button
               onClick={() => {
                 setConflict(null);
                 onRecord();
               }}
-              className="mint-btn mint-btn-sm mint-btn-ghost"
+              className="mint-btn-sm mint-btn-ghost"
             >
               {t("settings.shortcuts.record")}
-            </button>
+            </Button>
             {shortcut && (
-              <button
-                type="button"
-                onClick={() => onAssign(null)}
-                className="mint-btn mint-btn-sm mint-btn-ghost"
-              >
+              <Button onClick={() => onAssign(null)} className="mint-btn-sm mint-btn-ghost">
                 {t("settings.shortcuts.remove")}
-              </button>
+              </Button>
             )}
             {overridden && (
-              <button
-                type="button"
-                onClick={onReset}
-                className="mint-btn mint-btn-sm mint-btn-ghost"
-              >
+              <Button onClick={onReset} className="mint-btn-sm mint-btn-ghost">
                 {t("settings.shortcuts.reset")}
-              </button>
+              </Button>
             )}
           </>
         )}
@@ -191,23 +182,18 @@ function ShortcutRow({
               commands: names(conflict.with),
             })}
           </span>
-          <button
-            type="button"
+          <Button
             onClick={() => {
               onAssign(conflict.accelerator, conflict.with);
               setConflict(null);
             }}
-            className="mint-btn mint-btn-sm mint-btn-ghost"
+            className="mint-btn-sm mint-btn-ghost"
           >
             {t("settings.shortcuts.useAnyway")}
-          </button>
-          <button
-            type="button"
-            onClick={() => setConflict(null)}
-            className="mint-btn mint-btn-sm mint-btn-ghost"
-          >
+          </Button>
+          <Button onClick={() => setConflict(null)} className="mint-btn-sm mint-btn-ghost">
             {t("settings.shortcuts.cancel")}
-          </button>
+          </Button>
         </div>
       )}
       {!conflict && clashes.length > 0 && (

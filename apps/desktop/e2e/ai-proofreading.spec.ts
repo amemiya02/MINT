@@ -151,3 +151,42 @@ test("automatic proofreading waits for committed IME text", async ({ page }) => 
   await expect(page.getByRole("region", { name: "Proofreading suggestion" })).toContainText("通向");
   expect(passages).toEqual([text]);
 });
+
+test("typing on aborts a running check, and a fenced reply is understood", async ({ page }) => {
+  const path = "/notes/draft.md";
+  let calls = 0;
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(endpoint, async (route) => {
+    calls++;
+    if (calls === 1) {
+      await held;
+      return route
+        .fulfill({ json: { choices: [{ message: { content: "null" } }] } })
+        .catch(() => {});
+    }
+    const content = JSON.stringify({ original: "birds is", replacement: "birds are" });
+    return route.fulfill({
+      json: { choices: [{ message: { content: `\`\`\`json\n${content}\n\`\`\`` } }] },
+    });
+  });
+  await launch(page, {
+    files: { [path]: "The birds is here.", [settingsPath]: '{"autosave":false}' },
+    openedPaths: [{ path, kind: "file" }],
+    locale: "en-US",
+  });
+  const { settings } = await enableProofreading(page);
+  const sent = page.waitForRequest(endpoint);
+  await settings.getByRole("button", { name: "Close", exact: true }).click();
+  await sent;
+  const aborted = page.waitForEvent("requestfailed", (request) => request.url() === endpoint);
+  await page.locator(".cm-content").press("ControlOrMeta+End");
+  await page.keyboard.type(" Still");
+  await aborted;
+  release();
+  await expect(page.getByRole("region", { name: "Proofreading suggestion" })).toContainText(
+    "birds are",
+  );
+});

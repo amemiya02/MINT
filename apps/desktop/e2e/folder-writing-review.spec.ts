@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import {
+  chooseConnection,
   externalRemove,
   externalWrite,
   launch,
@@ -8,6 +9,7 @@ import {
   settingsPath,
   writeFile,
 } from "./memory-platform.ts";
+import { showSendDetails } from "./writing-fixtures.ts";
 
 test("review folder changes independently from an unsaved draft in a regular folder", async ({
   page,
@@ -77,10 +79,11 @@ test("review folder changes independently from an unsaved draft in a regular fol
   await runMenuItem(page, "edit.askFolderAI");
   const assistant = page.getByRole("complementary", { name: "Writing Assistant" });
   const recipient = assistant.getByLabel("Recipient").locator("option:checked");
-  await expect(recipient).toHaveText(`Codex · ${executable}`);
+  await expect(recipient).toHaveAttribute("title", `Codex · ${executable}`);
   await assistant.getByLabel("Action").selectOption({ label: "Preview first" });
   const targets = assistant.getByRole("group", { name: "Documents to include in the task copy" });
   const unshared = targets.getByRole("checkbox", { name: "sub/private.md", exact: true });
+  await showSendDetails(assistant);
   const search = assistant.getByLabel("Allow searching the current working folder");
   await unshared.check();
   await search.check();
@@ -93,7 +96,6 @@ test("review folder changes independently from an unsaved draft in a regular fol
   }
   const plan = assistant.getByRole("group", { name: "Task call plan" });
   await expect(plan).toContainText("3 selected documents in the task copy");
-  await expect(plan).toContainText(alternate);
   await expect(plan).toContainText("1 planned writing call");
   await plan.getByLabel("Task call limit").fill("1");
   const before = requests.length;
@@ -134,6 +136,13 @@ test("review folder changes independently from an unsaved draft in a regular fol
   expect(await readFile(page, "/book/notes.md")).toBeUndefined();
   expect(await readFile(page, "/book/sub/renamed.md")).toBeUndefined();
 
+  // What the author wrote since the task began is theirs: the change is not made over it.
+  await editor.press("ControlOrMeta+End");
+  await page.keyboard.insertText("Written later.");
+  await apply(edit).click();
+  await expect(edit.getByRole("alert")).toContainText("changed since this task began");
+  await expect(editor).toContainText("Written later.");
+  await editor.press("ControlOrMeta+Z");
   await apply(edit).click();
   await expect(editor).toContainText("Revised. My note.");
   expect(await readFile(page, "/book/draft.md")).toBe(draft);
@@ -156,9 +165,9 @@ test("review folder changes independently from an unsaved draft in a regular fol
     .toBe("[Old](sub/renamed.md#section) · [Notes](notes.md)\n");
   expect(await readFile(page, "/outside.md")).toBe("Outside original");
 
-  await assistant.getByRole("button", { name: "Retry same baseline" }).click();
-  const retry = assistant.getByRole("group", { name: "Retry same baseline" });
-  await retry.getByLabel("Retry connection").selectOption({ label: `Codex · ${executable}` });
+  await assistant.getByRole("button", { name: "Try another connection" }).click();
+  const retry = assistant.getByRole("group", { name: "Try another connection" });
+  await chooseConnection(retry.getByLabel("Retry connection"), "Codex");
   const retryPlan = retry.getByRole("group", { name: "Task call plan" });
   const bytes = Buffer.byteLength(`${unsaved}${index}## Section\n`);
   await expect(

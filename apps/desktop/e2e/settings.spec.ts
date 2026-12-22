@@ -61,6 +61,25 @@ test("a settings.json that is not valid JSON is reported and the last valid sett
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
+test("changing a setting never overwrites a settings.json that cannot be read", async ({
+  page,
+}) => {
+  const broken = '{ "language": "en", "fontSize": 18, }';
+  await launch(page, { locale: "zh-CN", files: { [settingsPath]: broken } });
+
+  await page.keyboard.press("ControlOrMeta+,");
+  await page.getByLabel("界面语言").selectOption("en");
+
+  // The choice holds for this session, and the user learns why it was not saved.
+  await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+  await expect(page.getByRole("alert").first()).toContainText("Could not save settings.json");
+  expect(await readFile(page, settingsPath)).toBe(broken);
+
+  await writeFile(page, settingsPath, '{ "language": "en", "fontSize": 18 }');
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByLabel("Font size (px)")).toHaveValue("18");
+});
+
 test("an invalid value is reported by name and that setting keeps its previous value", async ({
   page,
 }) => {
@@ -107,4 +126,18 @@ test("settings.json can be opened as a document, and saving it applies the chang
   await page.keyboard.press("ControlOrMeta+S");
 
   await expect(page.getByText("已保存")).toBeVisible();
+});
+
+test("a number can be retyped from scratch", async ({ page }) => {
+  await launch(page, { locale: "en-US" });
+  await page.keyboard.press("ControlOrMeta+,");
+  const width = page.getByRole("dialog", { name: "Settings" }).getByLabel("Content width");
+  await width.click();
+  await page.keyboard.press("ControlOrMeta+A");
+  await page.keyboard.type("900");
+  await expect(width).toHaveValue("900");
+  await width.press("Enter");
+  await expect
+    .poll(async () => JSON.parse((await readFile(page, settingsPath)) ?? "{}").contentWidth)
+    .toBe(900);
 });

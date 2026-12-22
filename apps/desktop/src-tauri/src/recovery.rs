@@ -7,11 +7,12 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use serde::Serialize;
 
-use crate::fs;
+use crate::app_data::is_plain_name;
+use crate::fs::{self, if_exists};
 
 /// Name of the recovery area inside the application data directory.
 pub const DIR_NAME: &str = "recovery";
@@ -28,44 +29,48 @@ pub struct Snapshot {
 /// The recovery area of this run, remembering which snapshots an earlier run left behind.
 pub struct RecoveryArea {
     dir: PathBuf,
-    left_over: Mutex<Option<Vec<Snapshot>>>,
+    /// Read on first use, so that opening the area does not hold up the start of MINT.
+    left_over: OnceLock<Mutex<Option<Vec<Snapshot>>>>,
 }
 
 impl RecoveryArea {
     /// Open the recovery area at `dir`. Every snapshot already there was left by
     /// an earlier run that did not exit cleanly (a clean exit leaves none).
     pub fn open(dir: PathBuf) -> Self {
-        let left_over = list(&dir)
-            .inspect_err(|e| eprintln!("MINT: cannot read the recovery area: {e}"))
-            .unwrap_or_default();
         Self {
             dir,
-            left_over: Mutex::new(Some(left_over)),
+            left_over: OnceLock::new(),
         }
+    }
+
+    fn left_over(&self) -> MutexGuard<'_, Option<Vec<Snapshot>>> {
+        crate::lock(self.left_over.get_or_init(|| {
+            let left_over = list(&self.dir)
+                .inspect_err(|e| eprintln!("MINT: cannot read the recovery area: {e}"))
+                .unwrap_or_default();
+            Mutex::new(Some(left_over))
+        }))
     }
 
     /// The snapshots left by an earlier run. Only the first call returns them, so
     /// that only the first window offers to restore them.
     pub fn take_left_over(&self) -> Vec<Snapshot> {
-        self.left_over
-            .lock()
-            .map(|mut left_over| left_over.take().unwrap_or_default())
-            .unwrap_or_default()
+        self.left_over().take().unwrap_or_default()
     }
 
     /// Create or replace a snapshot, atomically.
     pub fn write(&self, id: &str, contents: &str) -> io::Result<()> {
         let path = self.path_of(id)?;
-        std::fs::create_dir_all(&self.dir)?;
-        fs::write_atomic(&path, contents.as_bytes())
+        // Find what an earlier run left before this one adds to it.
+        drop(self.left_over());
+        fs::write_private(&path, contents.as_bytes())
     }
 
     /// Remove a snapshot. Removing one that does not exist succeeds.
     pub fn remove(&self, id: &str) -> io::Result<()> {
-        match std::fs::remove_file(self.path_of(id)?) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-            result => result,
-        }
+        let path = self.path_of(id)?;
+        drop(self.left_over());
+        if_exists(std::fs::remove_file(path)).map(drop)
     }
 
     fn path_of(&self, id: &str) -> io::Result<PathBuf> {
@@ -79,25 +84,15 @@ impl RecoveryArea {
     }
 }
 
-/// Ids become file names, so they are restricted to characters that are safe
-/// everywhere and cannot name another directory.
+/// Ids become file names, without the extension.
 fn is_valid_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 128
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    is_plain_name(id) && !id.contains('.')
 }
 
 /// Every snapshot in `dir`. A missing directory holds none; other files are ignored.
 fn list(dir: &Path) -> io::Result<Vec<Snapshot>> {
-    let entries = match std::fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(e),
-    };
     let mut snapshots = Vec::new();
-    for entry in entries {
+    for entry in if_exists(std::fs::read_dir(dir))?.into_iter().flatten() {
         let path = entry?.path();
         if path.extension().and_then(|e| e.to_str()) != Some(EXTENSION) {
             continue;

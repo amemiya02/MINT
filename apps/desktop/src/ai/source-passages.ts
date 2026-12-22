@@ -16,14 +16,6 @@ export interface SourcePassage {
   readonly excerpts: readonly SourceExcerpt[];
 }
 
-export function sourceMaterials(context?: TaskContext) {
-  return allowedMaterials(context);
-}
-
-export function hasSourceMaterials(context?: TaskContext) {
-  return sourceMaterials(context).length > 0;
-}
-
 function splitFrame(reply: string) {
   const start = /<source-passages>/i.exec(reply);
   if (!start) return { text: reply, frame: undefined };
@@ -54,37 +46,13 @@ function readEntries(frame: string | undefined): readonly unknown[] {
 
 const sentences = new Intl.Segmenter(undefined, { granularity: "sentence" });
 
-const parserCache = new Map<number, ReturnType<typeof parser.configure>>();
-function getPassageParser(dialect: EditorDialect) {
-  const key =
-    (dialect.gfm ? 1 : 0) |
-    (dialect.math ? 2 : 0) |
-    (dialect.frontMatter ? 4 : 0) |
-    (dialect.wikilinks ? 8 : 0) |
-    (dialect.extended.toc ? 16 : 0) |
-    (dialect.extended.highlight ? 32 : 0) |
-    (dialect.extended.superscript ? 64 : 0) |
-    (dialect.extended.subscript ? 128 : 0);
-  let cached = parserCache.get(key);
-  if (!cached) {
-    cached = parser.configure(dialectParserExtensions(dialect));
-    parserCache.set(key, cached);
-  }
-  return cached;
-}
+const parsers = new Map<string, ReturnType<typeof parser.configure>>();
 
-function lineNumberAt(text: string, index: number): number {
-  let line = 1;
-  for (let i = 0; i < index; i++) {
-    const ch = text.charCodeAt(i);
-    if (ch === 13 /* \r */) {
-      line++;
-      if (i + 1 < index && text.charCodeAt(i + 1) === 10 /* \n */) i++;
-    } else if (ch === 10 /* \n */) {
-      line++;
-    }
-  }
-  return line;
+function passageParser(dialect: EditorDialect) {
+  const key = JSON.stringify(dialect);
+  const known = parsers.get(key) ?? parser.configure(dialectParserExtensions(dialect));
+  parsers.set(key, known);
+  return known;
 }
 
 export function readDraftPassages(
@@ -93,7 +61,7 @@ export function readDraftPassages(
   context?: TaskContext,
   taskCopy?: string,
 ) {
-  const materials = sourceMaterials(context);
+  const materials = allowedMaterials(context);
   if (!materials.length) return { text: taskCopy ?? reply, passages: [] };
   const { text, frame } =
     taskCopy === undefined
@@ -110,36 +78,24 @@ export function readDraftPassages(
       continue;
     const source = materials[material - 1];
     if (!source) continue;
-    const excerpts = byClaim.get(claim) ?? [];
     const { name, range, format, sourceFile, imageId } = source;
+    let excerpt: SourceExcerpt;
     if (source.image) {
-      if (image !== true || !imageId || excerpts.some((entry) => entry.imageId === imageId))
-        continue;
-      excerpts.push({ name, range, format, imageId, quote: "", line: 1 });
-      byClaim.set(claim, excerpts);
-      continue;
+      if (image !== true || !imageId) continue;
+      excerpt = { name, range, format, imageId, quote: "", line: 1 };
+    } else {
+      if (typeof quote !== "string" || !quote.trim()) continue;
+      const text = source.text.replace(/\r\n?/g, "\n");
+      const passage = quote.replace(/\r\n?/g, "\n");
+      const index = text.indexOf(passage);
+      if (index < 0 || text.indexOf(passage, index + 1) >= 0) continue;
+      const line = text.slice(0, index).split("\n").length;
+      excerpt = { name, range, format, sourceFile, quote, line };
     }
-    if (typeof quote !== "string" || !quote.trim()) continue;
-    const normalizedSource = source.text.replace(/\r\n|\r/g, "\n");
-    const normalizedQuote = quote.replace(/\r\n|\r/g, "\n");
-    const index = normalizedSource.indexOf(normalizedQuote);
-    if (index < 0 || normalizedSource.indexOf(normalizedQuote, index + 1) >= 0) continue;
-    const line = lineNumberAt(normalizedSource, index);
-    if (
-      excerpts.some(
-        (entry) =>
-          entry.name === name &&
-          entry.range === range &&
-          entry.format === format &&
-          entry.sourceFile?.path === sourceFile?.path &&
-          entry.sourceFile?.line === sourceFile?.line &&
-          entry.line === line &&
-          entry.quote === quote,
-      )
-    )
-      continue;
-    excerpts.push({ name, range, format, sourceFile, quote, line });
-    byClaim.set(claim, excerpts);
+    const excerpts = byClaim.get(claim) ?? [];
+    const same = JSON.stringify(excerpt);
+    if (excerpts.some((known) => JSON.stringify(known) === same)) continue;
+    byClaim.set(claim, [...excerpts, excerpt]);
   }
 
   const passages: SourcePassage[] = [];
@@ -147,7 +103,7 @@ export function readDraftPassages(
   const hasCr = text.includes("\r");
   const parseText = hasCr ? text.replace(/\r\n|\r/g, "\n") : text;
   const origOffsets = hasCr ? buildCrMap(text) : null;
-  getPassageParser(dialect)
+  passageParser(dialect)
     .parse(parseText)
     .iterate({
       enter({ name, from, to }) {

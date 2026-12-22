@@ -1,9 +1,15 @@
 import { useState } from "react";
 import { useT } from "../i18n/index.ts";
 import { relativePath } from "../paths.ts";
-import type { DocumentEdit } from "../platform/platform.ts";
+import { Button } from "../ui/controls.tsx";
 import { useModalDialog } from "../window/useModalDialog.ts";
-import { type MovePreview, moveEdits, selectedOption, type TargetChoices } from "./move-links.ts";
+import {
+  type MovePreview,
+  type MoveStep,
+  moveEdits,
+  selectedOption,
+  type TargetChoices,
+} from "./move-links.ts";
 
 export function MoveDialog({
   preview,
@@ -13,7 +19,7 @@ export function MoveDialog({
 }: {
   preview: MovePreview;
   folder: string;
-  onChoose: (edits: DocumentEdit[], updateLinks: boolean) => void;
+  onChoose: (steps: MoveStep[], updateLinks: boolean) => void;
   onClose: () => void;
 }) {
   const t = useT();
@@ -76,25 +82,30 @@ export function MoveDialog({
           }),
         )}
       </ul>
+      {preview.unreadable.length > 0 && (
+        <div className="mint-notice mint-notice-warn mb-4">
+          <p>{t("move.unreadable")}</p>
+          <ul>
+            {preview.unreadable.map((path) => (
+              <li key={path}>{relativePath(folder, path)}</li>
+            ))}
+          </ul>
+        </div>
+      )}
       <div className="flex flex-wrap justify-end gap-2">
-        <button type="button" className="mint-btn mint-btn-ghost" onClick={close}>
+        <Button className="mint-btn-ghost" onClick={close}>
           {t("unsaved.cancel")}
-        </button>
-        <button
-          type="button"
-          className="mint-btn"
-          onClick={() => onChoose([preview.moveOnly], false)}
-        >
-          {t("move.only")}
-        </button>
-        <button
-          type="button"
-          className="mint-btn mint-btn-primary"
-          disabled={!ready}
-          onClick={() => onChoose(moveEdits(preview, choices), true)}
-        >
-          {t("move.update")}
-        </button>
+        </Button>
+        <Button onClick={() => onChoose([preview.moveOnly], false)}>{t("move.only")}</Button>
+        {preview.documents.length > 0 && (
+          <Button
+            className="mint-btn-primary"
+            disabled={!ready}
+            onClick={() => onChoose(moveEdits(preview, choices), true)}
+          >
+            {t("move.update")}
+          </Button>
+        )}
       </div>
     </dialog>
   );

@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import { launch, readFile, runMenuItem, settingsPath } from "./memory-platform.ts";
+import { renderedDuring, showSendDetails, watchRenders } from "./writing-fixtures.ts";
 
 const address = "https://review.example.test/v1";
 const endpoint = `${address}/chat/completions`;
@@ -202,6 +203,7 @@ test("read-only document review annotates the live draft without editing it", as
   ).toBeVisible({ timeout: 3000 });
   await page.keyboard.press("Enter");
   const panel = page.getByRole("complementary", { name: "Annotations" });
+  await showSendDetails(panel);
   const plan = panel.getByRole("group", { name: "Task call plan" });
   await expect(plan).toContainText(
     `${Buffer.byteLength(liveDraft.slice(1))} UTF-8 bytes of material`,
@@ -222,4 +224,86 @@ test("read-only document review annotates the live draft without editing it", as
   await expect.poll(() => page.evaluate(() => getSelection()?.toString())).toBe("Live opening.");
   await page.keyboard.press("ControlOrMeta+S");
   await expect.poll(() => readFile(page, path)).toBe(liveDraft);
+});
+
+const findings = {
+  choices: [
+    {
+      message: {
+        content: JSON.stringify({
+          findings: [{ quote: "Second passage.", note: "Say what is second." }],
+        }),
+      },
+    },
+  ],
+};
+
+test("a running review is listed as a task and can be stopped", async ({ page }) => {
+  await openReviewDraft(page);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(endpoint, async (route) => {
+    await held;
+    await route.fulfill({ json: findings }).catch(() => {});
+  });
+  await runMenuItem(page, "edit.reviewDocument");
+  const panel = page.getByRole("complementary", { name: "Annotations" });
+  const send = panel.getByRole("button", { name: /Comment only · Current document/ });
+  await send.click();
+  const tasks = page.getByRole("region", { name: "Writing tasks" });
+  await tasks.getByText("Writing tasks", { exact: true }).click();
+  await expect(tasks).toContainText("Generating");
+  const aborted = page.waitForEvent("requestfailed", (request) => request.url() === endpoint);
+  await tasks.getByRole("button", { name: "Stop generation" }).click();
+  await aborted;
+  release();
+  await expect(send).toBeEnabled();
+  // Nothing is left to list, but the list goes only once the author has left it.
+  await expect(tasks.locator("summary")).toBeFocused();
+  await page.locator(".cm-content").click();
+  await expect(tasks).toHaveCount(0);
+  await expect(panel.getByRole("region", { name: "Pending" }).getByRole("listitem")).toHaveCount(0);
+});
+
+test("a document review arrives after the view that started it was closed", async ({ page }) => {
+  await openReviewDraft(page);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(endpoint, async (route) => {
+    await held;
+    await route.fulfill({ json: findings });
+  });
+  await runMenuItem(page, "view.openInOtherPane");
+  await expect(page.locator(".cm-content")).toHaveCount(2);
+  await runMenuItem(page, "edit.reviewDocument");
+  const panel = page.getByRole("complementary", { name: "Annotations" });
+  const sent = page.waitForRequest(endpoint);
+  await panel.getByRole("button", { name: /Comment only · Current document/ }).click();
+  await sent;
+  await runMenuItem(page, "tab.close");
+  await expect(page.locator(".cm-content")).toHaveCount(1);
+  release();
+  await expect(panel.getByRole("region", { name: "Pending" })).toContainText("Say what is second.");
+});
+
+test("a closed annotation panel does no work while the author types", async ({ page }) => {
+  await watchRenders(page);
+  const editor = await openReviewDraft(page);
+  const type = async () => {
+    await editor.press("ControlOrMeta+End");
+    await page.keyboard.type("abc");
+    await page.waitForTimeout(700);
+  };
+  await type();
+  const before = await renderedDuring(page, type);
+  await runMenuItem(page, "edit.reviewDocument");
+  const panel = page.getByRole("complementary", { name: "Annotations" });
+  await expect(panel.getByRole("button", { name: /Current document/ })).toBeEnabled();
+  await panel.getByRole("button", { name: "Close", exact: true }).click();
+  await type();
+  expect(await renderedDuring(page, type)).toEqual(before);
 });

@@ -4,6 +4,7 @@ import { useT } from "../i18n/index.ts";
 import { baseName } from "../paths.ts";
 import type { Platform } from "../platform/platform.ts";
 import { DocumentDiff } from "../tabs/DocumentDiff.tsx";
+import { Button, CloseButton } from "../ui/controls.tsx";
 import { useModalDialog } from "../window/useModalDialog.ts";
 
 interface Props {
@@ -24,12 +25,19 @@ export function HistoryDialog({ path, platform, editor, onClose }: Props) {
   const [error, setError] = useState("");
   useEffect(() => {
     let current = true;
-    platform.listVersions(path).then(
-      (ids) => {
+    const load = async () => {
+      const ids = await platform.listVersions(path);
+      const newest = ids.at(-1) ?? 0;
+      // One version that cannot be read is no reason to hide the others.
+      const saved = newest && (await platform.readVersion(path, newest).catch(() => null));
+      // The draft is compared with the last version that differs from it.
+      return { ids, from: (saved === editor?.getText() && ids.at(-2)) || newest };
+    };
+    load().then(
+      ({ ids, from }) => {
         if (!current) return;
         setVersions(ids);
-        setFrom(ids.at(-2) ?? ids.at(-1) ?? 0);
-        setTo(ids.length > 1 ? (ids.at(-1) ?? 0) : 0);
+        setFrom(from);
       },
       (e: unknown) => {
         if (current) setError(String(e));
@@ -38,7 +46,7 @@ export function HistoryDialog({ path, platform, editor, onClose }: Props) {
     return () => {
       current = false;
     };
-  }, [path, platform]);
+  }, [path, platform, editor]);
 
   useEffect(() => {
     if (!from || !editor) return;
@@ -92,57 +100,58 @@ export function HistoryDialog({ path, platform, editor, onClose }: Props) {
     <dialog
       {...props}
       aria-label={t("command.file.history")}
-      className="mint-dialog mint-scroll m-auto max-h-[85vh] w-[min(42rem,95vw)] overflow-auto p-5"
+      className="mint-dialog mint-scroll m-auto max-h-[85vh] w-[min(42rem,95vw)] overflow-auto p-0"
     >
-      <h2 className="mint-dialog-title">
-        {t("command.file.history")} · {baseName(path)}
-      </h2>
-      {versions?.length === 0 && <p className="mint-hint mt-3">{t("history.empty")}</p>}
-      {!!versions?.length && (
-        <div className="my-4 flex flex-wrap gap-4">
-          {(["from", "to"] as const).map((side) => (
-            <label key={side} className="mint-label flex flex-col gap-1">
-              {t(side === "from" ? "history.from" : "history.to")}
-              <select
-                disabled={saving}
-                className="mint-field"
-                value={side === "from" ? from : to}
-                onChange={(e) => (side === "from" ? setFrom : setTo)(Number(e.target.value))}
-              >
-                {versions.map((id, i) => (
-                  <option key={id} value={id}>
-                    {t("history.version", {
-                      number: String(i + 1),
-                      time: new Date(id).toLocaleString(),
-                    })}
-                  </option>
-                ))}
-                {side === "to" && <option value={0}>{t("history.current")}</option>}
-              </select>
-            </label>
-          ))}
-        </div>
-      )}
-      {error && (
-        <p role="alert" className="mint-notice mint-notice-error my-3">
-          {error}
-        </p>
-      )}
-      {result && <DocumentDiff {...result} onRestore={to || saving ? undefined : applyRestore} />}
-      <div className="mt-4 flex flex-wrap gap-2">
+      <header className="sticky top-0 z-10 flex items-center gap-1 bg-(--mint-raised) py-2.5 ps-5 pe-2.5">
+        <h2 className="mint-dialog-title me-auto min-w-0 break-words">
+          {t("command.file.history")} · {baseName(path)}
+        </h2>
+        <CloseButton onClick={close} />
+      </header>
+      <div className="px-5 pb-5">
+        {versions?.length === 0 && (
+          <p className="py-8 text-center text-(--mint-muted)">{t("history.empty")}</p>
+        )}
+        {!!versions?.length && (
+          <div className="mt-1 mb-4 flex flex-wrap gap-4">
+            {(["from", "to"] as const).map((side) => (
+              <label key={side} className="mint-label flex flex-col gap-1">
+                {t(side === "from" ? "history.from" : "history.to")}
+                <select
+                  disabled={saving}
+                  className="mint-field"
+                  value={side === "from" ? from : to}
+                  onChange={(e) => (side === "from" ? setFrom : setTo)(Number(e.target.value))}
+                >
+                  {versions.map((id, i) => (
+                    <option key={id} value={id}>
+                      {t("history.version", {
+                        number: String(i + 1),
+                        time: new Date(id).toLocaleString(),
+                      })}
+                    </option>
+                  ))}
+                  {side === "to" && <option value={0}>{t("history.current")}</option>}
+                </select>
+              </label>
+            ))}
+          </div>
+        )}
+        {error && (
+          <p role="alert" className="mint-notice mint-notice-error my-3">
+            {error}
+          </p>
+        )}
+        {result && <DocumentDiff {...result} onRestore={to || saving ? undefined : applyRestore} />}
         {result && !to && result.before !== result.after && (
-          <button
-            type="button"
-            className="mint-btn mint-btn-primary"
+          <Button
+            className="mint-btn-primary mt-4"
             disabled={saving}
             onClick={() => void restoreVersion()}
           >
             {t("history.restoreVersion")}
-          </button>
+          </Button>
         )}
-        <button type="button" className="mint-btn" onClick={close}>
-          {t("history.close")}
-        </button>
       </div>
     </dialog>
   );

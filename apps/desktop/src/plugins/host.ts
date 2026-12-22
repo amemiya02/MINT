@@ -28,119 +28,13 @@ export interface PluginManifest {
   journalTemplate?: string;
 }
 
+/** The other bundled plugins need no name in code: `Plugins.tsx` lists them all. */
 export const dailyJournal: PluginManifest = {
   apiVersion: 1,
   id: "mint.daily-journal",
   name: "Daily journal",
   permissions: ["folder.journal.create"],
   journalTemplate: "# {{date}}\n\n",
-};
-
-export const zotero: PluginManifest = {
-  apiVersion: 1,
-  id: "mint.zotero",
-  name: "Zotero",
-  permissions: ["zotero.read", "document.write"],
-  citation: "zotero",
-};
-
-export const notionImporter: PluginManifest = {
-  apiVersion: 1,
-  id: "mint.notion-import",
-  name: "Notion import",
-  permissions: ["archive.import"],
-  importer: "notion",
-};
-
-export const latexExport: PluginManifest = {
-  apiVersion: 1,
-  id: "mint.latex-export",
-  name: "LaTeX export",
-  permissions: ["document.read"],
-  exportFormat: "latex",
-};
-
-export const epubExport: PluginManifest = {
-  apiVersion: 1,
-  id: "mint.epub-export",
-  name: "EPUB export",
-  permissions: ["document.read"],
-  exportFormat: "epub",
-};
-
-export const slidePresentation: PluginManifest = {
-  apiVersion: 1,
-  id: "mint.slides",
-  name: "Slide presentation",
-  permissions: ["document.read"],
-  presentation: "slides",
-};
-
-export const timingDiagrams: PluginManifest = {
-  apiVersion: 1,
-  id: "mint.timing-diagrams",
-  name: "Digital timing diagrams",
-  permissions: ["document.read"],
-  diagram: "timing",
-};
-
-export const propertyTable: PluginManifest = {
-  apiVersion: 1,
-  id: "mint.property-table",
-  name: "Property table",
-  permissions: ["folder.read"],
-  sidebar: "properties",
-};
-
-export const taskSummary: PluginManifest = {
-  apiVersion: 1,
-  id: "mint.task-summary",
-  name: "Task summary",
-  permissions: ["folder.read"],
-  sidebar: "tasks",
-};
-
-export const kanbanBoard: PluginManifest = {
-  apiVersion: 1,
-  id: "mint.kanban-board",
-  name: "Kanban board",
-  permissions: ["folder.read", "folder.status.write"],
-  sidebar: "kanban",
-};
-
-export const relationshipGraph: PluginManifest = {
-  apiVersion: 1,
-  id: "mint.relationship-graph",
-  name: "Relationship graph",
-  permissions: ["folder.read"],
-  sidebar: "graph",
-};
-
-export const tagBrowser: PluginManifest = {
-  apiVersion: 1,
-  id: "mint.tag-browser",
-  name: "Tag browser",
-  permissions: ["folder.read"],
-  sidebar: "tags",
-};
-
-export const writingTemplates: PluginManifest = {
-  apiVersion: 1,
-  id: "mint.writing-templates",
-  name: "Writing templates",
-  permissions: ["document.write"],
-  templates: [
-    { name: "Meeting notes", text: "## Meeting notes\n\n- " },
-    { name: "Checklist", text: "- [ ] " },
-  ],
-};
-
-export const writingStatistics: PluginManifest = {
-  apiVersion: 1,
-  id: "mint.writing-statistics",
-  name: "Writing statistics",
-  permissions: ["document.read"],
-  statistics: ["words", "characters", "readingMinutes"],
 };
 
 interface Installation {
@@ -152,16 +46,17 @@ interface Installation {
 const prefix = "mint.plugin.v1.";
 const metrics = new Set(["words", "characters", "readingMinutes"]);
 
+/** Capabilities that name one thing MINT does, with the permissions it takes. */
+const fixedCapabilities: Record<string, { value: string; needs: Permission[] }> = {
+  citation: { value: "zotero", needs: ["zotero.read", "document.write"] },
+  importer: { value: "notion", needs: ["archive.import"] },
+  presentation: { value: "slides", needs: ["document.read"] },
+  diagram: { value: "timing", needs: ["document.read"] },
+};
+
 function isTemplate(value: unknown): value is NonNullable<PluginManifest["templates"]>[number] {
-  if (!value || typeof value !== "object") return false;
-  return (
-    "name" in value &&
-    typeof value.name === "string" &&
-    value.name.trim().length > 0 &&
-    "text" in value &&
-    typeof value.text === "string" &&
-    value.text.length > 0
-  );
+  const { name, text } = (value ?? {}) as Record<string, unknown>;
+  return typeof name === "string" && !!name.trim() && typeof text === "string" && text !== "";
 }
 
 export function isManifest(value: unknown): value is PluginManifest {
@@ -183,35 +78,20 @@ export function isManifest(value: unknown): value is PluginManifest {
     if (typeof m.journalTemplate !== "string") return false;
     required.add("folder.journal.create");
   }
-  if ("citation" in m) {
-    if (m.citation !== "zotero") return false;
-    required.add("zotero.read");
-    required.add("document.write");
-  }
-  if ("importer" in m) {
-    if (m.importer !== "notion") return false;
-    required.add("archive.import");
+  for (const [field, { value, needs }] of Object.entries(fixedCapabilities)) {
+    if (!(field in m)) continue;
+    if (m[field] !== value) return false;
+    for (const permission of needs) required.add(permission);
   }
   if ("exportFormat" in m) {
     if (!isPluginFormat(m.exportFormat)) return false;
     required.add("document.read");
   }
-  if ("presentation" in m) {
-    if (m.presentation !== "slides") return false;
-    required.add("document.read");
-  }
-  if ("diagram" in m) {
-    if (m.diagram !== "timing") return false;
-    required.add("document.read");
-  }
   if ("sidebar" in m) {
-    if (m.sidebar === "kanban") required.add("folder.status.write");
-    else if (
-      typeof m.sidebar !== "string" ||
-      !["tags", "properties", "graph", "tasks"].includes(m.sidebar)
-    )
+    if (!["tags", "properties", "graph", "tasks", "kanban"].includes(m.sidebar as string))
       return false;
     required.add("folder.read");
+    if (m.sidebar === "kanban") required.add("folder.status.write");
   }
   if ("statistics" in m) {
     if (
@@ -287,7 +167,7 @@ export function addedPermissions(current: PluginManifest, next: PluginManifest) 
   return next.permissions.filter((p) => !current.permissions.includes(p));
 }
 
-export function update(manifest: PluginManifest, approved: Permission[] = []) {
+export function update(manifest: PluginManifest, approved: readonly Permission[] = []) {
   const item = installed(manifest.id);
   if (!item || !isManifest(manifest)) throw new Error("Invalid plugin update");
   const added = addedPermissions(item.manifest, manifest);
@@ -317,67 +197,43 @@ export function uninstall(id: string) {
   window.dispatchEvent(new Event("mint-plugin-change"));
 }
 
-export function readStatistics(id: string, readDocument: () => WordCount | null) {
+/** The manifest of a plugin that is switched on and has all these permissions right now. */
+function permitted(id: string, ...needed: Permission[]): PluginManifest | undefined {
   const item = installed(id);
-  if (!item?.enabled || !item.grants.includes("document.read") || !item.manifest.statistics)
-    return { status: "denied" } as const;
+  if (item?.enabled && needed.every((p) => item.grants.includes(p))) return item.manifest;
+}
+
+export function readStatistics(id: string, readDocument: () => WordCount | null) {
+  const statistics = permitted(id, "document.read")?.statistics;
+  if (!statistics) return { status: "denied" } as const;
   const counts = readDocument();
   if (!counts) return { status: "empty" } as const;
   return {
     status: "ok",
-    rows: item.manifest.statistics.map((metric) => ({ metric, value: counts[metric] })),
+    rows: statistics.map((metric) => ({ metric, value: counts[metric] })),
   } as const;
 }
 
 /** Resolve the live grant and installed template again when the writer runs its command. */
 export function insertTemplate(id: string, name: string, insert: (text: string) => boolean) {
-  const item = installed(id);
-  if (!item?.enabled || !item.grants.includes("document.write") || !item.manifest.templates)
-    return "denied";
-  const template = item.manifest.templates.find((t) => t.name === name);
+  const template = permitted(id, "document.write")?.templates?.find((t) => t.name === name);
   if (!template) return "denied";
   return insert(template.text) ? "ok" : "empty";
 }
 
-export function canReadFolder(id: string): boolean {
-  const item = installed(id);
-  return Boolean(
-    item?.enabled && item.grants.includes("folder.read") && "sidebar" in item.manifest,
-  );
-}
+export const canReadFolder = (id: string) => permitted(id, "folder.read")?.sidebar !== undefined;
 
-export function canMoveCard(id: string): boolean {
-  const item = installed(id);
-  return Boolean(
-    item?.enabled &&
-      item.manifest.sidebar === "kanban" &&
-      item.grants.includes("folder.read") &&
-      item.grants.includes("folder.status.write"),
-  );
-}
+export const canMoveCard = (id: string) =>
+  permitted(id, "folder.read", "folder.status.write")?.sidebar === "kanban";
 
-export function journalTemplate(id: string): string | undefined {
-  const item = installed(id);
-  if (item?.enabled && item.grants.includes("folder.journal.create"))
-    return item.manifest.journalTemplate;
-}
+export const journalTemplate = (id: string) =>
+  permitted(id, "folder.journal.create")?.journalTemplate;
 
-export function canCite(id: string) {
-  const item = installed(id);
-  return Boolean(
-    item?.enabled &&
-      item.manifest.citation === "zotero" &&
-      item.grants.includes("zotero.read") &&
-      item.grants.includes("document.write"),
-  );
-}
+export const canCite = (id: string) =>
+  permitted(id, "zotero.read", "document.write")?.citation === "zotero";
 
-export function canImportArchive(id: string): boolean {
-  const item = installed(id);
-  return Boolean(
-    item?.enabled && item.grants.includes("archive.import") && item.manifest.importer === "notion",
-  );
-}
+export const canImportArchive = (id: string) =>
+  permitted(id, "archive.import")?.importer === "notion";
 
 export function activeExportFormats(items = installations()) {
   const formats = new Map<string, ReturnType<typeof codecFor> & { definition: PluginFormat }>();

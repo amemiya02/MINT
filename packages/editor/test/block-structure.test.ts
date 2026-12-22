@@ -56,6 +56,30 @@ describe("headings", () => {
   });
 });
 
+describe("a document too long to parse at once", () => {
+  it("renders blocks the background parse reaches later, and lists them in the contents", async () => {
+    const chapter = (n: number) =>
+      `## Chapter ${n}\n\n${"Some *plain* prose. ".repeat(40)}\n\n| a | b |\n| - | - |\n| ${n} | x |\n`;
+    const body = Array.from({ length: 700 }, (_, i) => chapter(i + 1)).join("\n");
+    const text = `[TOC]\n\n${body}\n\n## The end\n\n| last | table |\n| - | - |\n| 1 | 2 |\n\nfin`;
+    const dialect = { ...defaultDialect, extended: { ...defaultDialect.extended, toc: true } };
+    const { editor, parent } = open(text, { dialect });
+    const headings = new Promise<void>((resolve) => {
+      editor.watchOutline((outline) => {
+        if (outline.headings.at(-1)?.text === "The end") resolve();
+      });
+    });
+    const contents = () => parent.querySelector(".cm-mint-toc")?.textContent ?? "";
+    editor.setSelection({ anchor: 7 });
+    await headings;
+    await expect.poll(contents, { timeout: 20_000 }).toContain("The end");
+    editor.setSelection({ anchor: text.length, head: text.length, scrollIntoView: true });
+    await expect
+      .poll(() => [...parent.querySelectorAll("table")].at(-1)?.textContent, { timeout: 20_000 })
+      .toContain("table");
+  }, 60_000);
+});
+
 /** Press a key in the editor the way a user would. */
 function press(parent: HTMLElement, key: string) {
   const content = parent.querySelector(".cm-content");
@@ -257,25 +281,47 @@ describe("outline", () => {
     expect(editor.getOutline()).toEqual([{ level: 2, text: "Two", from: 6 }]);
   });
 
-  it("notifies subscribers when the outline changes, and only then", () => {
+  it("reports the headings to a watcher when one of them changes, and only then", () => {
     const { editor } = open("# One\n\nbody\n");
-    const events: string[] = [];
-    editor.subscribe((event) => events.push(event.type));
-    const outlineEvents = () => events.filter((type) => type === "outline").length;
+    const seen: (readonly string[])[] = [];
+    const stop = editor.watchOutline(({ headings }) => seen.push(headings.map((h) => h.text)));
+    expect(seen).toEqual([["One"]]);
 
     editor.setSelection({ anchor: 11 });
     editor.execute("insertText", "x"); // body text: no outline change
-    expect(outlineEvents()).toBe(0);
+    expect(seen).toHaveLength(1);
 
     editor.setSelection({ anchor: 5 });
     editor.execute("insertText", "!"); // heading text
-    expect(outlineEvents()).toBe(1);
-    expect(editor.getOutline()).toEqual([{ level: 1, text: "One!", from: 0 }]);
+    expect(seen.at(-1)).toEqual(["One!"]);
 
     editor.setSelection({ anchor: 8 });
     editor.execute("insertText", "## "); // a new heading
-    expect(outlineEvents()).toBe(2);
-    expect(editor.getOutline().map((heading) => heading.text)).toEqual(["One!", "bodyx"]);
+    expect(seen.at(-1)).toEqual(["One!", "bodyx"]);
+    expect(seen).toHaveLength(3);
+
+    stop();
+    editor.execute("insertText", "y");
+    expect(seen).toHaveLength(3);
+  });
+
+  it("follows the section the cursor is in and goes to headings that edits have moved", () => {
+    const { editor } = open("intro\n\n# One\n\nbody\n\n## Two\n\nend\n");
+    const sections: number[] = [];
+    editor.watchOutline(({ current }) => sections.push(current));
+    expect(sections).toEqual([-1]);
+
+    editor.setSelection({ anchor: 0 });
+    editor.execute("insertText", "A longer "); // shifts both headings, reports nothing
+    expect(sections).toEqual([-1]);
+
+    editor.goToHeading(1);
+    expect(sections).toEqual([-1, 1]);
+    expect(editor.getText().slice(editor.getSelection().head)).toBe("## Two\n\nend\n");
+    editor.goToHeading(0);
+    expect(sections).toEqual([-1, 1, 0]);
+    editor.goToHeading(9); // no such heading
+    expect(sections).toEqual([-1, 1, 0]);
   });
 
   it("notifies subscribers when the editor scrolls, and reports the visible range", () => {

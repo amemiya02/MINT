@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -319,7 +319,9 @@ fn stage_folder(
         }
         let file = root.join(path);
         fs::create_dir_all(file.parent().ok_or_else(failed)?).map_err(|_| failed())?;
-        crate::document_edit::create(&file, text.as_bytes()).map_err(|_| failed())?;
+        fs::File::create_new(&file)
+            .and_then(|mut file| file.write_all(text.as_bytes()))
+            .map_err(|_| failed())?;
         baseline.insert(path.clone(), text.clone());
         files.push(format!("{DOCUMENTS}/{path}"));
     }

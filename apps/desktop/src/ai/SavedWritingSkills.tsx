@@ -1,48 +1,32 @@
-import { useEffect, useState } from "react";
-import { useT } from "../i18n/index.ts";
-import type { Platform } from "../platform/platform.ts";
-import { Icon } from "../ui/Icon.tsx";
+import { useState } from "react";
+import { type MessageKey, useT } from "../i18n/index.ts";
+import { usePlatform } from "../platform/context.ts";
+import { Button, ErrorNotice, TextArea, TextField } from "../ui/controls.tsx";
 import {
   exportWritingSkill,
   importWritingSkill,
+  library,
   readWritingSkills,
   type SavedWritingSkill,
   saveWritingSkill,
   validWritingSkillDraft,
   type WritingSkillDraft,
-  watchWritingSkills,
 } from "./saved-writing-skills.ts";
+import { useAction } from "./useAction.ts";
+import { useLoaded, watchChanges } from "./useLoaded.ts";
 import { WritingSkillDetails, WritingSkillRequirements } from "./WritingSkillPlan.tsx";
 import { writingSkillName } from "./writing-skills.ts";
 
-const labelled = "grid min-w-0 gap-1";
+const none: readonly SavedWritingSkill[] = [];
 
-export function useSavedWritingSkills(platform: Platform) {
-  const [skills, setSkills] = useState<Awaited<ReturnType<typeof readWritingSkills>>>([]);
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    let revision = 0;
-    const reload = () => {
-      const current = ++revision;
-      void readWritingSkills(platform).then(
-        (next) => {
-          if (current !== revision) return;
-          setSkills(next);
-          setFailed(false);
-        },
-        () => {
-          if (current === revision) setFailed(true);
-        },
-      );
-    };
-    reload();
-    const stop = watchWritingSkills(reload);
-    return () => {
-      revision++;
-      stop();
-    };
-  }, [platform]);
-  return { skills, failed };
+export function useSavedWritingSkills() {
+  const platform = usePlatform();
+  const { value, failed } = useLoaded(
+    () => readWritingSkills(platform),
+    [platform],
+    watchChanges(library, true),
+  );
+  return { skills: value ?? none, failed };
 }
 
 export function WritingSkillEditor({
@@ -62,103 +46,71 @@ export function WritingSkillEditor({
   return (
     <fieldset className="mint-fieldset space-y-2 text-[12.5px]" disabled={saving}>
       <legend>{t("writing.skill.saveAs")}</legend>
-      <label className={`${labelled} mint-label`}>
-        {t("writing.skill.name")}
-        <input
-          className="mint-field w-full font-normal"
-          maxLength={100}
-          value={draft.name}
-          onChange={(event) => onChange({ ...draft, name: event.target.value })}
-        />
-      </label>
-      <label className={labelled}>
-        <span className="mint-label">{t("writing.skill.steps")}</span>
-        <textarea
-          className="mint-field w-full"
-          rows={3}
-          maxLength={12_000}
-          value={draft.steps}
-          onChange={(event) => onChange({ ...draft, steps: event.target.value })}
-        />
-      </label>
-      <label className={`${labelled} mint-label`}>
-        {t("writing.skill.result")}
-        <textarea
-          className="mint-field w-full font-normal"
-          rows={2}
-          maxLength={4_000}
-          value={draft.result}
-          onChange={(event) => onChange({ ...draft, result: event.target.value })}
-        />
-      </label>
+      <TextField
+        label={t("writing.skill.name")}
+        maxLength={100}
+        value={draft.name}
+        onChange={(value) => onChange({ ...draft, name: value })}
+      />
+      <TextArea
+        label={t("writing.skill.steps")}
+        rows={3}
+        maxLength={12_000}
+        value={draft.steps}
+        onChange={(value) => onChange({ ...draft, steps: value })}
+      />
+      <TextArea
+        label={t("writing.skill.result")}
+        rows={2}
+        maxLength={4_000}
+        value={draft.result}
+        onChange={(value) => onChange({ ...draft, result: value })}
+      />
       <div className="space-y-0.5">
         <WritingSkillRequirements draft={draft} />
       </div>
       <div className="flex flex-wrap gap-2">
-        <button
-          type="button"
-          className="mint-btn mint-btn-primary"
+        <Button
+          className="mint-btn-primary"
           disabled={!validWritingSkillDraft(draft)}
           onClick={onSave}
         >
           {t("writing.skill.save")}
-        </button>
-        <button type="button" className="mint-btn" onClick={onCancel}>
-          {t("unsaved.cancel")}
-        </button>
+        </Button>
+        <Button onClick={onCancel}>{t("unsaved.cancel")}</Button>
       </div>
     </fieldset>
   );
 }
 
 export function WritingSkillChoices({
-  platform,
   skills,
   suggestions,
   onChoose,
   showImport,
 }: {
-  readonly platform: Platform;
   readonly skills: readonly SavedWritingSkill[];
   readonly suggestions: readonly string[];
   readonly onChoose: (id: string) => void;
   readonly showImport: boolean;
 }) {
   const t = useT();
+  const platform = usePlatform();
   const [imported, setImported] = useState<WritingSkillDraft>();
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<"importFailed" | "saveFailed">();
+  const { busy, problem, setProblem, run } = useAction<MessageKey>();
 
   async function pick() {
-    if (pending) return;
-    setPending(true);
-    setError(undefined);
-    try {
-      const file = await platform.pickFile(".json,application/json");
-      if (file) setImported(await importWritingSkill(file));
-    } catch {
-      setError("importFailed");
-    } finally {
-      setPending(false);
-    }
+    const file = await platform.pickFile(".json,application/json");
+    if (file) setImported(await importWritingSkill(file));
   }
 
-  async function save() {
-    if (!imported || pending) return;
-    setPending(true);
-    setError(undefined);
-    try {
-      await saveWritingSkill(platform, imported);
-      setImported(undefined);
-    } catch {
-      setError("saveFailed");
-    } finally {
-      setPending(false);
-    }
+  async function save(draft: WritingSkillDraft) {
+    await saveWritingSkill(platform, draft);
+    setImported(undefined);
   }
 
   return (
-    <fieldset aria-label={t("writing.skill.list")} className="min-w-0 space-y-2" disabled={pending}>
+    <fieldset aria-label={t("writing.skill.list")} className="min-w-0 space-y-2" disabled={busy}>
       <div className="flex flex-col gap-0.5">
         {suggestions.map((id) => (
           <button
@@ -175,14 +127,13 @@ export function WritingSkillChoices({
           </button>
         ))}
         {showImport && !imported && (
-          <button
-            type="button"
-            className="mint-btn mint-btn-ghost mint-btn-sm self-start"
-            onClick={() => void pick()}
+          <Button
+            icon="plus"
+            className="mint-btn-ghost mint-btn-sm self-start"
+            onClick={() => void run(pick, () => "writing.skill.importFailed")}
           >
-            <Icon name="plus" size={14} />
             {t("writing.skill.import")}
-          </button>
+          </Button>
         )}
       </div>
       {imported && (
@@ -190,71 +141,50 @@ export function WritingSkillChoices({
           <legend>{t("writing.skill.reviewImport")}</legend>
           <WritingSkillDetails draft={imported} />
           <div className="flex flex-wrap gap-2 pt-1">
-            <button type="button" className="mint-btn mint-btn-primary" onClick={() => void save()}>
+            <Button
+              className="mint-btn-primary"
+              onClick={() =>
+                void run(
+                  () => save(imported),
+                  () => "writing.skill.saveFailed",
+                )
+              }
+            >
               {t("writing.skill.save")}
-            </button>
-            <button
-              type="button"
-              className="mint-btn"
+            </Button>
+            <Button
               onClick={() => {
                 setImported(undefined);
-                setError(undefined);
+                setProblem(null);
               }}
             >
               {t("unsaved.cancel")}
-            </button>
+            </Button>
           </div>
         </fieldset>
       )}
-      {error && (
-        <p role="alert" className="mint-notice mint-notice-error">
-          {t(`writing.skill.${error}`)}
-        </p>
-      )}
+      <ErrorNotice message={problem} />
     </fieldset>
   );
 }
 
-export function ExportWritingSkillButton({
-  platform,
-  skill,
-}: {
-  readonly platform: Platform;
-  readonly skill: SavedWritingSkill;
-}) {
+export function ExportWritingSkillButton({ skill }: { readonly skill: SavedWritingSkill }) {
   const t = useT();
-  const [pending, setPending] = useState(false);
-  const [failed, setFailed] = useState(false);
-
-  async function save() {
-    if (pending) return;
-    setPending(true);
-    setFailed(false);
-    try {
-      await exportWritingSkill(platform, skill, t("writing.skill.export"), t("writing.skill.file"));
-    } catch {
-      setFailed(true);
-    } finally {
-      setPending(false);
-    }
-  }
-
+  const platform = usePlatform();
+  const { busy, problem, run } = useAction();
+  const save = () =>
+    exportWritingSkill(platform, skill, t("writing.skill.export"), t("writing.skill.file"));
   return (
     <>
-      <button
-        type="button"
-        className="mint-btn mint-btn-sm"
-        disabled={pending}
-        onClick={() => void save()}
+      <Button
+        icon="download"
+        className="mint-btn-sm"
+        disabled={busy}
+        onClick={() => void run(save, () => true)}
       >
-        <Icon name="download" size={14} />
         {t("writing.skill.export")}
-      </button>
-      {failed && (
-        <p role="alert" className="mint-notice mint-notice-error">
-          {t("writing.skill.exportFailed")}
-        </p>
-      )}
+      </Button>
+      <ErrorNotice message={problem && "writing.skill.exportFailed"} />
     </>
   );
 }

@@ -2,33 +2,21 @@ import type { WordCount } from "@mint/editor";
 import { useEffect, useId, useState } from "react";
 import { type MessageKey, type Translate, useT } from "../i18n/index.ts";
 import type { Platform } from "../platform/platform.ts";
+import { Button, ErrorNotice } from "../ui/controls.tsx";
 import { Icon, type IconName } from "../ui/Icon.tsx";
 import { useModalDialog } from "../window/useModalDialog.ts";
 import {
   addedPermissions,
   change,
   dailyJournal,
-  epubExport,
   install,
   installations,
   isManifest,
-  kanbanBoard,
-  latexExport,
-  notionImporter,
   type Permission,
   type PluginManifest,
-  propertyTable,
   readStatistics,
-  relationshipGraph,
-  slidePresentation,
-  tagBrowser,
-  taskSummary,
-  timingDiagrams,
   uninstall,
   update,
-  writingStatistics,
-  writingTemplates,
-  zotero,
 } from "./host.ts";
 
 export function useInstallations() {
@@ -46,26 +34,110 @@ export function useInstallations() {
   return items;
 }
 
+const bundled = (
+  id: string,
+  name: string,
+  permissions: Permission[],
+  capability: Partial<PluginManifest>,
+): PluginManifest => ({ apiVersion: 1, id: `mint.${id}`, name, permissions, ...capability });
+
 /** The bundled plugins, in the order the catalogue lists them, with what each is for. */
 const catalogue: readonly {
   readonly manifest: PluginManifest;
+  /** Absent if the manifest's own name serves every language. */
+  readonly name?: MessageKey;
   readonly icon: IconName;
   readonly about: MessageKey;
 }[] = [
-  { manifest: writingStatistics, icon: "chart", about: "plugin.about.statistics" },
-  { manifest: writingTemplates, icon: "template", about: "plugin.about.templates" },
-  { manifest: dailyJournal, icon: "calendar", about: "plugin.about.journal" },
-  { manifest: tagBrowser, icon: "tag", about: "plugin.about.tags" },
-  { manifest: taskSummary, icon: "tasks", about: "plugin.about.tasks" },
-  { manifest: relationshipGraph, icon: "graph", about: "plugin.about.graph" },
-  { manifest: kanbanBoard, icon: "columns", about: "plugin.about.kanban" },
-  { manifest: propertyTable, icon: "table", about: "plugin.about.properties" },
-  { manifest: timingDiagrams, icon: "wave", about: "plugin.about.timing" },
-  { manifest: notionImporter, icon: "download", about: "plugin.about.notion" },
-  { manifest: epubExport, icon: "book", about: "plugin.about.epub" },
-  { manifest: slidePresentation, icon: "slides", about: "plugin.about.slides" },
-  { manifest: zotero, icon: "book", about: "plugin.about.zotero" },
-  { manifest: latexExport, icon: "file", about: "plugin.about.latex" },
+  {
+    manifest: bundled("writing-templates", "Writing templates", ["document.write"], {
+      templates: [
+        { name: "Meeting notes", text: "## Meeting notes\n\n- " },
+        { name: "Checklist", text: "- [ ] " },
+      ],
+    }),
+    name: "plugin.templates",
+    icon: "template",
+    about: "plugin.about.templates",
+  },
+  { manifest: dailyJournal, name: "journal.name", icon: "calendar", about: "plugin.about.journal" },
+  {
+    manifest: bundled("tag-browser", "Tag browser", ["folder.read"], { sidebar: "tags" }),
+    name: "plugin.tags",
+    icon: "tag",
+    about: "plugin.about.tags",
+  },
+  {
+    manifest: bundled("task-summary", "Task summary", ["folder.read"], { sidebar: "tasks" }),
+    name: "tasks.name",
+    icon: "tasks",
+    about: "plugin.about.tasks",
+  },
+  {
+    manifest: bundled("relationship-graph", "Relationship graph", ["folder.read"], {
+      sidebar: "graph",
+    }),
+    name: "graph.name",
+    icon: "graph",
+    about: "plugin.about.graph",
+  },
+  {
+    manifest: bundled("kanban-board", "Kanban board", ["folder.read", "folder.status.write"], {
+      sidebar: "kanban",
+    }),
+    name: "kanban.name",
+    icon: "columns",
+    about: "plugin.about.kanban",
+  },
+  {
+    manifest: bundled("property-table", "Property table", ["folder.read"], {
+      sidebar: "properties",
+    }),
+    name: "plugin.properties",
+    icon: "table",
+    about: "plugin.about.properties",
+  },
+  {
+    manifest: bundled("timing-diagrams", "Digital timing diagrams", ["document.read"], {
+      diagram: "timing",
+    }),
+    name: "plugin.timing",
+    icon: "wave",
+    about: "plugin.about.timing",
+  },
+  {
+    manifest: bundled("notion-import", "Notion import", ["archive.import"], { importer: "notion" }),
+    name: "notion.name",
+    icon: "download",
+    about: "plugin.about.notion",
+  },
+  {
+    manifest: bundled("epub-export", "EPUB export", ["document.read"], { exportFormat: "epub" }),
+    name: "plugin.epub",
+    icon: "book",
+    about: "plugin.about.epub",
+  },
+  {
+    manifest: bundled("slides", "Slide presentation", ["document.read"], {
+      presentation: "slides",
+    }),
+    name: "slides.name",
+    icon: "slides",
+    about: "plugin.about.slides",
+  },
+  {
+    manifest: bundled("zotero", "Zotero", ["zotero.read", "document.write"], {
+      citation: "zotero",
+    }),
+    icon: "book",
+    about: "plugin.about.zotero",
+  },
+  {
+    manifest: bundled("latex-export", "LaTeX export", ["document.read"], { exportFormat: "latex" }),
+    name: "plugin.latex",
+    icon: "file",
+    about: "plugin.about.latex",
+  },
 ];
 const known = (id: string) => catalogue.find((entry) => entry.manifest.id === id);
 
@@ -82,25 +154,15 @@ function PluginTile({ id, quiet = false }: { id: string; quiet?: boolean }) {
           : "bg-(--mint-accent-soft) text-(--mint-accent)"
       }`}
     >
-      <Icon name={known(id)?.icon ?? "puzzle"} />
+      <Icon name={pluginIcon(id)} />
     </span>
   );
 }
 
-export function pluginName(m: PluginManifest, t: Translate) {
-  if (m.id === dailyJournal.id) return t("journal.name");
-  if (m.id === notionImporter.id) return t("notion.name");
-  if (m.id === slidePresentation.id) return t("slides.name");
-  if (m.id === latexExport.id) return t("plugin.latex");
-  if (m.id === epubExport.id) return t("plugin.epub");
-  if (m.id === timingDiagrams.id) return t("plugin.timing");
-  if (m.id === writingTemplates.id) return t("plugin.templates");
-  if (m.id === propertyTable.id) return t("plugin.properties");
-  if (m.id === kanbanBoard.id) return t("kanban.name");
-  if (m.id === relationshipGraph.id) return t("graph.name");
-  if (m.id === taskSummary.id) return t("tasks.name");
-  if (m.id === tagBrowser.id) return t("plugin.tags");
-  return m.id === writingStatistics.id ? t("plugin.statistics") : m.name;
+/** A bundled plugin's name in the UI language; other packages bring their own. */
+export function pluginName(manifest: PluginManifest, t: Translate) {
+  const name = known(manifest.id)?.name;
+  return name ? t(name) : manifest.name;
 }
 
 function permission(action: Permission, t: Translate) {
@@ -115,20 +177,19 @@ function permission(action: Permission, t: Translate) {
 export function PluginSettings({ platform }: { platform: Platform }) {
   const t = useT();
   const installed = useInstallations();
-  const [pending, setPending] = useState<PluginManifest | null>(null);
-  const [review, setReview] = useState<{ manifest: PluginManifest; added: Permission[] } | null>(
-    null,
-  );
-  const [invalidFile, setInvalidFile] = useState(false);
-  const [failed, setFailed] = useState(false);
+  /** A plugin to install, or an update that wants more than the plugin has, awaiting a decision. */
+  const [review, setReview] = useState<{
+    readonly manifest: PluginManifest;
+    readonly asked: readonly Permission[];
+    readonly update: boolean;
+  } | null>(null);
+  const [problem, setProblem] = useState<"plugin.invalid" | "plugin.failed" | null>(null);
   function apply(action: () => void) {
-    // Any later plugin action supersedes the notice about an earlier rejected file.
-    setInvalidFile(false);
     try {
       action();
-      setFailed(false);
+      setProblem(null);
     } catch {
-      setFailed(true);
+      setProblem("plugin.failed");
     }
   }
   const available = catalogue
@@ -136,16 +197,31 @@ export function PluginSettings({ platform }: { platform: Platform }) {
     .filter((m) => !installed.some((i) => i.manifest.id === m.id));
   const headingId = useId();
 
-  /** What a plugin being installed asks for, with the decision right under it. */
-  const pendingReview = pending && (
+  function decide(
+    { manifest, asked, update: updating }: NonNullable<typeof review>,
+    grant: boolean,
+  ) {
+    apply(() => {
+      if (!updating) install(manifest, grant);
+      else if (grant) update(manifest, asked);
+      setReview(null);
+    });
+  }
+  const reviewTitle =
+    review &&
+    (review.update
+      ? t("plugin.update", { name: pluginName(review.manifest, t) })
+      : pluginName(review.manifest, t));
+  /** What the plugin asks for, with the decision right under it. */
+  const reviewed = review && (
     <fieldset className="my-2 rounded-(--mint-radius-m) bg-(--mint-accent-soft) px-3 py-2.5">
-      <legend className="sr-only">{pluginName(pending, t)}</legend>
+      <legend className="sr-only">{reviewTitle}</legend>
       <p className="mint-label flex items-center gap-1.5">
         <Icon name="shield" size={14} />
         {t("plugin.permissionsAsked")}
       </p>
       <ul className="mt-1 mb-2.5 flex flex-col gap-0.5 ps-5 text-[13px]">
-        {pending.permissions.map((p) => (
+        {review.asked.map((p) => (
           <li key={p} className="list-disc">
             {permission(p, t)}
           </li>
@@ -153,19 +229,21 @@ export function PluginSettings({ platform }: { platform: Platform }) {
       </ul>
       <div className="flex gap-2">
         {([true, false] as const).map((grant) => (
-          <button
-            type="button"
-            className={`mint-btn mint-btn-sm ${grant ? "mint-btn-primary" : "bg-(--mint-bg)"}`}
+          <Button
+            className={`mint-btn-sm ${grant ? "mint-btn-primary" : "bg-(--mint-bg)"}`}
             key={String(grant)}
-            onClick={() =>
-              apply(() => {
-                install(pending, grant);
-                setPending(null);
-              })
-            }
+            onClick={() => decide(review, grant)}
           >
-            {t(grant ? "plugin.allow" : "plugin.deny")}
-          </button>
+            {t(
+              review.update
+                ? grant
+                  ? "plugin.allowUpdate"
+                  : "plugin.keep"
+                : grant
+                  ? "plugin.allow"
+                  : "plugin.deny",
+            )}
+          </Button>
         ))}
       </div>
     </fieldset>
@@ -177,91 +255,41 @@ export function PluginSettings({ platform }: { platform: Platform }) {
         <h3 id={headingId} className="mint-section-title">
           {t("plugin.title")}
         </h3>
-        <button
-          type="button"
-          className="mint-btn"
+        <Button
           onClick={async () => {
             try {
               const file = await platform.pickFile(".json,application/json");
               if (!file) return;
-              setPending(null);
               setReview(null);
               const manifest: unknown = file.size <= 65536 && JSON.parse(await file.text());
-              if (!isManifest(manifest) || manifest.id.startsWith("mint.")) {
-                setInvalidFile(true);
-                return;
-              }
+              if (!isManifest(manifest) || manifest.id.startsWith("mint."))
+                throw new Error("Unsupported package");
+              setProblem(null);
               const current = installations().find((i) => i.manifest.id === manifest.id);
-              if (current) {
-                const added = addedPermissions(current.manifest, manifest);
-                if (added.length) setReview({ manifest, added });
-                else apply(() => update(manifest));
-              } else setPending(manifest);
-              setInvalidFile(false);
+              const added = current ? addedPermissions(current.manifest, manifest) : [];
+              if (!current) setReview({ manifest, asked: manifest.permissions, update: false });
+              else if (added.length) setReview({ manifest, asked: added, update: true });
+              else apply(() => update(manifest));
             } catch {
-              setInvalidFile(true);
+              setProblem("plugin.invalid");
             }
           }}
         >
           <Icon name="plus" size={14} />
           {t("plugin.file")}
-        </button>
+        </Button>
       </div>
-      {invalidFile && (
-        <p role="alert" className="mint-notice mint-notice-error">
-          {t("plugin.invalid")}
-        </p>
-      )}
-      {failed && (
-        <p role="alert" className="mint-notice mint-notice-error">
-          {t("plugin.failed")}
-        </p>
-      )}
-      {pending && !available.includes(pending) && (
+      {problem && <ErrorNotice message={problem} />}
+      {review && !available.includes(review.manifest) && (
         <div className="mint-group">
           <div className="py-1">
             <div className="flex min-h-13 items-center gap-3">
-              <PluginTile id={pending.id} />
-              <span className="text-[13px] font-medium">{pluginName(pending, t)}</span>
+              <PluginTile id={review.manifest.id} />
+              <span className="text-[13px] font-medium">{reviewTitle}</span>
             </div>
-            {pendingReview}
+            {reviewed}
           </div>
         </div>
-      )}
-      {review && (
-        <fieldset className="rounded-(--mint-radius-m) bg-(--mint-accent-soft) px-3 py-2.5">
-          <legend className="float-left mb-1 w-full text-[13px] font-medium">
-            {t("plugin.update", { name: pluginName(review.manifest, t) })}
-          </legend>
-          <ul className="clear-both mb-2.5 flex flex-col gap-0.5 ps-5 text-[13px]">
-            {review.added.map((p) => (
-              <li key={p} className="list-disc">
-                {permission(p, t)}
-              </li>
-            ))}
-          </ul>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              className={`mint-btn mint-btn-sm mint-btn-primary`}
-              onClick={() =>
-                apply(() => {
-                  update(review.manifest, review.added);
-                  setReview(null);
-                })
-              }
-            >
-              {t("plugin.allowUpdate")}
-            </button>
-            <button
-              type="button"
-              className={`mint-btn mint-btn-sm bg-(--mint-bg)`}
-              onClick={() => setReview(null)}
-            >
-              {t("plugin.keep")}
-            </button>
-          </div>
-        </fieldset>
       )}
       {installed.length > 0 && (
         <div className="flex flex-col gap-2">
@@ -286,20 +314,18 @@ export function PluginSettings({ platform }: { platform: Platform }) {
                       </div>
                       {about && <p className="mint-hint truncate">{t(about)}</p>}
                     </div>
-                    <button
-                      type="button"
-                      className="mint-btn mint-btn-sm"
+                    <Button
+                      className="mint-btn-sm"
                       onClick={() => apply(() => change(i.manifest.id, { enabled: !i.enabled }))}
                     >
                       {t(i.enabled ? "plugin.disable" : "plugin.enable")}
-                    </button>
-                    <button
-                      type="button"
-                      className={`mint-btn mint-btn-sm mint-btn-ghost mint-btn-danger`}
+                    </Button>
+                    <Button
+                      className={`mint-btn-sm mint-btn-ghost mint-btn-danger`}
                       onClick={() => apply(() => uninstall(i.manifest.id))}
                     >
                       {t("plugin.uninstall")}
-                    </button>
+                    </Button>
                   </div>
                   <ul className="flex flex-col gap-1 ps-11">
                     {i.manifest.permissions.map((p) => {
@@ -366,21 +392,17 @@ export function PluginSettings({ platform }: { platform: Platform }) {
                     </span>
                     <p className="mint-hint truncate">{t(known(m.id)?.about ?? "plugin.title")}</p>
                   </div>
-                  <button
-                    type="button"
-                    className="mint-btn mint-btn-sm"
+                  <Button
+                    className="mint-btn-sm"
                     aria-label={
-                      m.id === writingTemplates.id ? t("plugin.installTemplates") : undefined
+                      m.id === "mint.writing-templates" ? t("plugin.installTemplates") : undefined
                     }
-                    onClick={() => {
-                      setReview(null);
-                      setPending(m);
-                    }}
+                    onClick={() => setReview({ manifest: m, asked: m.permissions, update: false })}
                   >
                     {t("plugin.install")}
-                  </button>
+                  </Button>
                 </fieldset>
-                {pending === m && pendingReview}
+                {review?.manifest === m && reviewed}
               </div>
             ))}
           </div>
@@ -420,7 +442,7 @@ function PluginEntry({ manifest, readDocument }: DocumentViewProps) {
         title={pluginName(manifest, t)}
         onClick={() => setOpened(true)}
       >
-        <Icon name={known(manifest.id)?.icon ?? "puzzle"} size={14} />
+        <Icon name={pluginIcon(manifest.id)} size={14} />
         <span className="sr-only">{pluginName(manifest, t)}</span>
       </button>
       {opened && (
@@ -458,9 +480,9 @@ function PluginView({
           <p key={row.metric}>{t(`plugin.${row.metric}`, { count: String(row.value) })}</p>
         ))
       )}
-      <button type="button" className="mint-btn mt-4" onClick={close}>
+      <Button className="mt-4" onClick={close}>
         {t("settings.close")}
-      </button>
+      </Button>
     </dialog>
   );
 }

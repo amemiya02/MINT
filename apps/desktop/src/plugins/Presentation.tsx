@@ -4,6 +4,7 @@ import { useState } from "react";
 import { documentImageUrl } from "../assets/image-host.ts";
 import { useT } from "../i18n/index.ts";
 import type { Platform } from "../platform/platform.ts";
+import { Button } from "../ui/controls.tsx";
 import { Icon } from "../ui/Icon.tsx";
 import { useModalDialog } from "../window/useModalDialog.ts";
 import { canPresentSlides } from "./host.ts";
@@ -134,10 +135,10 @@ function Presentation({ pages, onClose }: { pages: DocumentFragment[]; onClose: 
           {t("slides.next")}
           <Icon name="chevronRight" size={14} />
         </button>
-        <button type="button" className="mint-btn mint-btn-ghost ms-3" onClick={close}>
+        <Button className="mint-btn-ghost ms-3" onClick={close}>
           <Icon name="close" size={14} />
           {t("slides.exit")}
-        </button>
+        </Button>
       </footer>
     </dialog>
   );

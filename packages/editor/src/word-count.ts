@@ -1,6 +1,5 @@
-import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
-import type { EditorState, Text } from "@codemirror/state";
-import type { Tree } from "@lezer/common";
+import type { Text } from "@codemirror/state";
+import { IterMode, Tree } from "@lezer/common";
 
 /** How long the document is, as returned by {@link MintEditor.getWordCount}. */
 export interface WordCount {
@@ -109,44 +108,78 @@ function countSlice(slice: string, out: Counts): void {
   }
 }
 
-// Cache by immutable (Tree, Text) pair so repeated getWordCount() calls with no
-// edit (e.g. tab switches or unchanged re-renders) return in O(1).
-const treeCache = new WeakMap<Tree, WeakMap<Text, WordCount>>();
+/** Blocks counted child by child, so an edit in a long list recounts one item. */
+const containers = new Set(["Document", "Blockquote", "BulletList", "OrderedList", "ListItem"]);
 
-export function countWords(state: EditorState): WordCount {
-  const tree = ensureSyntaxTree(state, state.doc.length, 1000) ?? syntaxTree(state);
-  const byDoc = treeCache.get(tree);
-  const cached = byDoc?.get(state.doc);
-  if (cached) return cached;
+/**
+ * What each block counts to, by its syntax node. An incremental parse reuses the
+ * nodes of unchanged blocks, so a recount only reads the blocks an edit touched.
+ */
+const blockCounts = new WeakMap<Tree, Counts>();
 
+/**
+ * Count the parsed document. Returns `null` when `deadline` (in `performance.now()`
+ * time) passes first; blocks counted so far are remembered, so calling again continues.
+ */
+export function countTree(tree: Tree, doc: Text, deadline = Number.POSITIVE_INFINITY) {
+  const total = countBlock(tree, 0, doc, deadline);
+  return total && toWordCount(total);
+}
+
+function countBlock(node: Tree, from: number, doc: Text, deadline: number): Counts | null {
+  const known = blockCounts.get(node);
+  if (known) return known;
   const counts: Counts = { ideographs: 0, others: 0, characters: 0 };
+  // Only blank space and hidden markers lie between the blocks of a container.
+  const container =
+    (node.type.isAnonymous || containers.has(node.type.name)) &&
+    node.children.every((child) => child instanceof Tree);
+  if (container) {
+    for (let i = 0; i < node.children.length; i++) {
+      const start = from + (node.positions[i] as number);
+      const inner = countBlock(node.children[i] as Tree, start, doc, deadline);
+      if (!inner) return null;
+      counts.ideographs += inner.ideographs;
+      counts.others += inner.others;
+      counts.characters += inner.characters;
+    }
+  } else {
+    if (performance.now() > deadline) return null;
+    countVisible(node, doc.sliceString(from, from + node.length), counts);
+  }
+  blockCounts.set(node, counts);
+  return counts;
+}
+
+/** Count the text of `source` that its syntax `node` does not hide. */
+function countVisible(node: Tree, source: string, counts: Counts): void {
   let pos = 0;
-  tree.iterate({
-    enter(node) {
-      const name = node.name;
+  node.iterate({
+    // Code is counted as written, whether or not its language has a grammar.
+    mode: IterMode.IgnoreMounts,
+    enter(ref) {
+      const { name } = ref;
       const hidden =
         hiddenNodes.has(name) ||
         name.endsWith("Mark") ||
-        (name === "URL" && urlHiders.has(node.node.parent?.name ?? ""));
+        (name === "URL" && urlHiders.has(ref.node.parent?.name ?? ""));
       if (!hidden) return true;
-      if (node.from > pos) countSlice(state.sliceDoc(pos, node.from), counts);
-      pos = Math.max(pos, node.to);
+      if (ref.from > pos) countSlice(source.slice(pos, ref.from), counts);
+      pos = Math.max(pos, ref.to);
       return false;
     },
   });
-  if (pos < state.doc.length) countSlice(state.sliceDoc(pos), counts);
+  if (pos < source.length) countSlice(source.slice(pos), counts);
+}
 
-  const minutes = counts.ideographs / charactersPerMinute + counts.others / wordsPerMinute;
-  const result: WordCount = {
-    words: counts.ideographs + counts.others,
-    characters: counts.characters,
-    readingMinutes: Math.ceil(minutes),
+function toWordCount({ ideographs, others, characters }: Counts): WordCount {
+  return {
+    words: ideographs + others,
+    characters,
+    readingMinutes: Math.ceil(ideographs / charactersPerMinute + others / wordsPerMinute),
   };
-  let nextByDoc = byDoc;
-  if (!nextByDoc) {
-    nextByDoc = new WeakMap<Text, WordCount>();
-    treeCache.set(tree, nextByDoc);
-  }
-  nextByDoc.set(state.doc, result);
-  return result;
+}
+
+export function sameCount(a: WordCount, b: WordCount | null): boolean {
+  return a.words === b?.words && a.characters === b.characters;
 }

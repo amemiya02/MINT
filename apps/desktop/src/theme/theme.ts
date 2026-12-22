@@ -1,3 +1,4 @@
+import { reasonOf } from "../errors.ts";
 import type { Platform } from "../platform/platform.ts";
 import type { Settings } from "../settings/schema.ts";
 import type { SettingsStore } from "../settings/settings.ts";
@@ -99,7 +100,7 @@ export async function createThemeStore(
         try {
           css = await platform.readTextFile(file.path);
         } catch (e) {
-          issue = { kind: "unreadable", name, reason: e instanceof Error ? e.message : String(e) };
+          issue = { kind: "unreadable", name, reason: reasonOf(e) };
         }
       }
     }

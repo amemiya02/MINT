@@ -1,5 +1,6 @@
 import { isHiddenName, isWithin, parentPath, rebasePath } from "../paths.ts";
 import type { DirectoryEntry, Platform } from "../platform/platform.ts";
+import { FolderIndex } from "./folder-index.ts";
 
 /** One visible row of the file tree, in display order. */
 export interface TreeRow {
@@ -48,8 +49,19 @@ function affectedDirectories(
   return dirs;
 }
 
+function sameRow(a: TreeRow, b: TreeRow | undefined): boolean {
+  return (
+    a.entry.path === b?.entry.path &&
+    a.entry.kind === b.entry.kind &&
+    a.level === b.level &&
+    a.expanded === b.expanded
+  );
+}
+
 /** The listings and mutations of one open Folder. Subscribe to its visible rows. */
 export class FolderTree {
+  /** The documents of the folder, kept up to date from the same reports of changes. */
+  readonly index: FolderIndex;
   private readonly children = new Map<string, DirectoryEntry[]>();
   private expanded = new Set<string>();
   // Include in-flight listings in invalidation. A superseded read cannot publish stale rows.
@@ -64,9 +76,14 @@ export class FolderTree {
   private constructor(
     private readonly platform: Platform,
     readonly root: string,
-  ) {}
+  ) {
+    this.index = new FolderIndex(platform, root);
+  }
 
-  static async open(platform: Platform, root: string, onWatchError: (error: unknown) => void) {
+  /** `root` becomes the path as stored on disk, so the tree and the tabs agree about its documents. */
+  static async open(platform: Platform, path: string, onWatchError: (error: unknown) => void) {
+    // A path that cannot be resolved cannot be listed either, and listing it reports why.
+    const root = await platform.resolveDocumentPath(path).catch(() => path);
     const tree = new FolderTree(platform, root);
     // Start watching alongside the first listing. Native watch setup can take time on a large Folder.
     void platform
@@ -75,8 +92,11 @@ export class FolderTree {
         (stop) => {
           if (tree.disposed) stop();
           else tree.unwatch = stop;
+          // Whatever was read before the watch began may have changed unnoticed.
+          tree.index.changed([root]);
         },
         (error: unknown) => {
+          tree.index.unwatched();
           if (!tree.disposed) onWatchError(error);
         },
       );
@@ -91,6 +111,7 @@ export class FolderTree {
 
   dispose() {
     this.disposed = true;
+    this.index.unwatched();
     clearTimeout(this.timer);
     this.unwatch?.();
     this.listed.clear();
@@ -113,6 +134,9 @@ export class FolderTree {
       }
     };
     walk(this.root, 1);
+    // Saving a document changes its directory but no row, and must not render every row again.
+    if (rows.length === this.rows.length && rows.every((row, i) => sameRow(row, this.rows[i])))
+      return;
     this.rows = rows;
     for (const listener of this.listeners) listener();
   }
@@ -137,6 +161,7 @@ export class FolderTree {
 
   private changedOnDisk(paths: readonly string[]) {
     if (this.disposed) return;
+    this.index.changed(paths);
     for (const path of paths) this.changed.add(path);
     this.timer ??= setTimeout(() => void this.reconcile([]), changeDelay);
   }
@@ -144,6 +169,8 @@ export class FolderTree {
   private async reconcile(paths: readonly string[]) {
     clearTimeout(this.timer);
     this.timer = undefined;
+    // MINT's own changes count at once; the watcher reports them again later.
+    if (paths.length > 0) this.index.changed(paths);
     for (const path of paths) this.changed.add(path);
     const dirs = affectedDirectories(new Set(this.listed.keys()), this.root, this.changed);
     this.changed.clear();
@@ -179,6 +206,11 @@ export class FolderTree {
 
   async rename(from: string, to: string) {
     await this.platform.rename(from, to);
+    this.moved(from, to);
+  }
+
+  /** An entry was renamed or moved: directories under it stay expanded under their new path. */
+  moved(from: string, to: string) {
     this.expanded = new Set([...this.expanded].map((path) => rebasePath(path, from, to)));
     for (const [dir, request] of [...this.listed]) {
       if (!isWithin(dir, from)) continue;

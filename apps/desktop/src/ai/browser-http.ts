@@ -1,6 +1,6 @@
 /** Shared hardened browser `fetch` and bounded stream readers for AI & MCP transports. */
 
-export interface SecureFetchOptions {
+interface SecureFetchOptions {
   readonly method: "POST" | "DELETE";
   readonly headers: Readonly<Record<string, string>>;
   readonly body?: string;

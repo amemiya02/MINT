@@ -17,7 +17,6 @@
       "allow": [{ "url": "zotero://select/library/items/*" }]
     },
     "opener:allow-default-urls",
-    "updater:default",
-    "process:allow-restart"
+    "updater:allow-check"
   ]
 }

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { reasonOf } from "../errors.ts";
 import { type Translate, useT } from "../i18n/index.ts";
 import type { Platform } from "../platform/platform.ts";
+import { Button, ErrorNotice } from "../ui/controls.tsx";
 import { Icon } from "../ui/Icon.tsx";
 import { canImportArchive } from "./host.ts";
 import type { importNotion } from "./notion-import.ts";
@@ -41,12 +42,7 @@ export function NotionImport({ id, platform, busy, setBusy, onOpenFolder }: Prop
       setBusy(false);
     }
   }
-  if (!canImportArchive(id))
-    return (
-      <p role="alert" className="mint-notice mint-notice-error">
-        {t("notion.denied")}
-      </p>
-    );
+  if (!canImportArchive(id)) return <ErrorNotice message="notion.denied" />;
   if (result)
     return (
       <>
@@ -64,21 +60,19 @@ export function NotionImport({ id, platform, busy, setBusy, onOpenFolder }: Prop
             </ul>
           </section>
         )}
-        <button
-          type="button"
-          className="mint-btn mint-btn-primary self-end"
+        <Button
+          className="mint-btn-primary self-end"
           onClick={() => void onOpenFolder(result.destination)}
         >
           <Icon name="folder" size={14} />
           {t("notion.open")}
-        </button>
+        </Button>
       </>
     );
   return (
     <>
-      <button
-        type="button"
-        className="mint-btn self-start"
+      <Button
+        className="self-start"
         disabled={busy}
         onClick={async () => {
           try {
@@ -94,7 +88,7 @@ export function NotionImport({ id, platform, busy, setBusy, onOpenFolder }: Prop
       >
         <Icon name="file" size={14} />
         {t("notion.archive")}
-      </button>
+      </Button>
       {file && (
         <span className="mint-chip self-start">
           <span className="min-w-0 break-all">{file.name}</span>
@@ -109,15 +103,14 @@ export function NotionImport({ id, platform, busy, setBusy, onOpenFolder }: Prop
           onChange={(e) => setName(e.target.value)}
         />
       </label>
-      <button
-        type="button"
+      <Button
         disabled={busy || !file || !name.trim()}
-        className="mint-btn mint-btn-primary self-end"
+        className="mint-btn-primary self-end"
         onClick={() => void run()}
       >
         {busy && <span className="mint-spinner" />}
         {t(busy ? "notion.busy" : "notion.submit")}
-      </button>
+      </Button>
       {error && (
         <p role="alert" className="mint-notice mint-notice-error">
           {error}

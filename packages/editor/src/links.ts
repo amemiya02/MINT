@@ -2,9 +2,8 @@ import { syntaxTree } from "@codemirror/language";
 import { type EditorState, type Extension, Facet } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import type { SyntaxNode, Tree } from "@lezer/common";
-import { type MarkdownParser, parser } from "@lezer/markdown";
 import { defaultDialect } from "@mint/markdown";
-import { dialectParserExtensions, type EditorDialect } from "./dialect.ts";
+import { documentParser, type EditorDialect } from "./dialect.ts";
 import { findAncestor, safeDecode, unwrapDestination } from "./live-preview/helpers.ts";
 import { linkClass, urlOwners } from "./live-preview/inline-spans.ts";
 
@@ -114,25 +113,6 @@ function destinationOf(node: SyntaxNode, slice: Slice, lookup: () => Map<string,
   return lookup().get(normalizeLabel(name));
 }
 
-const parserCache = new Map<number, MarkdownParser>();
-export function cachedMarkdownParser(dialect: EditorDialect): MarkdownParser {
-  const key =
-    (dialect.gfm ? 1 : 0) |
-    (dialect.math ? 2 : 0) |
-    (dialect.frontMatter ? 4 : 0) |
-    (dialect.wikilinks ? 8 : 0) |
-    (dialect.extended.toc ? 16 : 0) |
-    (dialect.extended.highlight ? 32 : 0) |
-    (dialect.extended.superscript ? 64 : 0) |
-    (dialect.extended.subscript ? 128 : 0);
-  let cached = parserCache.get(key);
-  if (!cached) {
-    cached = parser.configure(dialectParserExtensions(dialect));
-    parserCache.set(key, cached);
-  }
-  return cached;
-}
-
 /** Offsets address the original source, including its BOM and line endings. A
  * reference-style occurrence's destination range belongs to its definition. */
 export interface DocumentReference {
@@ -193,7 +173,7 @@ export function documentReferences(
   const hasCr = source.includes("\r");
   const text =
     bom === 0 && !hasCr ? source : (bom ? source.slice(1) : source).replace(/\r\n|\r/g, "\n");
-  const tree = cachedMarkdownParser(dialect).parse(text);
+  const tree = documentParser(dialect).parse(text);
   const slice = (from: number, to: number) => text.slice(from, to);
   let urls: Map<string, SyntaxNode> | undefined;
   const getUrls = () => {

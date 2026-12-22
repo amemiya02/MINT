@@ -1,7 +1,7 @@
 import { commonmarkLanguage, markdown } from "@codemirror/lang-markdown";
 import { languages } from "@codemirror/language-data";
-import type { Extension } from "@codemirror/state";
-import { GFM, type MarkdownConfig } from "@lezer/markdown";
+import { type Extension, Facet } from "@codemirror/state";
+import { GFM, type MarkdownConfig, type MarkdownParser, parser } from "@lezer/markdown";
 import type { Dialect, ExtendedSyntax } from "@mint/markdown";
 import {
   highlightSyntax,
@@ -47,14 +47,39 @@ export function dialectParserExtensions(dialect: EditorDialect): MarkdownConfig[
   return extensions;
 }
 
+const parsers = new Map<string, MarkdownParser>();
+
+/**
+ * The parser that reads the Markdown of a whole document and nothing else: code
+ * blocks and HTML stay plain text, so no grammar is loaded or run for them.
+ */
+export function documentParser(dialect: EditorDialect): MarkdownParser {
+  const { extended, wikilinks = false, ...switches } = dialect;
+  const key = JSON.stringify([switches, extended, wikilinks]);
+  let configured = parsers.get(key);
+  if (!configured) {
+    configured = parser.configure(dialectParserExtensions(dialect));
+    parsers.set(key, configured);
+  }
+  return configured;
+}
+
+/** The {@link documentParser} for the dialect of an editor. */
+export const dialectParser = Facet.define<MarkdownParser, MarkdownParser>({
+  combine: (parsers) => parsers[0] ?? parser,
+});
+
 /** Markdown language support configured for exactly the syntax in `dialect`. */
 export function markdownSupport(dialect: EditorDialect): Extension {
-  return markdown({
-    base: commonmarkLanguage,
-    // Fenced code is highlighted by its language; grammars load on first use.
-    codeLanguages: languages,
-    // Enter/Backspace on list and quote markup: see markup-continuation.ts.
-    addKeymap: false,
-    extensions: dialectParserExtensions(dialect),
-  });
+  return [
+    dialectParser.of(documentParser(dialect)),
+    markdown({
+      base: commonmarkLanguage,
+      // Fenced code is highlighted by its language; grammars load on first use.
+      codeLanguages: languages,
+      // Enter/Backspace on list and quote markup: see markup-continuation.ts.
+      addKeymap: false,
+      extensions: dialectParserExtensions(dialect),
+    }),
+  ];
 }

@@ -6,6 +6,7 @@ import {
   redo,
   undo,
 } from "@codemirror/commands";
+// biome-ignore lint/style/noRestrictedImports: comparing an edit reads one block, for 50 ms at most.
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { selectNextOccurrence } from "@codemirror/search";
 import {
@@ -78,12 +79,13 @@ import { livePreview, previewRenderer } from "./live-preview/preview.ts";
 import { quotesAndRules } from "./live-preview/quotes-and-rules.ts";
 import { tableOfContents } from "./live-preview/toc.ts";
 import { markupContinuation } from "./markup-continuation.ts";
-import { type OutlineHeading, outline, sameOutline } from "./outline.ts";
+import type { OutlineHeading } from "./outline.ts";
 import { editorPreferences } from "./preferences.ts";
 import { type ProsePassage, prosePassageAtCursor } from "./prose-passage.ts";
 import { rangeHistory, rangeHistoryEffect } from "./range-history.ts";
 import { pasteText, richPaste } from "./rich-paste.ts";
 import type { SharedDocument } from "./shared-document.ts";
+import { type OutlineView, StructureWatch, visibleRange } from "./structure-watch.ts";
 import { type TableCommands, tableCommands } from "./table/commands.ts";
 import {
   focusedTableCell,
@@ -94,7 +96,7 @@ import {
 } from "./table/table-widget.ts";
 import { themeable } from "./theme.ts";
 import { centerCursor, typewriterMode } from "./typewriter-mode.ts";
-import { countWords, type WordCount } from "./word-count.ts";
+import type { WordCount } from "./word-count.ts";
 
 /**
  * Capabilities the editor core needs from whatever hosts it (desktop shell,
@@ -217,8 +219,6 @@ export type EditorEvent =
   /** An input method finished composing, even if its final text was already visible. */
   | { readonly type: "compositionEnd" }
   | { readonly type: "mode" }
-  /** The headings returned by {@link MintEditor.getOutline} changed. */
-  | { readonly type: "outline" }
   /** The editor scrolled; {@link MintEditor.getVisibleRange} may have changed. */
   | { readonly type: "scroll" };
 
@@ -288,8 +288,18 @@ export interface MintEditor {
   requestInlineCompletion(request: RequestInlineCompletion): void;
   /** The outline: every heading in document order, with its level, text and position. */
   getOutline(): readonly OutlineHeading[];
-  /** Words, characters and reading time of the document as rendered. Counts the whole text on every call. */
+  /**
+   * Follow the outline and the section the reader is in: called at once, then
+   * whenever a heading or the section changes. Headings far below the visible
+   * text of a long document arrive a moment later. Returns a function that stops it.
+   */
+  watchOutline(watcher: (outline: OutlineView) => void): () => void;
+  /** Move the cursor to a watched heading, by its index, and scroll it to the top of the editor. */
+  goToHeading(index: number): void;
+  /** Words, characters and reading time of the document as rendered. */
   getWordCount(): WordCount;
+  /** Follow the word count, refreshed when typing pauses. Returns a function that stops it. */
+  watchWordCount(watcher: (count: WordCount) => void): () => void;
   /**
    * Select a range; with `scrollIntoView`, also scroll it into view (e.g. when
    * jumping to a search result). `"start"` scrolls its line to the top of the
@@ -362,7 +372,6 @@ export function createEditor(options: EditorOptions): MintEditor {
   const syntax = new Compartment();
   const completion = new Compartment();
   let mode: EditorMode = options.mode ?? "livePreview";
-  let lastOutline: readonly OutlineHeading[] = [];
   let settings: EditorSettings = { ...defaultSettings, ...options.settings };
   const focus = new Compartment();
   const typewriter = new Compartment();
@@ -421,7 +430,10 @@ export function createEditor(options: EditorOptions): MintEditor {
         linkOpening(host.openLink, host.previewLink),
         EditorView.lineWrapping,
         EditorView.domEventObservers({
-          scroll: () => emit({ type: "scroll" }),
+          scroll: () => {
+            structure.scrolled();
+            emit({ type: "scroll" });
+          },
           compositionend: () => emit({ type: "compositionEnd" }),
         }),
         EditorView.updateListener.of((update) => {
@@ -459,20 +471,14 @@ export function createEditor(options: EditorOptions): MintEditor {
                 : { type: "selection" },
             );
           }
-          if (update.docChanged || syntaxTree(update.state) !== syntaxTree(update.startState)) {
-            const next = outline(update.state, false);
-            if (!sameOutline(next, lastOutline)) {
-              lastOutline = next;
-              emit({ type: "outline" });
-            }
-          }
+          structure.update(update);
         }),
       ],
     }),
   });
 
   options.document?.attach(view);
-  lastOutline = outline(view.state, false);
+  const structure = StructureWatch.of(view);
 
   function followRange(
     range: TextRange,
@@ -730,11 +736,22 @@ export function createEditor(options: EditorOptions): MintEditor {
       if (effects.length > 0) view.dispatch({ effects });
     },
     getOutline: () =>
-      outline(view.state, true).map((heading) => ({
+      structure.outlineNow().map((heading) => ({
         ...heading,
         from: toFileOffset(view.state, heading.from),
       })),
-    getWordCount: () => countWords(view.state),
+    watchOutline: (watcher) => structure.watchOutline(watcher),
+    goToHeading(index) {
+      const anchor = structure.headingPosition(index);
+      if (anchor === undefined) return;
+      view.dispatch({
+        selection: { anchor },
+        effects: EditorView.scrollIntoView(anchor, { y: "start", yMargin: 0 }),
+      });
+      this.focus();
+    },
+    getWordCount: () => structure.countNow(),
+    watchWordCount: (watcher) => structure.watchCount(watcher),
     setSelection({ anchor, head = anchor, scrollIntoView = false }) {
       const selection = EditorSelection.single(
         fromFileOffset(view.state, anchor),
@@ -756,7 +773,7 @@ export function createEditor(options: EditorOptions): MintEditor {
     captureReadingPosition() {
       let selection = view.state.selection;
       let scroll = view.scrollSnapshot();
-      let top = fromFileOffset(view.state, this.getVisibleRange().from);
+      let top = visibleRange(view).from;
       const track = (changes: ChangeDesc) => {
         selection = selection.map(changes);
         scroll = scroll.map(changes) ?? scroll;
@@ -780,16 +797,8 @@ export function createEditor(options: EditorOptions): MintEditor {
       };
     },
     getVisibleRange() {
-      // The part of the scroller inside the window, in document coordinates.
-      const box = view.scrollDOM.getBoundingClientRect();
-      const top = Math.max(box.top, 0) - view.documentTop;
-      const bottom = Math.min(box.bottom, window.innerHeight) - view.documentTop;
-      const first = view.lineBlockAtHeight(Math.max(top, 0) + 1);
-      const last = view.lineBlockAtHeight(Math.max(bottom - 1, top + 1));
-      return {
-        from: toFileOffset(view.state, first.from),
-        to: toFileOffset(view.state, Math.max(first.to, last.to)),
-      };
+      const { from, to } = visibleRange(view);
+      return { from: toFileOffset(view.state, from), to: toFileOffset(view.state, to) };
     },
     restoreReadingPosition({ anchor, head, top }) {
       const state = view.state;
@@ -824,6 +833,7 @@ export function createEditor(options: EditorOptions): MintEditor {
     },
     destroy: () => {
       options.document?.detach(view);
+      structure.destroy();
       listeners.clear();
       rangeTrackers.clear();
       view.destroy();

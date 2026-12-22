@@ -1,11 +1,14 @@
-import { type ReactNode, useEffect, useState } from "react";
+import type { ReactNode } from "react";
 import { useT } from "../i18n/index.ts";
-import type { Platform } from "../platform/platform.ts";
+import { usePlatform } from "../platform/context.ts";
+import { Button, ErrorNotice, Working } from "../ui/controls.tsx";
 import type {
   SavedWritingSkill,
   WritingSkillDraft,
   WritingSkillTool,
 } from "./saved-writing-skills.ts";
+import { useAction } from "./useAction.ts";
+import { announceChange, useLoaded, watchChanges } from "./useLoaded.ts";
 import {
   type WritingAction,
   type WritingSkillId,
@@ -14,69 +17,43 @@ import {
   writingSkillSteps,
 } from "./writing-skills.ts";
 
-const preferenceChanges = new EventTarget();
-
 async function preferenceFile(folder: string, skill: string) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(folder));
   const key = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0"));
   return `writing-skill-${skill}-${key.join("")}.json`;
 }
 
-export function useWritingSkillAction(platform: Platform, folder: string | null, id?: string) {
+/** The action the author chose for a skill in this folder. */
+export function useWritingSkillAction(folder: string | null, id?: string) {
+  const platform = usePlatform();
   const key = folder && id ? JSON.stringify([folder, id]) : null;
-  const [saved, setSaved] = useState<{
-    key: string;
-    action?: WritingAction;
-    failed?: boolean;
-  }>();
-  const [saving, setSaving] = useState(false);
-  const preference = saved?.key === key ? saved : undefined;
-
-  useEffect(() => {
-    if (!key || !folder || !id) return;
-    let revision = 0;
-    const reload = () => {
-      const current = ++revision;
-      setSaved((previous) => (previous?.key === key ? undefined : previous));
-      void preferenceFile(folder, id)
-        .then((file) => platform.readAppData(file))
-        .then(
-          (text) => {
-            if (current !== revision) return;
-            const action = writingActions.find((action) => JSON.stringify(action) === text);
-            setSaved({ key, action });
-          },
-          () => {
-            if (current === revision) setSaved({ key, failed: true });
-          },
-        );
-    };
-    reload();
-    preferenceChanges.addEventListener(key, reload);
-    window.addEventListener("focus", reload);
-    return () => {
-      revision++;
-      preferenceChanges.removeEventListener(key, reload);
-      window.removeEventListener("focus", reload);
-    };
-  }, [platform, key, folder, id]);
+  const saving = useAction();
+  const { value, failed } = useLoaded(
+    async () => {
+      const text = folder && id && (await platform.readAppData(await preferenceFile(folder, id)));
+      return { key, action: writingActions.find((action) => JSON.stringify(action) === text) };
+    },
+    [platform, key],
+    watchChanges("writingSkillAction", true),
+  );
+  // What is known stays in use while it is read again, so Send never blinks off under a click.
+  const known = value?.key === key ? value : undefined;
+  const loading = !!key && !known && !failed;
 
   return {
-    action: preference?.action,
-    loading: !!key && !preference,
-    saving,
-    failed: preference?.failed,
+    action: known?.action,
+    loading,
+    saving: saving.busy,
+    failed: failed || !!saving.problem,
     async remember(action: WritingAction) {
-      if (!key || !folder || !id || saving || !preference) return;
-      setSaving(true);
-      try {
-        await platform.writeAppData(await preferenceFile(folder, id), JSON.stringify(action));
-        preferenceChanges.dispatchEvent(new Event(key));
-      } catch {
-        setSaved((previous) => (previous?.key === key ? { ...previous, failed: true } : previous));
-      } finally {
-        setSaving(false);
-      }
+      if (!folder || !id || loading) return;
+      await saving.run(
+        async () => {
+          await platform.writeAppData(await preferenceFile(folder, id), JSON.stringify(action));
+          announceChange("writingSkillAction");
+        },
+        () => true,
+      );
     },
   };
 }
@@ -87,14 +64,15 @@ export function WritingSkillPlan({
   folder,
   action,
   preference,
-  controls,
+  children,
 }: {
   readonly builtin?: WritingSkillId;
   readonly custom?: SavedWritingSkill;
   readonly folder: string | null;
   readonly action: WritingAction;
   readonly preference: ReturnType<typeof useWritingSkillAction>;
-  readonly controls?: ReactNode;
+  /** What the author can do with a saved skill. */
+  readonly children?: ReactNode;
 }) {
   const t = useT();
   return (
@@ -103,7 +81,7 @@ export function WritingSkillPlan({
       {custom ? (
         <>
           <WritingSkillDetails draft={custom} />
-          {controls}
+          {children}
         </>
       ) : (
         builtin && (
@@ -123,9 +101,7 @@ export function WritingSkillPlan({
       {folder && (
         <div className="space-y-1.5 border-t border-(--mint-line) pt-2 wrap-anywhere">
           {preference.loading ? (
-            <p role="status">
-              <span className="mint-working">{t("writing.skill.loading")}</span>
-            </p>
+            <Working message="writing.skill.loading" />
           ) : (
             <>
               {preference.action ? (
@@ -140,19 +116,14 @@ export function WritingSkillPlan({
                   <p className="mint-hint">{t("writing.skill.noRemembered", { folder })}</p>
                 )
               )}
-              {preference.failed && (
-                <p role="alert" className="mint-notice mint-notice-error">
-                  {t("writing.skill.preferenceFailed")}
-                </p>
-              )}
-              <button
-                type="button"
-                className="mint-btn mint-btn-sm mint-btn-wrap max-w-full shrink"
+              {preference.failed && <ErrorNotice message="writing.skill.preferenceFailed" />}
+              <Button
+                className="mint-btn-sm mint-btn-wrap max-w-full shrink"
                 disabled={preference.saving || (action === preference.action && !preference.failed)}
                 onClick={() => void preference.remember(action)}
               >
                 {t("writing.skill.remember", { folder })}
-              </button>
+              </Button>
             </>
           )}
         </div>
@@ -196,7 +167,7 @@ export function WritingSkillRequirements({ draft }: { readonly draft: WritingSki
   );
 }
 
-export function WritingSkillTools({ tools }: { readonly tools: readonly WritingSkillTool[] }) {
+function WritingSkillTools({ tools }: { readonly tools: readonly WritingSkillTool[] }) {
   const t = useT();
   return tools.length ? (
     <div className="mint-hint space-y-0.5">

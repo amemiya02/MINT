@@ -14,7 +14,7 @@ pub(super) async fn save(
     paper: Paper,
     target: PathBuf,
 ) -> Result<(), String> {
-    crate::granted(&window.state::<crate::Grants>(), &target)?;
+    crate::granted(window.app_handle(), &target).map_err(|error| error.to_string())?;
     let temp = tempfile::tempdir().map_err(|error| error.to_string())?;
     let path = temp.path().join("print.pdf");
     let output = path.clone();
@@ -35,9 +35,8 @@ pub(super) async fn save(
     // Publish only a complete job and retain the ordinary save path's atomic
     // replacement and permissions. The private staging directory drops on all exits.
     crate::blocking(move || {
-        let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
-        crate::granted(&window.state::<crate::Grants>(), &target)?;
-        crate::fs::write_atomic(&target, &bytes).map_err(|error| error.to_string())
+        crate::granted(window.app_handle(), &target)?;
+        crate::fs::write_atomic(&target, &std::fs::read(path)?)
     })
     .await
 }

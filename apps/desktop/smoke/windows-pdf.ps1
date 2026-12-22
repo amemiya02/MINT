@@ -24,7 +24,7 @@ public static class PdfDialog {
         for (int i=0; i<GetMenuItemCount(menu); i++) {
             var title = new StringBuilder(256);
             GetMenuString(menu, (uint)i, title, title.Capacity, 0x400);
-            if (title.ToString().Replace("&","").StartsWith("Export as PDF")) return (int)GetMenuItemID(menu,i);
+            if (title.ToString().Replace("&","").StartsWith("Import / Export")) return (int)GetMenuItemID(menu,i);
             var child=GetSubMenu(menu,i);
             if(child!=IntPtr.Zero) { int id=ExportCommand(child); if(id>=0) return id; }
         }

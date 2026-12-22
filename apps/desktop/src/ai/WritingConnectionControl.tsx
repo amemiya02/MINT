@@ -1,29 +1,36 @@
-import { type ReactNode, useId, useState } from "react";
+import { type ReactNode, useId } from "react";
 import { useT } from "../i18n/index.ts";
-import type { Platform } from "../platform/platform.ts";
+import { usePlatform } from "../platform/context.ts";
 import { settingsSchema } from "../settings/schema.ts";
 import { useSettings, useSettingsStore } from "../settings/useSettings.ts";
-import { ExternalAgentAccessNotice } from "./ExternalAgentPanel.tsx";
+import { Button } from "../ui/controls.tsx";
+import { AgentAccessNotice } from "./AgentAccessNotice.tsx";
 import { inlineCompletionFor } from "./inline-completion.ts";
+import { RunProblem } from "./RunProblem.tsx";
+import { useWritingRun } from "./useWritingRun.ts";
+import { writingAttemptBusy } from "./writing-attempt.ts";
 import {
-  effectiveWritingRecipient,
   inheritWritingConnection,
   type WritingConnectionSetting,
-  type WritingRecipient,
   writingConnectionChoice,
-  writingConnectionId,
+} from "./writing-connection-choice.ts";
+import {
+  effectiveWritingRecipient,
+  type WritingRecipient,
+  writingRecipientChoice,
   writingRecipientLabel,
   writingRecipientShortLabel,
 } from "./writing-recipients.ts";
 
 export function WritingConnectionControl({
   setting,
-  platform,
   available,
+  none,
 }: {
   readonly setting: WritingConnectionSetting;
-  readonly platform: Platform;
   readonly available: readonly WritingRecipient[] | null;
+  /** Nothing is set up at all. The default connection says so, for every row that follows it. */
+  readonly none: boolean;
 }) {
   const id = useId();
   const t = useT();
@@ -38,7 +45,7 @@ export function WritingConnectionControl({
       ? effectiveWritingRecipient(available, writingConnectionChoice(settings, setting))
       : undefined;
   const chosen = saved && effectiveWritingRecipient(available ?? [], saved);
-  const value = chosen ? writingConnectionId(chosen) : saved;
+  const value = chosen ? chosen.id : saved;
   // A task that follows the default connection only says so; the default row owns the
   // permissions and the sample, instead of every row repeating them.
   const follows = inherited && (saved === "" || saved === inheritWritingConnection);
@@ -71,10 +78,14 @@ export function WritingConnectionControl({
             </option>
           )}
           {available?.map((candidate) => (
-            <option key={candidate.id} value={writingConnectionId(candidate)}>
-              {candidate.kind === "model"
-                ? candidate.name
-                : writingRecipientShortLabel(t, candidate)}
+            <option key={candidate.id} value={candidate.id}>
+              {/* A model's address is below the list. */}
+              {writingRecipientChoice(
+                t,
+                candidate,
+                available,
+                candidate.kind === "model" ? candidate.name : undefined,
+              )}
             </option>
           ))}
           {saved && saved !== inheritWritingConnection && !chosen && (
@@ -90,7 +101,6 @@ export function WritingConnectionControl({
           <ConnectionSample
             key={recipient.id}
             completion={completion}
-            platform={platform}
             recipient={recipient}
             summary={
               <p
@@ -106,12 +116,18 @@ export function WritingConnectionControl({
           {!follows && recipient.kind === "agent" && (
             <details className="mint-disclosure text-xs text-(--mint-muted)">
               <summary>{t("agent.access")}</summary>
-              <ExternalAgentAccessNotice access={recipient.access} />
+              <AgentAccessNotice access={recipient.access} />
             </details>
           )}
         </>
       ) : (
-        !off && available && <p className="mint-hint">{t("settings.modelUnavailable")}</p>
+        !off &&
+        available &&
+        !(none && follows) && (
+          <p className="mint-hint">
+            {t(none && !saved ? "settings.writingConnection.none" : "settings.modelUnavailable")}
+          </p>
+        )
       )}
     </fieldset>
   );
@@ -120,71 +136,55 @@ export function WritingConnectionControl({
 /** Where the row sends, with a one-click sample; the sample text is in the button's tooltip. */
 function ConnectionSample({
   completion,
-  platform,
   recipient,
   summary,
 }: {
   readonly completion: boolean;
-  readonly platform: Platform;
   readonly recipient: WritingRecipient;
   readonly summary: ReactNode;
 }) {
   const t = useT();
-  const [working, setWorking] = useState(false);
-  const [result, setResult] = useState<{ text: string; error?: true }>();
+  const platform = usePlatform();
+  const { run, state } = useWritingRun();
+  const working = writingAttemptBusy(state.status);
   const before = t("settings.writingConnection.completionSample");
   const sample = completion ? before : t("agent.sampleText");
 
-  async function run() {
-    setWorking(true);
-    setResult(undefined);
-    try {
-      const text = completion
-        ? await inlineCompletionFor(
-            platform.sendModelMessage,
-            recipient,
-          )({
-            before,
-            after: "",
-            signal: new AbortController().signal,
-          })
-        : (
-            await recipient.send({
-              instruction: t("agent.sampleInstruction"),
-              selectedText: sample,
-            })
-          ).text;
-      if (!text?.trim()) throw "invalidReply";
-      setResult({ text });
-    } catch {
-      setResult({ text: t("writing.sendFailed"), error: true });
-    } finally {
-      setWorking(false);
-    }
+  function start() {
+    const complete = inlineCompletionFor(platform.sendModelMessage, recipient);
+    void run.start({
+      recipient: writingRecipientLabel(t, recipient),
+      request: { instruction: t("agent.sampleInstruction"), selectedText: sample },
+      async send(request, options) {
+        const signal = options?.signal ?? AbortSignal.any([]);
+        const text = completion
+          ? await complete({ before, after: "", signal })
+          : (await recipient.send(request, { signal })).text;
+        if (!text?.trim()) throw "invalidReply";
+        return { text };
+      },
+    });
   }
 
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex items-center gap-2">
         {summary}
-        <button
-          type="button"
+        <Button
           title={t("settings.writingConnection.sample", { text: sample })}
-          className="mint-btn mint-btn-sm"
-          disabled={working}
-          onClick={() => void run()}
+          className="mint-btn-sm"
+          onClick={() => (working ? run.stop() : start())}
         >
           {working && <span className="mint-spinner" />}
-          {t(working ? "models.running" : "models.run")}
-        </button>
+          {t(working ? "writing.task.stop" : "models.run")}
+        </Button>
       </div>
-      {result && (
-        <p
-          role={result.error ? "alert" : "status"}
-          className={`mint-notice mint-prose ${result.error ? "mint-notice-error" : ""}`}
-        >
-          {result.text}
+      {state.status === "complete" ? (
+        <p role="status" className="mint-notice mint-prose">
+          {state.text}
         </p>
+      ) : (
+        <RunProblem state={state} />
       )}
     </div>
   );

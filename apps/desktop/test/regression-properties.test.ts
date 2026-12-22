@@ -11,7 +11,8 @@ import { fitReplacement, selectionEdits } from "../src/ai/selection-edits.ts";
 import { compareSource } from "../src/ai/source-comparison.ts";
 import { draftText, readDraftPassages } from "../src/ai/source-passages.ts";
 import { createAnnotationStorage } from "../src/annotations/annotation-storage.ts";
-import { moveEdits, previewMove } from "../src/folder/move-links.ts";
+import { FolderIndex } from "../src/folder/folder-index.ts";
+import { type MoveStep, moveEdits, previewMove } from "../src/folder/move-links.ts";
 import { indexWikilinks } from "../src/folder/wikilinks.ts";
 import {
   isWithin,
@@ -24,10 +25,11 @@ import {
 } from "../src/paths.ts";
 import { createIgnoreRules } from "../src/platform/gitignore.ts";
 import { createMemoryPlatform } from "../src/platform/memory.ts";
+import type { Platform } from "../src/platform/platform.ts";
 import { sortedBy, tagsOf } from "../src/plugins/folder-properties.ts";
 import { kanbanColumns, withStatus } from "../src/plugins/kanban-status.ts";
 import { encodeLatex } from "../src/plugins/latex.ts";
-import { createFuzzyMatcher, fuzzyMatch, prepareFuzzyTarget } from "../src/quick-open/fuzzy.ts";
+import { createFuzzyMatcher, prepareFuzzyTarget } from "../src/quick-open/fuzzy.ts";
 import { createTabStore } from "../src/tabs/tab-store.ts";
 import { builtinThemes } from "../src/theme/catalog.ts";
 
@@ -82,7 +84,7 @@ describe("paths.ts algebraic properties and cross-platform counterexamples (88c5
 });
 
 describe("fuzzy matcher prepared-vs-direct equivalence across 500 random inputs", () => {
-  it("createFuzzyMatcher.matchPrepared agrees identically with fuzzyMatch", () => {
+  it("createFuzzyMatcher.matchPrepared agrees identically with match", () => {
     const rng = mulberry32(0x445566);
     const paths = Array.from({ length: 100 }, () => {
       const dir = randWord(rng, 3, 8);
@@ -98,7 +100,7 @@ describe("fuzzy matcher prepared-vs-direct equivalence across 500 random inputs"
         const target = prepared[i];
         const path = paths[i];
         if (!target || path === undefined) continue;
-        expect(matcher.matchPrepared(target)).toEqual(fuzzyMatch(query, path));
+        expect(matcher.matchPrepared(target)).toEqual(matcher.match(path));
       }
     }
   });
@@ -223,15 +225,16 @@ describe("folder batch changes, wikilinks, and move-links properties (a73f3d5, 8
       },
     });
     const preview = await previewMove(
-      platform,
-      "/vault",
-      "/vault/target.md",
-      "/vault/sub/renamed.md",
+      new FolderIndex(platform, "/vault"),
+      { from: "/vault/target.md", to: "/vault/sub/renamed.md", kind: "file" },
       { ...defaultDialect, wikilinks: true },
     );
+    const newText = (steps: readonly MoveStep[], path: string) => {
+      const step = steps.find((e) => e.from === path);
+      return step && "after" in step ? step.after : undefined;
+    };
     const edits = moveEdits(preview, new Map());
-    const aEdit = edits.find((e) => e.from === "/vault/a.md");
-    expect(aEdit?.after).toContain("\\|target]]");
+    expect(newText(edits, "/vault/a.md")).toContain("\\|target]]");
 
     // Windows drive letter in absolute Markdown link must never become C%3A.
     const winFiles: Record<string, string> = {
@@ -241,18 +244,15 @@ describe("folder batch changes, wikilinks, and move-links properties (a73f3d5, 8
     const winPlatform = {
       listFolderFiles: async () => Object.keys(winFiles),
       readTextFile: async (p: string) => winFiles[p] ?? "",
-    } as unknown as Parameters<typeof previewMove>[0];
+    } as unknown as Platform;
     const winPreview = await previewMove(
-      winPlatform,
-      "C:\\notes",
-      "C:\\notes\\b.md",
-      "C:\\notes\\sub\\b.md",
+      new FolderIndex(winPlatform, "C:\\notes"),
+      { from: "C:\\notes\\b.md", to: "C:\\notes\\sub\\b.md", kind: "file" },
       defaultDialect,
     );
-    const winEdits = moveEdits(winPreview, new Map());
-    const winA = winEdits.find((e) => e.from === "C:\\notes\\a.md");
-    expect(winA?.after).toContain("C:/notes/sub/b.md");
-    expect(winA?.after).not.toContain("C%3A");
+    const winA = newText(moveEdits(winPreview, new Map()), "C:\\notes\\a.md");
+    expect(winA).toContain("C:/notes/sub/b.md");
+    expect(winA).not.toContain("C%3A");
   });
 });
 

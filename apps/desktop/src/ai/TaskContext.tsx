@@ -1,7 +1,10 @@
 import { type ClipboardEvent, type DragEvent, useMemo, useRef, useState } from "react";
 import { useT } from "../i18n/index.ts";
-import type { Platform } from "../platform/platform.ts";
+import { usePlatform } from "../platform/context.ts";
+import { rawLines } from "../tabs/line-diff.ts";
+import { Button, Checkbox, ErrorNotice, TextArea, Working } from "../ui/controls.tsx";
 import { Icon } from "../ui/Icon.tsx";
+import { MaterialPreview, materialTextClass } from "./MaterialDisclosureList.tsx";
 import { MaterialRangeEditor } from "./MaterialRangeEditor.tsx";
 import { type VisionCheck, VisionControl } from "./ModelVision.tsx";
 import { materialLabel } from "./material-display.ts";
@@ -9,89 +12,82 @@ import {
   type MaterialSource,
   rangedSource,
   readMaterialText,
-  sourceLines,
   usableMaterialText,
 } from "./material-source.ts";
 import { hasTaskImages, type NamedMaterial } from "./writing-sender.ts";
 import { ZoteroMaterialPicker } from "./ZoteroMaterialPicker.tsx";
 
-// A translucent well, so a preview reads the same on a tinted panel and on a white card.
-const previewClass = "mint-pre mint-scroll max-h-28";
 const term = "max-w-28 text-(--mint-muted)";
 const rowAction = "mint-icon-btn size-6";
 
 export interface MaterialEntry {
   readonly id: string | number;
   readonly material: NamedMaterial;
+  /** A new one for each part the author chooses of the same source. */
   readonly revision?: number;
+  /** The file of which a part is sent. */
+  readonly source?: MaterialSource;
   readonly tool?: "zotero";
 }
 
-interface RangeEntry {
+interface MaterialItem extends Omit<MaterialEntry, "id" | "material"> {
   readonly id: number;
-  readonly source: MaterialSource;
-  readonly selected?: Omit<MaterialEntry, "id">;
-  readonly editing: boolean;
+  readonly material?: NamedMaterial;
+  /** The author is choosing which part to send. */
+  readonly editing?: boolean;
+  /** It went with a message, so it belongs to that task. */
+  readonly sent?: boolean;
 }
 
 export function useNamedMaterials() {
-  const [entries, setEntries] = useState<readonly MaterialEntry[]>([]);
-  const [ranges, setRanges] = useState<readonly RangeEntry[]>([]);
+  const [items, setItems] = useState<readonly MaterialItem[]>([]);
   const nextId = useRef(0);
   const generation = useRef(0);
   const [loading, setLoading] = useState(0);
   const [error, setError] = useState(false);
-  const confirmed = useMemo(
+  const entries = useMemo(
     () =>
-      [
-        ...entries,
-        ...ranges.flatMap(({ id, editing, selected }) =>
-          !editing && selected ? [{ id, ...selected }] : [],
-        ),
-      ].sort((first, second) => Number(first.id) - Number(second.id)),
-    [entries, ranges],
+      items.flatMap(({ material, editing, ...item }): MaterialEntry[] =>
+        material && !editing ? [{ ...item, material }] : [],
+      ),
+    [items],
   );
-  const materials = confirmed.map(({ material }) => material);
-  const pending = ranges.filter(({ editing }) => editing);
+  const pending = items.filter(({ editing }) => editing);
+
+  function add(added: readonly MaterialItem[]) {
+    // Files are read at their own pace, but stay in the order they were chosen in.
+    setItems((previous) => [...previous, ...added].sort((first, second) => first.id - second.id));
+  }
+  function update(id: MaterialEntry["id"], change: Partial<MaterialItem>) {
+    setItems((previous) =>
+      previous.map((item) => (item.id === id ? { ...item, ...change } : item)),
+    );
+  }
 
   return {
-    entries: confirmed,
+    entries,
     pending,
-    hasRanges: ranges.length > 0,
-    hasImages: hasTaskImages({ materials }),
+    hasRanges: items.some(({ source }) => source),
+    hasImages: hasTaskImages({ materials: entries.map(({ material }) => material) }),
     loading: loading > 0,
     unconfirmed: pending.length > 0,
     error,
-    isRange(id: MaterialEntry["id"]) {
-      return ranges.some((range) => range.id === id);
-    },
-    edit(id: MaterialEntry["id"]) {
-      setRanges((previous) =>
-        previous.map((range) => (range.id === id ? { ...range, editing: true } : range)),
-      );
-    },
-    accept(id: number, material: NamedMaterial) {
-      const selected = { material, revision: nextId.current++ };
-      setRanges((previous) =>
-        previous.map((range) => (range.id === id ? { ...range, editing: false, selected } : range)),
-      );
-    },
+    edit: (id: MaterialEntry["id"]) => update(id, { editing: true }),
+    accept: (id: number, material: NamedMaterial) =>
+      update(id, { material, editing: false, revision: nextId.current++ }),
     clear() {
       generation.current++;
       setError(false);
-      setEntries([]);
-      setRanges([]);
+      setItems([]);
     },
+    markSent: () => setItems((previous) => previous.map((item) => ({ ...item, sent: true }))),
+    clearSent: () => setItems((previous) => previous.filter(({ sent }) => !sent)),
     remove(id: MaterialEntry["id"]) {
-      setEntries((previous) => previous.filter((entry) => entry.id !== id));
-      setRanges((previous) => previous.filter((entry) => entry.id !== id));
+      setItems((previous) => previous.filter((item) => item.id !== id));
     },
     paste(name: string, text: string, tool?: MaterialEntry["tool"]) {
       const valid = usableMaterialText(text);
-      if (valid) {
-        const entry = { id: nextId.current++, material: { name, text }, tool };
-        setEntries((previous) => [...previous, entry]);
-      }
+      if (valid) add([{ id: nextId.current++, material: { name, text }, tool }]);
       setError(!valid);
       return valid;
     },
@@ -102,23 +98,17 @@ export function useNamedMaterials() {
       try {
         const files = (await pick()).map((file) => ({ id: nextId.current++, file }));
         const parsed = await Promise.allSettled(
-          files.map(async ({ id, file }): Promise<MaterialEntry | RangeEntry> => {
+          files.map(async ({ id, file }): Promise<MaterialItem> => {
             const source = rangedSource(file);
-            if (source && file.size <= 32 * 1024 * 1024) return { id, source, editing: true };
-            if (source) throw new Error("invalidMaterial");
+            if (source && file.size > 32 * 1024 * 1024) throw new Error("invalidMaterial");
+            if (source) return { id, source, editing: true };
             return { id, material: { name: file.name, text: await readMaterialText(file) } };
           }),
         );
         if (generation.current !== started) return;
-        const added: MaterialEntry[] = [];
-        const sources: RangeEntry[] = [];
-        for (const result of parsed) {
-          if (result.status === "rejected") setError(true);
-          else if ("source" in result.value) sources.push(result.value);
-          else added.push(result.value);
-        }
-        if (added.length) setEntries((previous) => [...previous, ...added]);
-        if (sources.length) setRanges((previous) => [...previous, ...sources]);
+        const added = parsed.flatMap((item) => (item.status === "fulfilled" ? [item.value] : []));
+        setError(added.length < parsed.length);
+        add(added);
       } catch {
         if (generation.current === started) setError(true);
       } finally {
@@ -128,24 +118,10 @@ export function useNamedMaterials() {
   };
 }
 
-export function MaterialPreview({ material }: { readonly material: NamedMaterial }) {
-  const t = useT();
-  return material.image ? (
-    <img
-      className="max-h-36 max-w-full rounded-(--mint-radius-s) object-contain"
-      src={material.image}
-      alt={materialLabel(material, t)}
-    />
-  ) : (
-    <pre className={previewClass}>{material.text}</pre>
-  );
-}
-
+/** Everything a message will carry, by name, with each text one click away. */
 export function TaskContextChecklist({
-  platform,
   named,
   recipient,
-  vision,
   selection,
   draft,
   emptyDraft,
@@ -155,10 +131,8 @@ export function TaskContextChecklist({
   searchEnabled = false,
   onSearchChange,
 }: {
-  readonly platform: Platform;
   readonly named: ReturnType<typeof useNamedMaterials>;
   readonly recipient?: string;
-  readonly vision?: VisionCheck;
   readonly selection?: string;
   readonly draft?: NamedMaterial;
   readonly emptyDraft?: boolean;
@@ -183,7 +157,7 @@ export function TaskContextChecklist({
             {selection === undefined ? (
               t("materials.noSelection")
             ) : (
-              <pre className={previewClass}>{selection}</pre>
+              <pre className={materialTextClass}>{selection}</pre>
             )}
           </dd>
         </div>
@@ -191,25 +165,23 @@ export function TaskContextChecklist({
           <dt className={term}>{t("materials.currentDraft")}</dt>
           <dd>
             {includeDraft && (
-              <label className="flex items-start gap-2">
-                <input
-                  type="checkbox"
-                  className="mint-check mt-0.5"
-                  checked={!!draft}
-                  onChange={(event) => includeDraft(event.target.checked)}
-                />
-                {t(handlingFull ? "materials.includeDraft" : "materials.capacity.includeDraft")}
-              </label>
+              <Checkbox
+                checked={!!draft}
+                onChange={includeDraft}
+                label={t(
+                  handlingFull ? "materials.includeDraft" : "materials.capacity.includeDraft",
+                )}
+              />
             )}
             {draft ? (
               <>
                 <span>{draft.name}</span>{" "}
                 <span className="text-(--mint-muted)">
                   {t("materials.capacity.lineCount", {
-                    count: String(sourceLines(draft.text).length),
+                    count: String(rawLines(draft.text).length),
                   })}
                 </span>
-                <pre className={`${previewClass} mt-1`}>{draft.text}</pre>
+                <pre className={`${materialTextClass} mt-1`}>{draft.text}</pre>
               </>
             ) : !includeDraft ? (
               t(emptyDraft ? "materials.emptyDraft" : "materials.excluded")
@@ -219,7 +191,7 @@ export function TaskContextChecklist({
       </dl>
       {named.entries.length > 0 && (
         <ul className="space-y-0.5 border-t border-(--mint-line) pt-2">
-          {named.entries.map(({ id, material, tool }) => (
+          {named.entries.map(({ id, material, source, tool }) => (
             <li key={id} className="flex items-start gap-1.5">
               <Icon name="file" size={14} className="mt-[5px] shrink-0 text-(--mint-muted)" />
               <details
@@ -232,14 +204,14 @@ export function TaskContextChecklist({
                 {!material.image && (
                   <p className="mint-hint">
                     {t("materials.capacity.lineCount", {
-                      count: String(sourceLines(material.text).length),
+                      count: String(rawLines(material.text).length),
                     })}
                   </p>
                 )}
                 <MaterialPreview material={material} />
               </details>
               <div className="flex shrink-0 gap-0.5">
-                {named.isRange(id) && (
+                {source && (
                   <button type="button" className={rowAction} onClick={() => named.edit(id)}>
                     <Icon name="pen" size={14} />
                     <span className="sr-only">{t("materials.edit", { name: material.name })}</span>
@@ -254,18 +226,13 @@ export function TaskContextChecklist({
           ))}
         </ul>
       )}
-      <MaterialPicker platform={platform} named={named} vision={vision} />
       {folder && onSearchChange && (
         <div className="border-t border-(--mint-line) pt-2 wrap-anywhere">
-          <label className="flex items-start gap-2">
-            <input
-              type="checkbox"
-              className="mint-check mt-0.5"
-              checked={searchEnabled}
-              onChange={(event) => onSearchChange(event.target.checked)}
-            />
-            {t("materials.allowSearch")}
-          </label>
+          <Checkbox
+            checked={searchEnabled}
+            onChange={onSearchChange}
+            label={t("materials.allowSearch")}
+          />
           <p className="mint-hint ps-[23px]">{folder}</p>
         </div>
       )}
@@ -296,93 +263,75 @@ export function materialDropHandlers(named: ReturnType<typeof useNamedMaterials>
 }
 
 export function MaterialPicker({
-  platform,
   named,
   vision,
 }: {
-  readonly platform: Platform;
   readonly named: ReturnType<typeof useNamedMaterials>;
   readonly vision?: VisionCheck;
 }) {
   const t = useT();
+  const platform = usePlatform();
   const [pasted, setPasted] = useState("");
   return (
-    <>
+    <div className="space-y-2 text-[12.5px]">
       {named.entries.some(({ tool }) => tool === "zotero") && (
         <dl className="flex flex-wrap gap-x-3">
           <dt className="text-(--mint-muted)">{t("materials.tools")}</dt>
           <dd>{t("materials.zotero.tool")}</dd>
         </dl>
       )}
-      <ZoteroMaterialPicker
-        platform={platform}
-        add={(name, text) => named.paste(name, text, "zotero")}
-      />
-      <details className="mint-disclosure space-y-2">
-        <summary>{t("materials.add")}</summary>
-        <p className="mint-hint">{t("materials.dropHint")}</p>
-        <button
-          type="button"
-          className="mint-btn mint-btn-sm"
-          onClick={() =>
-            void named.read(async () => {
-              const file = await platform.pickFile(
-                ".md,.markdown,.txt,.csv,.tsv,.json,text/*,.pdf,application/pdf,.png,.jpg,.jpeg,.webp,.gif,.bmp,.avif",
-              );
-              return file ? [file] : [];
-            })
-          }
-        >
-          <Icon name="file" size={14} />
-          {t("materials.chooseFile")}
-        </button>
-        <label className="grid gap-1">
-          <span className="mint-label">{t("materials.pasted")}</span>
-          <textarea
-            className="mint-field w-full"
-            rows={2}
-            value={pasted}
-            onChange={(event) => setPasted(event.target.value)}
-          />
-        </label>
-        <button
-          type="button"
-          className="mint-btn mint-btn-sm"
-          disabled={!pasted.trim()}
-          onClick={() => {
-            if (named.paste(t("materials.pastedName"), pasted)) setPasted("");
-          }}
-        >
-          <Icon name="plus" size={14} />
-          {t("materials.addPasted")}
-        </button>
-      </details>
+      {/* Side by side while both are closed. */}
+      <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
+        <ZoteroMaterialPicker add={(name, text) => named.paste(name, text, "zotero")} />
+        <details className="mint-disclosure open:basis-full open:space-y-2">
+          <summary>{t("materials.add")}</summary>
+          <p className="mint-hint">{t("materials.dropHint")}</p>
+          <Button
+            icon="file"
+            className="mint-btn-sm"
+            onClick={() =>
+              void named.read(async () => {
+                const file = await platform.pickFile(
+                  ".md,.markdown,.txt,.csv,.tsv,.json,text/*,.pdf,application/pdf,.png,.jpg,.jpeg,.webp,.gif,.bmp,.avif",
+                );
+                return file ? [file] : [];
+              })
+            }
+          >
+            {t("materials.chooseFile")}
+          </Button>
+          <TextArea label={t("materials.pasted")} rows={2} value={pasted} onChange={setPasted} />
+          <Button
+            icon="plus"
+            className="mint-btn-sm"
+            disabled={!pasted.trim()}
+            onClick={() => {
+              if (named.paste(t("materials.pastedName"), pasted)) setPasted("");
+            }}
+          >
+            {t("materials.addPasted")}
+          </Button>
+        </details>
+      </div>
       {named.hasRanges && vision && <VisionControl check={vision} />}
       {named.hasImages && vision?.verified !== true && (
-        <p role="alert" className="mint-notice mint-notice-error">
-          {t("materials.visionRequired")}
-        </p>
+        <ErrorNotice message="materials.visionRequired" />
       )}
-      {named.pending.map(({ id, source, selected }) => (
-        <MaterialRangeEditor
-          key={id}
-          source={source}
-          previous={selected?.material}
-          vision={vision?.verified === true}
-          onAccept={(material) => named.accept(id, material)}
-          onRemove={() => named.remove(id)}
-        />
-      ))}
-      {named.loading && (
-        <p role="status">
-          <span className="mint-working">{t("materials.reading")}</span>
-        </p>
+      {named.pending.map(
+        ({ id, source, material }) =>
+          source && (
+            <MaterialRangeEditor
+              key={id}
+              source={source}
+              previous={material}
+              vision={vision?.verified === true}
+              onAccept={(material) => named.accept(id, material)}
+              onRemove={() => named.remove(id)}
+            />
+          ),
       )}
-      {named.error && (
-        <p role="alert" className="mint-notice mint-notice-error">
-          {t("materials.invalid")}
-        </p>
-      )}
-    </>
+      {named.loading && <Working message="materials.reading" />}
+      {named.error && <ErrorNotice message="materials.invalid" />}
+    </div>
   );
 }

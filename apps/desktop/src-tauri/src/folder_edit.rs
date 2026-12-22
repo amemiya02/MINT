@@ -1,19 +1,11 @@
-//! Checked writes for a reviewed working-folder task. These operations never
-//! reopen a validated Unix parent by name. On Windows, every parent stays locked
+//! Checked moves and edits of documents. A reviewed working-folder task never
+//! reopens a validated Unix parent by name. On Windows, every parent stays locked
 //! against rename and reparse points are refused while the write is in flight.
 use std::ffi::{OsStr, OsString};
-use std::fs::{File, Permissions};
-use std::io::{self, Read, Write};
+use std::io;
 use std::path::{Component, Path};
 
-#[cfg(unix)]
-#[path = "folder_edit/unix.rs"]
-mod platform;
-#[cfg(windows)]
-#[path = "folder_edit/windows.rs"]
-mod platform;
-
-use platform::Directory;
+use crate::fs::{holds, locate, Directory, Purpose, Staged};
 
 pub(crate) struct Edit<'a> {
     source: Entry<'a>,
@@ -43,35 +35,18 @@ impl<'a> Entry<'a> {
         })
     }
 
-    fn matches(&self, name: &OsStr, expected: &[u8]) -> io::Result<Permissions> {
-        let mut file = self.parent.read(name)?;
-        let metadata = file.metadata()?;
-        let mut bytes = Vec::new();
-        (&mut file)
-            .take(expected.len() as u64 + 1)
-            .read_to_end(&mut bytes)?;
-        if bytes != expected {
-            return Err(conflict());
+    fn matches(&self, name: &OsStr, expected: &[u8]) -> io::Result<()> {
+        if holds(self.parent.read(name)?, expected)? {
+            Ok(())
+        } else {
+            Err(conflict())
         }
-        Ok(metadata.permissions())
     }
 
-    fn stage(&self, text: &[u8], permissions: Option<Permissions>) -> io::Result<OsString> {
-        let name = scratch_name();
-        let mut file = self.parent.create(&name)?;
-        let result = (|| {
-            file.write_all(text)?;
-            if let Some(permissions) = permissions {
-                file.set_permissions(permissions)?;
-            }
-            file.sync_all()
-        })();
-        drop(file);
-        if let Err(error) = result {
-            let _ = self.parent.remove(&name);
-            return Err(error);
-        }
-        Ok(name)
+    /// Stage `text` in `parent` as the next version of this document.
+    fn stage<'b>(&self, parent: &'b Directory, text: &[u8]) -> io::Result<Staged<'b>> {
+        let original = self.parent.existing(self.name)?.ok_or_else(conflict)?;
+        Staged::write(parent, text, Some(&original), Purpose::Document)
     }
 
     fn restore(&self, backup: &OsStr, reason: io::Error) -> io::Error {
@@ -84,13 +59,15 @@ impl<'a> Entry<'a> {
         }
     }
 
+    /// Claim the entry being removed, so a newer document is preserved even
+    /// if another editor replaced it after our last comparison.
     fn remove_checked(&self, expected: &[u8]) -> io::Result<()> {
         self.matches(self.name, expected)?;
         let backup = scratch_name();
         self.parent.move_to(self.name, &self.parent, &backup)?;
         if let Err(error) = self
             .matches(&backup, expected)
-            .and_then(|_| self.parent.remove(&backup))
+            .and_then(|()| self.parent.remove(&backup))
         {
             return Err(self.restore(&backup, error));
         }
@@ -98,61 +75,77 @@ impl<'a> Entry<'a> {
         Ok(())
     }
 
-    #[cfg(unix)]
-    fn rewrite(&self, staged: &OsStr, before: &[u8], after: &[u8]) -> io::Result<()> {
-        if let Err(error) = self.parent.exchange(staged, self.name) {
-            let _ = self.parent.remove(staged);
-            return Err(error);
+    fn rewrite(&self, staged: Staged, before: &[u8], after: &[u8]) -> io::Result<()> {
+        match self.parent.exchange(staged.name(), self.name) {
+            Err(error) if error.kind() == io::ErrorKind::Unsupported => {
+                return self.claim_and_publish(staged, before);
+            }
+            result => result?,
         }
-        if let Err(error) = self.matches(staged, before) {
-            // The interchange captures exactly the entry displaced by our write.
+        // `staged` now names the entry our write displaced.
+        if let Err(error) = self.matches(staged.name(), before) {
             // If another writer has already replaced our published bytes, leave
             // their path alone and keep the displaced entry for manual recovery.
             if self.matches(self.name, after).is_ok()
-                && self.parent.exchange(staged, self.name).is_ok()
-                && self.matches(staged, after).is_ok()
+                && self.parent.exchange(staged.name(), self.name).is_ok()
+                && self.matches(staged.name(), after).is_ok()
             {
-                let _ = self.parent.remove(staged);
+                drop(staged);
                 self.parent.sync();
                 return Err(error);
             }
+            let saved = staged.keep();
             self.parent.sync();
             return Err(io::Error::other(format!(
-                "{error}; concurrent contents saved as {staged:?} beside the document"
+                "{error}; concurrent contents saved as {saved:?} beside the document"
             )));
         }
-        self.discard_backup(staged);
+        drop(staged);
+        self.parent.sync();
         Ok(())
     }
 
-    fn discard_backup(&self, name: &OsStr) {
-        if let Err(error) = self.parent.remove(name) {
+    /// Without an exchange, claim the directory entry before comparing it, then
+    /// publish without replacing any intervening save. The recovery name remains
+    /// on disk if another writer claims the original name in the meantime.
+    fn claim_and_publish(&self, mut staged: Staged, before: &[u8]) -> io::Result<()> {
+        let backup = scratch_name();
+        self.parent.move_to(self.name, &self.parent, &backup)?;
+        if let Err(error) = self
+            .matches(&backup, before)
+            .and_then(|()| staged.publish_new(self.name))
+        {
+            return Err(self.restore(&backup, error));
+        }
+        if let Err(error) = self.parent.remove(&backup) {
             // Publication already succeeded. Keep its undo entry even if the
             // redundant backup had to remain beside the document.
-            eprintln!("MINT: could not remove folder edit backup {name:?}: {error}");
+            eprintln!("MINT: could not remove folder edit backup {backup:?}: {error}");
         }
         self.parent.sync();
+        Ok(())
     }
 
-    #[cfg(windows)]
-    fn rewrite(&self, staged: &OsStr, before: &[u8], _after: &[u8]) -> io::Result<()> {
-        // Claim the directory entry before comparing it, then publish without
-        // replacing any intervening save. The recovery name remains on disk if
-        // another writer claims the original name in the meantime.
-        let backup = scratch_name();
-        let result = self
-            .parent
-            .move_to(self.name, &self.parent, &backup)
-            .and_then(|_| {
-                self.matches(&backup, before)
-                    .and_then(|_| self.parent.move_to(staged, &self.parent, self.name))
-                    .map_err(|error| self.restore(&backup, error))
-            });
-        if let Err(error) = result {
-            let _ = self.parent.remove(staged);
-            return Err(error);
+    /// Move this document, unless it stops holding `expected` on the way.
+    fn move_checked(&self, destination: &Self, expected: &[u8]) -> io::Result<()> {
+        self.parent
+            .move_to(self.name, &destination.parent, destination.name)?;
+        if let Err(error) = destination.matches(destination.name, expected) {
+            return Err(
+                match destination
+                    .parent
+                    .move_to(destination.name, &self.parent, self.name)
+                {
+                    Ok(()) => error,
+                    Err(restore) => io::Error::other(format!(
+                        "{error}; could not restore source ({restore}); document preserved at {:?}",
+                        destination.name
+                    )),
+                },
+            );
         }
-        self.discard_backup(&backup);
+        self.parent.sync();
+        destination.parent.sync();
         Ok(())
     }
 }
@@ -190,64 +183,56 @@ impl<'a> Edit<'a> {
         })
     }
 
+    /// Move a document the user chose, wherever it is.
+    pub(crate) fn between(from: &'a Path, to: &'a Path) -> io::Result<Self> {
+        let entry = |path| locate(path).map(|(parent, name)| Entry { parent, name });
+        Ok(Self {
+            source: entry(from)?,
+            destination: entry(to)?,
+            in_place: false,
+        })
+    }
+
     pub(crate) fn commit(self, before: Option<&[u8]>, after: Option<&[u8]>) -> io::Result<()> {
         let Self {
             source,
             destination,
             in_place,
         } = self;
-        let permissions = before
-            .map(|before| source.matches(source.name, before))
-            .transpose()?;
+        if let Some(before) = before {
+            source.matches(source.name, before)?;
+        }
         match (before, after) {
             (Some(before), None) if in_place => source.remove_checked(before),
-            (Some(before), Some(after)) if in_place => {
-                if before == after {
+            (Some(before), Some(after)) if before == after => {
+                if in_place {
                     return Ok(());
                 }
-                let staged = destination.stage(after, permissions)?;
-                destination.rewrite(&staged, before, after)
+                source.move_checked(&destination, before)
             }
-            (Some(before), Some(after)) if before == after => {
+            (Some(before), Some(after)) if in_place => {
+                let staged = source.stage(&destination.parent, after)?;
+                destination.rewrite(staged, before, after)
+            }
+            (Some(before), Some(after)) => {
+                // Publish the rewritten document before removing the old name. Even a
+                // crash during a cross-directory move leaves a complete, visible copy.
                 source
-                    .parent
-                    .move_to(source.name, &destination.parent, destination.name)?;
-                if let Err(error) = destination.matches(destination.name, before) {
-                    if let Err(restore) =
-                        destination
-                            .parent
-                            .move_to(destination.name, &source.parent, source.name)
-                    {
-                        return Err(io::Error::other(format!("{error}; could not restore source ({restore}); document preserved at {:?}", destination.name)));
+                    .stage(&destination.parent, after)?
+                    .publish_new(destination.name)?;
+                if let Err(error) = source.remove_checked(before) {
+                    if let Err(rollback) = destination.remove_checked(after) {
+                        return Err(io::Error::other(format!(
+                            "{error}; destination rollback failed: {rollback}"
+                        )));
                     }
                     return Err(error);
                 }
-                source.parent.sync();
-                destination.parent.sync();
                 Ok(())
             }
-            (before, Some(after)) => {
-                let staged = destination.stage(after, permissions)?;
-                if let Err(error) =
-                    destination
-                        .parent
-                        .move_to(&staged, &destination.parent, destination.name)
-                {
-                    let _ = destination.parent.remove(&staged);
-                    return Err(error);
-                }
-                destination.parent.sync();
-                if let Some(before) = before {
-                    if let Err(error) = source.remove_checked(before) {
-                        if let Err(rollback) = destination.remove_checked(after) {
-                            return Err(io::Error::other(format!(
-                                "{error}; destination rollback failed: {rollback}"
-                            )));
-                        }
-                        return Err(error);
-                    }
-                }
-                Ok(())
+            (None, Some(after)) => {
+                Staged::write(&destination.parent, after, None, Purpose::Document)?
+                    .publish_new(destination.name)
             }
             _ => Err(outside()),
         }
@@ -258,7 +243,7 @@ fn outside() -> io::Error {
     io::Error::other("document is outside the working folder or uses a link")
 }
 
-fn conflict() -> io::Error {
+pub(crate) fn conflict() -> io::Error {
     io::Error::other("file changed since preview")
 }
 
@@ -279,13 +264,13 @@ mod tests {
         fs::write(&file, b"original").unwrap();
         let directory = Directory::open(&root).unwrap();
         let entry = Entry::open(&directory, Path::new("chapter.md"), false).unwrap();
-        let permissions = entry.matches(entry.name, b"original").unwrap();
-        let staged = entry.stage(b"revision", Some(permissions)).unwrap();
+        entry.matches(entry.name, b"original").unwrap();
+        let staged = entry.stage(&entry.parent, b"revision").unwrap();
         // A completed atomic save from another editor arrives during staging.
         let newer = folder.path().join("saving");
         fs::write(&newer, b"author's newer version").unwrap();
         fs::rename(newer, &file).unwrap();
-        assert!(entry.rewrite(&staged, b"original", b"revision").is_err());
+        assert!(entry.rewrite(staged, b"original", b"revision").is_err());
         assert_eq!(fs::read(&file).unwrap(), b"author's newer version");
         assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
     }
@@ -314,5 +299,75 @@ mod tests {
         );
         assert_eq!(fs::read(outside.join("note.md")).unwrap(), b"outside");
         assert!(Edit::prepare(&root, relative, relative, false).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_created_document_gets_the_permissions_the_users_new_files_have() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path().canonicalize().unwrap();
+        let relative = Path::new("chapter.md");
+        fs::write(root.join("other.md"), b"x").unwrap();
+
+        Edit::prepare(&root, relative, relative, true)
+            .unwrap()
+            .commit(None, Some(b"new"))
+            .unwrap();
+
+        let mode = |name| fs::metadata(root.join(name)).unwrap().permissions().mode();
+        assert_eq!(mode("chapter.md"), mode("other.md"));
+    }
+
+    /// exFAT can neither rename exclusively nor exchange two files. Give it a
+    /// folder on such a volume (`hdiutil create -fs ExFAT -size 20m …`):
+    /// `MINT_EXFAT_DIR=/Volumes/… cargo test -- --ignored exfat`.
+    #[test]
+    #[ignore]
+    fn every_document_write_works_on_exfat() {
+        let volume = std::env::var("MINT_EXFAT_DIR").expect("MINT_EXFAT_DIR");
+        let folder = tempfile::tempdir_in(volume).unwrap();
+        let root = folder.path().canonicalize().unwrap();
+        let read = |name: &str| fs::read_to_string(root.join(name)).unwrap();
+        let mut failures = Vec::new();
+        let mut attempt = |what: &str, result: io::Result<()>| {
+            if let Err(error) = result {
+                failures.push(format!("{what}: {error}"));
+            }
+        };
+
+        let (a, b, c) = (root.join("a.md"), root.join("b.md"), root.join("c.md"));
+        attempt("save", crate::fs::write_atomic(&a, b"one"));
+        attempt(
+            "journal",
+            crate::fs::ensure_document(&root.join("j.md"), b"j"),
+        );
+        attempt("move", crate::document_edit::apply(&a, &b, b"one", b"one"));
+        attempt(
+            "move and relink",
+            crate::document_edit::apply(&b, &c, b"one", b"two"),
+        );
+        let edit = |before: Option<&[u8]>, after: &[u8], name: &str| {
+            Edit::prepare(&root, Path::new(name), Path::new(name), before.is_none())?
+                .commit(before, Some(after))
+        };
+        attempt("agent rewrite", edit(Some(b"two"), b"three", "c.md"));
+        attempt("agent create", edit(None, b"four", "d.md"));
+
+        assert!(failures.is_empty(), "{failures:#?}");
+        assert_eq!(
+            (read("c.md"), read("d.md")),
+            ("three".into(), "four".into())
+        );
+        let mut names: Vec<_> = fs::read_dir(&root)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["c.md", "d.md", "j.md"]);
+        // Nothing is replaced: the names are taken now.
+        assert!(edit(None, b"clobber", "d.md").is_err());
+        assert!(crate::document_edit::apply(&c, &root.join("j.md"), b"three", b"three").is_err());
+        assert_eq!((read("j.md"), read("d.md")), ("j".into(), "four".into()));
     }
 }

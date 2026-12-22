@@ -1,169 +1,196 @@
-import { useEffect, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import type { IndexedDocument } from "../folder/folder-index.ts";
+import { useFolderValues } from "../folder/useFolderValues.ts";
 import { useT } from "../i18n/index.ts";
 import { relativePath } from "../paths.ts";
+import type { DocumentEdit } from "../platform/platform.ts";
 import { useTabStore } from "../tabs/context.ts";
-import { FolderPluginPane } from "./FolderPluginPane.tsx";
-import type { FolderViewProps } from "./folder-documents.ts";
-import { type FolderDocument, propertiesOf, useFolderProperties } from "./folder-properties.ts";
-import { canMoveCard, canReadFolder } from "./host.ts";
+import { Notice } from "../ui/Notice.tsx";
+import { useBatches } from "../ui/useBatches.tsx";
+import { FolderPluginPane, type FolderViewProps, permittedFolder } from "./FolderPluginPane.tsx";
+import { propertiesOf } from "./folder-properties.ts";
+import { canMoveCard } from "./host.ts";
 import { columnOf, type KanbanColumn, kanbanColumns, withStatus } from "./kanban-status.ts";
 
-function statusOf(card: Pick<FolderDocument, "properties">) {
-  return typeof card.properties.status === "string" ? card.properties.status : "";
+interface Card {
+  readonly document: IndexedDocument;
+  /** Empty for a document without a status. */
+  readonly status: string;
 }
 
-/** The card's document is open with edits the writer has not saved yet. */
-class UnsavedEdits extends Error {}
+function cardOf(document: IndexedDocument): Card {
+  const { status } = propertiesOf(document.text);
+  return { document, status: typeof status === "string" ? status : "" };
+}
 
 export function KanbanBoard(props: FolderViewProps) {
-  const { manifest, folder, platform, granted, onOpen } = props;
+  const { manifest, tree } = props;
   const t = useT();
   const store = useTabStore();
-  const [revision, setRevision] = useState(0);
-  const { documents, failed } = useFolderProperties(props, revision);
+  const { index, root, open } = permittedFolder(props);
+  const { state, values: cards } = useFolderValues(index, cardOf);
   const [moving, setMoving] = useState(false);
-  const [error, setError] = useState("");
-  const active = useRef(true);
-  useEffect(() => {
-    active.current = true;
-    return () => {
-      active.current = false;
-    };
-  }, []);
-  const dragged = useRef<FolderDocument | null>(null);
-  const canWrite = canMoveCard(manifest.id);
-  const columns = kanbanColumns((documents ?? []).map(statusOf), t);
-  async function move(card: FolderDocument, column: KanbanColumn | undefined) {
-    const status = column?.status;
-    if (
-      !folder ||
-      !status ||
-      columnOf(columns, statusOf(card)) === column ||
-      moving ||
-      !canMoveCard(manifest.id)
-    )
+  /** What came of the last move, with the edit that takes it back if it went through. */
+  const [outcome, setOutcome] = useState<{ text: string; undo?: DocumentEdit } | null>(null);
+  const dragged = useRef<Card | null>(null);
+  const mayMove = canMoveCard(manifest.id);
+  const canWrite = mayMove && !moving;
+  const { columns, board } = useMemo(() => {
+    const columns = kanbanColumns(
+      cards.map((card) => card.status),
+      t,
+    );
+    const board = columns.map((column) => ({
+      column,
+      shown: cards.filter((card) => columnOf(columns, card.status) === column),
+    }));
+    return { columns, board };
+  }, [cards, t]);
+  const { limit, more } = useBatches(Math.max(...board.map(({ shown }) => shown.length)));
+
+  const refusal = (kind: "failed" | "unsaved", path: string) => ({
+    text: t(`kanban.${kind}`, { name: relativePath(root, path) }),
+  });
+
+  /** Write an edit unless the document changed since the board read it. */
+  async function write(edit: DocumentEdit, done: typeof outcome) {
+    if (!tree || moving || !canMoveCard(manifest.id)) return;
+    if (store.getState().tabs.some((tab) => tab.path === edit.from && tab.dirty)) {
+      setOutcome(refusal("unsaved", edit.from));
       return;
+    }
     setMoving(true);
-    setError("");
     try {
-      const before = await platform.readTextFile(card.path);
-      if (!active.current || !canMoveCard(manifest.id))
-        throw new Error("Document unavailable for editing");
-      if (store.getState().tabs.some((tab) => tab.path === card.path && tab.dirty))
-        throw new UnsavedEdits();
-      if (statusOf({ properties: propertiesOf(before) }) !== statusOf(card))
-        throw new Error("Status changed");
-      const after = withStatus(before, status);
-      if (propertiesOf(after).status !== status) throw new Error("Invalid status edit");
-      await platform.applyDocumentEdit({ from: card.path, to: card.path, before, after });
-    } catch (e) {
-      const name = relativePath(folder, card.path);
-      setError(t(e instanceof UnsavedEdits ? "kanban.unsaved" : "kanban.failed", { name }));
+      const written = await store.writeFolderEdit(root, edit, (editor) => {
+        // Typing since the check above must not be lost: the store then reports a conflict.
+        if (editor.getText() !== edit.before) return false;
+        editor.replaceText(edit.after);
+        return true;
+      });
+      setOutcome(written ? done : refusal("unsaved", edit.from));
+    } catch {
+      setOutcome(refusal("failed", edit.from));
     } finally {
-      setRevision((r) => r + 1);
+      // Show what the file holds now, whether or not the move went through.
+      tree.index.changed([edit.from]);
       setMoving(false);
     }
   }
+
+  async function move({ document, status }: Card, to: KanbanColumn | undefined) {
+    if (!to?.status || columnOf(columns, status) === to) return;
+    const { path, text: before } = document;
+    let after = before;
+    try {
+      after = withStatus(before, to.status);
+    } catch {
+      // The board does not touch front matter it cannot edit safely.
+    }
+    if (propertiesOf(after).status !== to.status) {
+      setOutcome(refusal("failed", path));
+      return;
+    }
+    await write(
+      { from: path, to: path, before, after },
+      {
+        text: t("kanban.moved", { name: relativePath(root, path), column: to.label }),
+        undo: { from: path, to: path, before: after, after: before },
+      },
+    );
+  }
+
+  const undo = outcome?.undo;
   return (
     <FolderPluginPane
-      manifest={manifest}
-      widthClass="w-[32rem] max-w-[60%]"
-      granted={granted}
-      folder={folder}
-      failed={failed}
-      loading={!documents}
-      empty={!documents?.length}
-      needFolderText={t("plugin.propertyFolder")}
-      loadingText={t("plugin.loadingProperties")}
-      emptyText={t("plugin.noDocuments")}
+      {...props}
+      width="w-[32rem] max-w-[60%]"
+      state={state}
+      empty={cards.length === 0}
+      needFolderText="plugin.propertyFolder"
+      loadingText="plugin.loadingProperties"
+      emptyText="plugin.noDocuments"
       banner={
-        granted && error ? (
-          <p role="alert" className="mint-notice mint-notice-error">
-            {error}
-          </p>
-        ) : undefined
+        outcome && (
+          <Notice
+            tone={undo ? "info" : "error"}
+            actions={undo && [{ label: t("move.undo"), run: () => void write(undo, null) }]}
+          >
+            {outcome.text}
+          </Notice>
+        )
       }
     >
-      {folder && documents && (
-        <>
-          {!canWrite && <p className="mint-notice">{t("kanban.readOnly")}</p>}
-          <div className="flex min-h-36 gap-2">
-            {columns.map((column) => {
-              const cards = documents.filter(
-                (card) => columnOf(columns, statusOf(card)) === column,
-              );
+      {!mayMove && <p className="mint-notice">{t("kanban.readOnly")}</p>}
+      <div className="flex min-h-36 gap-2">
+        {board.map(({ column, shown }) => (
+          <section
+            key={column.status}
+            aria-label={column.label}
+            className="mint-panel w-36 shrink-0 p-2"
+            onDragOver={(e) => {
+              if (dragged.current && canWrite && column.status) e.preventDefault();
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              if (dragged.current) void move(dragged.current, column);
+              dragged.current = null;
+            }}
+          >
+            <div className="mb-2 flex min-h-5 items-center justify-between gap-2">
+              <h3 className="mint-group-title min-w-0 break-words">{column.label}</h3>
+              <span className="mint-badge">{shown.length}</span>
+            </div>
+            {shown.slice(0, limit).map((card) => {
+              const { path } = card.document;
+              const name = relativePath(root, path);
               return (
-                <section
-                  key={column.status}
-                  aria-label={column.label}
-                  className="mint-panel w-36 shrink-0 p-2"
-                  onDragOver={(e) => {
-                    if (dragged.current && canWrite && column.status) e.preventDefault();
+                <article
+                  key={path}
+                  draggable={canWrite}
+                  onDragStart={(e) => {
+                    dragged.current = card;
+                    e.dataTransfer.setData("text/plain", name);
+                    e.dataTransfer.effectAllowed = "move";
                   }}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    if (dragged.current) void move(dragged.current, column);
+                  onDragEnd={() => {
                     dragged.current = null;
                   }}
+                  className={`mint-card mb-1.5 p-2 last:mb-0 ${canWrite ? "cursor-grab" : ""}`}
                 >
-                  <div className="mb-2 flex min-h-5 items-center justify-between gap-2">
-                    <h3 className="mint-group-title min-w-0 break-words">{column.label}</h3>
-                    <span className="mint-badge">{cards.length}</span>
-                  </div>
-                  {cards.map((card) => {
-                    const name = relativePath(folder, card.path);
-                    return (
-                      <article
-                        key={card.path}
-                        draggable={canWrite && !moving}
-                        onDragStart={(e) => {
-                          dragged.current = card;
-                          e.dataTransfer.setData("text/plain", name);
-                          e.dataTransfer.effectAllowed = "move";
-                        }}
-                        onDragEnd={() => {
-                          dragged.current = null;
-                        }}
-                        className={`mint-card mb-1.5 p-2 last:mb-0 ${canWrite && !moving ? "cursor-grab" : ""}`}
-                      >
-                        <button
-                          type="button"
-                          className="block w-full break-all rounded-[3px] text-left text-[13px] leading-5 font-medium hover:underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-(--mint-accent)"
-                          onClick={() => {
-                            if (canReadFolder(manifest.id)) onOpen(card.path);
-                          }}
-                        >
-                          {name}
-                        </button>
-                        <select
-                          className="mint-field mt-2 min-h-6 w-full py-0 text-[12px]"
-                          aria-label={t("kanban.move", { name })}
-                          disabled={!canWrite || moving}
-                          value={column.status}
-                          onChange={(e) =>
-                            void move(
-                              card,
-                              columns.find((c) => c.status === e.target.value),
-                            )
-                          }
-                        >
-                          {columns
-                            .filter((c) => c.status || !column.status)
-                            .map((c) => (
-                              <option key={c.status} value={c.status} disabled={!c.status}>
-                                {c.label}
-                              </option>
-                            ))}
-                        </select>
-                      </article>
-                    );
-                  })}
-                </section>
+                  <button
+                    type="button"
+                    className="block w-full break-all rounded-[3px] text-left text-[13px] leading-5 font-medium hover:underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-(--mint-accent)"
+                    onClick={() => open(path)}
+                  >
+                    {name}
+                  </button>
+                  <select
+                    className="mint-field mt-2 min-h-6 w-full py-0 text-[12px]"
+                    aria-label={t("kanban.move", { name })}
+                    disabled={!canWrite}
+                    value={column.status}
+                    onChange={(e) =>
+                      void move(
+                        card,
+                        columns.find((c) => c.status === e.target.value),
+                      )
+                    }
+                  >
+                    {columns
+                      .filter((c) => c.status || !column.status)
+                      .map((c) => (
+                        <option key={c.status} value={c.status} disabled={!c.status}>
+                          {c.label}
+                        </option>
+                      ))}
+                  </select>
+                </article>
               );
             })}
-          </div>
-        </>
-      )}
+          </section>
+        ))}
+      </div>
+      {more}
     </FolderPluginPane>
   );
 }

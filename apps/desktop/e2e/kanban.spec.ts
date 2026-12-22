@@ -1,5 +1,12 @@
 import { expect, type Page, test } from "@playwright/test";
-import { externalWrite, launch, readFile, settingsPath } from "./memory-platform.ts";
+import {
+  externalWrite,
+  launch,
+  readFile,
+  runMenuItem,
+  settingsPath,
+  unreportedWrite,
+} from "./memory-platform.ts";
 
 const path = "/notes/trips/draft.md";
 const source =
@@ -59,7 +66,7 @@ test("after an external change a failed move shows the status actually on disk",
   const move = board.getByRole("combobox", { name: "Move trips/draft.md" });
   await expect(move).toBeEnabled();
   const changed = `${source.replace("'Draft'", "'In review'")}External edit.`;
-  await externalWrite(page, path, changed);
+  await unreportedWrite(page, path, changed);
   await move.selectOption("Done");
   await expect(board.getByRole("alert")).toContainText("trips/draft.md");
   await expect(
@@ -107,4 +114,36 @@ test("a card whose document has unsaved edits asks the writer to save it first",
     "trips/draft.md has unsaved changes. Save it, then move the card.",
   );
   expect(await readFile(page, path)).toBe(source);
+});
+
+test("moving a card can be undone and is kept in the document's history", async ({ page }) => {
+  const { board } = await openBoard(page);
+  await board.getByRole("combobox", { name: "Move trips/draft.md" }).selectOption("Done");
+  const offer = board.getByRole("status").filter({ hasText: "Moved trips/draft.md to Done." });
+  await expect(offer).toBeVisible();
+  await board.getByRole("button", { name: "trips/draft.md" }).click();
+  await expect(page.locator(".cm-content")).toContainText("Draft body");
+  await runMenuItem(page, "file.history");
+  const history = page.getByRole("dialog", { name: "Version History" });
+  await expect(history).toContainText(/Version \d/);
+  await history.getByRole("button", { name: "Close" }).click();
+  await offer.getByRole("button", { name: "Undo move" }).click();
+  await expect.poll(() => readFile(page, path)).toBe(source);
+  await expect(
+    board
+      .getByRole("region", { name: "Draft", exact: true })
+      .getByRole("button", { name: "trips/draft.md" }),
+  ).toBeVisible();
+  await expect(offer).toHaveCount(0);
+});
+
+test("the board follows a status that changes on disk", async ({ page }) => {
+  const { board } = await openBoard(page);
+  await expect(board.getByRole("region", { name: "Draft", exact: true })).toBeVisible();
+  await externalWrite(page, path, source.replace("'Draft'", "'In review'"));
+  await expect(
+    board
+      .getByRole("region", { name: "In review", exact: true })
+      .getByRole("button", { name: "trips/draft.md" }),
+  ).toBeVisible();
 });

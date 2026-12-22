@@ -1,5 +1,6 @@
+import { reasonOf } from "../errors.ts";
 import type { Platform, SettingsFile, SettingsValues } from "../platform/platform.ts";
-import { rulesOf } from "./kinds.ts";
+import { checkShortcuts, rulesOf } from "./kinds.ts";
 import {
   type SettingDefinition,
   type SettingKey,
@@ -13,8 +14,11 @@ export type SettingsIssue =
   | { readonly kind: "unreadable"; readonly reason: string }
   /** One value is not allowed: that setting keeps its last valid value. */
   | { readonly kind: "invalidValue"; readonly key: SettingKey }
+  /** The same for the shortcut of one command. */
+  | { readonly kind: "invalidShortcut"; readonly command: string }
   /** A key MINT does not know; it is ignored but kept in the file. */
   | { readonly kind: "unknownKey"; readonly key: string }
+  /** A change made in MINT applies to this session only. */
   | { readonly kind: "writeFailed"; readonly reason: string };
 
 export interface SettingsState {
@@ -42,8 +46,6 @@ export const defaultSettings = Object.fromEntries(
 
 export async function createSettingsStore(platform: Platform): Promise<SettingsStore> {
   const listeners = new Set<() => void>();
-  // The last valid file content, so unknown keys survive a write from the settings window.
-  let values: SettingsValues = {};
   let state: SettingsState = { settings: defaultSettings, issues: [], path: "" };
 
   const update = (next: Partial<SettingsState>) => {
@@ -56,8 +58,7 @@ export async function createSettingsStore(platform: Platform): Promise<SettingsS
       update({ issues: [{ kind: "unreadable", reason: file.message }] });
       return;
     }
-    values = file.status === "ok" ? file.values : {};
-    update(validate(values, state.settings));
+    update(validate(file.status === "ok" ? file.values : {}, state.settings));
   };
 
   // Listen before the first read so no change is missed in between.
@@ -68,7 +69,7 @@ export async function createSettingsStore(platform: Platform): Promise<SettingsS
     apply(file);
   } catch (e) {
     // Never keep the app from starting: run on defaults and say why.
-    apply({ status: "invalid", message: String(e) });
+    apply({ status: "invalid", message: reasonOf(e) });
   }
 
   return {
@@ -78,17 +79,17 @@ export async function createSettingsStore(platform: Platform): Promise<SettingsS
       return () => listeners.delete(listener);
     },
     async set(key, value) {
-      values = { ...values, [key]: value };
       update({
         settings: { ...state.settings, [key]: value },
-        issues: state.issues.filter((i) => !("key" in i && i.key === key)),
+        issues: state.issues.filter(
+          (i) => i.kind !== "writeFailed" && !("key" in i && i.key === key),
+        ),
       });
       try {
-        await platform.writeSettings(values);
+        await platform.patchSettings(key, value);
       } catch (e) {
-        update({
-          issues: [...state.issues, { kind: "writeFailed", reason: String(e) }],
-        });
+        const others = state.issues.filter((i) => i.kind !== "writeFailed");
+        update({ issues: [...others, { kind: "writeFailed", reason: reasonOf(e) }] });
       }
     },
   };
@@ -110,6 +111,12 @@ function validate(values: SettingsValues, previous: Settings) {
       settings[key] = previous[key];
       issues.push({ kind: "invalidValue", key });
     }
+  }
+  if ("shortcuts" in values && isValid(settingsSchema.shortcuts, values.shortcuts)) {
+    const checked = checkShortcuts(values.shortcuts as object, previous.shortcuts);
+    settings.shortcuts = checked.shortcuts;
+    for (const command of checked.invalid) issues.push({ kind: "invalidShortcut", command });
+    for (const id of checked.unknown) issues.push({ kind: "unknownKey", key: `shortcuts.${id}` });
   }
   for (const key of Object.keys(values)) {
     if (!(key in settingsSchema)) issues.push({ kind: "unknownKey", key });

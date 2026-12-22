@@ -1,13 +1,8 @@
 import type { DocumentLink } from "@mint/editor";
+import { reasonOf } from "../errors.ts";
 import type { Translate } from "../i18n/index.ts";
-import {
-  baseName,
-  documentExtensions,
-  isDocumentPath,
-  relativePath,
-  resolveFrom,
-} from "../paths.ts";
-import type { Platform } from "../platform/platform.ts";
+import { baseName, isDocumentPath, relativePath, resolveFrom } from "../paths.ts";
+import type { FolderIndex } from "./folder-index.ts";
 
 /** Fast key normalization: skips ICU `.normalize("NFC")` on pure-ASCII strings. */
 function normalizeWikiKey(name: string): string {
@@ -54,29 +49,29 @@ export function indexWikilinks(folder: string, paths: readonly string[]) {
   };
 }
 
+/** Where a link in `source` leads. Wikilinks are looked up in `index`, if they are recognised. */
 export async function resolveDocumentLink(
-  platform: Platform,
-  folder: string | null,
+  index: FolderIndex | null,
   source: string | null,
   link: DocumentLink,
   t: Translate,
 ): Promise<{ path: string | null } | { error: string }> {
   if (!link.path) return { path: source };
   if (!link.wikilink) return { path: source ? resolveFrom(source, link.path) : link.path };
-  if (!folder || !source) return { error: t("error.missingWikilink", { path: link.path }) };
+  if (!index || !source) return { error: t("error.missingWikilink", { path: link.path }) };
   try {
-    const paths = await platform.listFolderFiles(folder, documentExtensions);
-    const matches = indexWikilinks(folder, paths)(source, link.path);
+    const { root } = index;
+    const matches = indexWikilinks(root, await index.list())(source, link.path);
     if (!matches[0]) return { error: t("error.missingWikilink", { path: link.path }) };
     if (matches.length > 1)
       return {
         error: t("error.ambiguousWikilink", {
           path: link.path,
-          matches: matches.map((path) => relativePath(folder, path)).join(", "),
+          matches: matches.map((path) => relativePath(root, path)).join(", "),
         }),
       };
     return { path: matches[0] };
   } catch (error) {
-    return { error: t("error.open", { path: link.path, reason: String(error) }) };
+    return { error: t("error.open", { path: link.path, reason: reasonOf(error) }) };
   }
 }

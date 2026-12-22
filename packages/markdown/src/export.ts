@@ -179,16 +179,6 @@ export function renderHtml(markdown: string, dialect: Dialect, lines?: SectionLi
   return toHtml(renderHast(markdown, dialect, "app", lines));
 }
 
-/**
- * Render Markdown to the HTML fragment of an exported document. HTML written
- * in the document is kept as written, except what would run code when the
- * file is opened: `<script>` elements, `on…` event handler attributes and
- * `javascript:` URLs are removed.
- */
-export function renderExportHtml(markdown: string, dialect: Dialect): string {
-  return toHtml(renderHast(markdown, dialect, "export"));
-}
-
 function safeDecodeURIComponent(value: string): string {
   try {
     return decodeURIComponent(value);
@@ -258,6 +248,10 @@ function isScriptMetaRefresh(node: Element): boolean {
   return match ? isDangerousUrl(match[1], "meta") : false;
 }
 
+/**
+ * An exported file keeps the HTML written in the document, except what would run
+ * code when the file is opened.
+ */
 const withoutScripts: Plugin<[], Root> = () => (tree) => {
   visit(tree, "element", (node: Element, index, parent) => {
     if ((node.tagName === "script" || isScriptMetaRefresh(node)) && parent && index !== undefined) {

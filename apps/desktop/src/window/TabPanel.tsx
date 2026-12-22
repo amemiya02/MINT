@@ -1,6 +1,5 @@
-import type { CodeBlockRenderer, DocumentLink, LinkTarget, WordCount } from "@mint/editor";
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { Proofreading } from "../ai/Proofreading.tsx";
+import type { CodeBlockRenderer, DocumentLink, LinkTarget } from "@mint/editor";
+import { lazy, type ReactNode, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { WritingAssistant, type WritingAssistantRequest } from "../ai/WritingAssistant.tsx";
 import type {
   SavedWritingTask,
@@ -9,6 +8,7 @@ import type {
 } from "../ai/writing-tasks.ts";
 import { createImageHost, type ImageSaveFailure } from "../assets/image-host.ts";
 import { EditorPane } from "../EditorPane.tsx";
+import type { FolderIndex } from "../folder/folder-index.ts";
 import { resolveDocumentLink } from "../folder/wikilinks.ts";
 import { useT } from "../i18n/index.ts";
 import { isAbsolutePath, isDocumentPath } from "../paths.ts";
@@ -17,26 +17,27 @@ import { useDialect } from "../settings/useDialect.ts";
 import { useSettings, useSettingsStore } from "../settings/useSettings.ts";
 import { useTabStore } from "../tabs/context.ts";
 import { ExternalChangeNotice } from "../tabs/ExternalChangeNotice.tsx";
-import { tabName } from "../tabs/tab-name.ts";
 import type { Tab, TabStore } from "../tabs/tab-store.ts";
-import { FormattingToolbar, type ToolbarPosition } from "./FormattingToolbar.tsx";
-
+import { Notice } from "../ui/Notice.tsx";
+import { FormattingToolbar } from "./FormattingToolbar.tsx";
 import { LinkPreview } from "./LinkPreview.tsx";
+
+const Proofreading = lazy(async () => ({
+  default: (await import("../ai/Proofreading.tsx")).Proofreading,
+}));
 
 /** Every open tab keeps its editor mounted, so undo history and selection survive switching. */
 export function TabPanel({
   tab,
-  wikilinkFolder,
+  wikilinkIndex,
   onLinkError,
   codeBlockRenderers,
   active,
   visible,
-  toolbarPosition,
   platform,
   folder,
   askWriting,
   writingTaskRestore,
-  writingTaskListRevision,
   settingsOpen,
   onAskWriting,
   onWritingTasks,
@@ -45,21 +46,19 @@ export function TabPanel({
   onModeChange,
   onEditorChange,
   onEdited,
-  onWordCount,
   drafting,
 }: {
   readonly tab: Tab;
-  readonly wikilinkFolder: string | null;
+  /** The documents wikilinks lead to; `null` where they are not recognised. */
+  readonly wikilinkIndex: FolderIndex | null;
   readonly onLinkError: (message: string) => void;
   readonly codeBlockRenderers: readonly CodeBlockRenderer[];
   readonly active: boolean;
   readonly visible: boolean;
-  readonly toolbarPosition: ToolbarPosition;
   readonly platform: Platform;
   readonly folder: string | null;
   readonly askWriting: WritingAssistantRequest | null;
   readonly writingTaskRestore: WritingTaskOpenRequest | null;
-  readonly writingTaskListRevision: number;
   readonly settingsOpen: boolean;
   readonly onAskWriting: () => void;
   readonly onWritingTasks: () => void;
@@ -72,7 +71,6 @@ export function TabPanel({
   /** The tab's editor was created or destroyed. */
   readonly onEditorChange: () => void;
   readonly onEdited: (id: number) => void;
-  readonly onWordCount: (count: WordCount) => void;
   readonly drafting: ReactNode;
 }) {
   const store = useTabStore();
@@ -100,10 +98,10 @@ export function TabPanel({
   );
   const currentPath = useRef(path);
   currentPath.current = path;
-  const dialect = useDialect(wikilinkFolder !== null);
+  const dialect = useDialect(wikilinkIndex !== null);
   const t = useT();
   const settings = useSettingsStore();
-  const { proofreading, proofreadingModel } = useSettings().settings;
+  const { formattingToolbar, proofreading, proofreadingModel } = useSettings().settings;
   const editor = store.editor(id);
   const canProofread =
     active &&
@@ -128,7 +126,7 @@ export function TabPanel({
       } else if (!link.path && link.fragment) {
         store.revealHeading(id, link.fragment);
       } else {
-        const result = await resolveDocumentLink(platform, wikilinkFolder, path, link, t);
+        const result = await resolveDocumentLink(wikilinkIndex, path, link, t);
         if ("error" in result) onLinkError(result.error);
         else if (result.path && isAbsolutePath(result.path)) {
           void store.openDocument(
@@ -138,7 +136,7 @@ export function TabPanel({
         }
       }
     },
-    [platform, store, path, id, wikilinkFolder, onLinkError, t],
+    [platform, store, path, id, wikilinkIndex, onLinkError, t],
   );
   return (
     <div
@@ -156,7 +154,7 @@ export function TabPanel({
       {preview && active && (
         <LinkPreview
           key={JSON.stringify(preview)}
-          wikilinkFolder={wikilinkFolder}
+          wikilinkIndex={wikilinkIndex}
           source={tab}
           link={preview}
           platform={platform}
@@ -168,46 +166,38 @@ export function TabPanel({
       )}
       <ExternalChangeNotice tab={tab} />
       {imageFailure && (
-        <ImageSaveNotice failure={imageFailure} onDismiss={() => setImageFailure(null)} />
+        <Notice onDismiss={() => setImageFailure(null)}>
+          {imageFailure.folder === null
+            ? t("error.untitledImage")
+            : t("error.saveImage", { ...imageFailure, folder: imageFailure.folder })}
+        </Notice>
       )}
       {drafting}
       {editor && canProofread && (
-        <Proofreading
-          key={proofreadingModel}
-          editor={editor}
-          platform={platform}
-          modelId={proofreadingModel}
-        />
+        <Suspense>
+          <Proofreading key={proofreadingModel} editor={editor} modelId={proofreadingModel} />
+        </Suspense>
       )}
-      <div
-        className={`flex min-h-0 min-w-0 flex-1 ${toolbarPosition === "side" ? "flex-row" : "flex-col"}`}
-      >
-        {toolbarPosition !== "hidden" && <FormattingToolbar tab={tab} position={toolbarPosition} />}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        {formattingToolbar && <FormattingToolbar tab={tab} />}
         <WritingAssistant
           editor={editor}
-          name={tabName(t, tab)}
-          tabId={id}
-          path={path}
+          tab={tab}
           active={active}
-          platform={platform}
           folder={folder}
           askRequest={askWriting}
           taskRestore={writingTaskRestore}
-          taskListRevision={writingTaskListRevision}
           settingsOpen={settingsOpen}
           onAsk={onAskWriting}
           onTasks={onWritingTasks}
           onOpenReview={onOpenWritingReview}
           onActivate={activate}
           onSettings={onOpenSettings}
-          externalChange={!!tab.external}
-          refreshDisk={() => store.refreshDisk(id)}
         >
           <EditorPane
             codeBlockRenderers={codeBlockRenderers}
             text={tab.text}
             document={tab.document}
-            active={active}
             onReady={onReady}
             onChange={onChange}
             onModeChange={onModeChange}
@@ -218,38 +208,10 @@ export function TabPanel({
             }}
             writeClipboardText={platform.writeClipboardText}
             imageHost={imageHost}
-            onWordCount={onWordCount}
             dialect={dialect}
           />
         </WritingAssistant>
       </div>
-    </div>
-  );
-}
-
-/** Tells the user that a pasted or dropped image could not be saved in the asset folder. */
-function ImageSaveNotice(props: {
-  readonly failure: ImageSaveFailure;
-  readonly onDismiss: () => void;
-}) {
-  const t = useT();
-  return (
-    <div
-      role="alert"
-      className="mint-notice mint-notice-error mint-notice-bar flex items-start justify-between gap-3"
-    >
-      <span>
-        {props.failure.folder === null
-          ? t("error.untitledImage")
-          : t("error.saveImage", { ...props.failure, folder: props.failure.folder })}
-      </span>
-      <button
-        type="button"
-        onClick={props.onDismiss}
-        className="mint-btn mint-btn-sm -my-0.5 border-current/25 text-current"
-      >
-        {t("error.dismiss")}
-      </button>
     </div>
   );
 }

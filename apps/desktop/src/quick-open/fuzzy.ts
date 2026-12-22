@@ -15,6 +15,8 @@ export interface FuzzyMatch {
 
 export interface PreparedFuzzyTarget {
   readonly text: string;
+  /** The text in lower case, as long as the text itself. */
+  readonly lower: string;
   readonly nameStart: number;
   readonly mask: number;
   readonly nameMask: number;
@@ -43,44 +45,32 @@ function ensureBuffers(size: number) {
   }
 }
 
-function asciiLowerCode(code: number): number {
-  return code >= 65 && code <= 90 ? code + 32 : code;
-}
-
-function charBit(code: number): number {
-  const lc = asciiLowerCode(code);
-  if (lc >= 97 && lc <= 122) return 1 << (lc - 97);
-  if (lc >= 48 && lc <= 57) return 1 << (26 + ((lc - 48) % 6));
-  return 0;
-}
-
-function asciiMask(text: string, from = 0): number {
+function asciiMask(lower: string, from = 0): number {
   let mask = 0;
-  for (let i = from; i < text.length; i++) mask |= charBit(text.charCodeAt(i));
+  for (let i = from; i < lower.length; i++) {
+    const code = lower.charCodeAt(i);
+    if (code >= 97 && code <= 122) mask |= 1 << (code - 97);
+    else if (code >= 48 && code <= 57) mask |= 1 << (26 + ((code - 48) % 6));
+  }
   return mask;
 }
 
-function isAscii(text: string): boolean {
-  for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) >= 128) return false;
-  return true;
+/** Lower case, one unit for each unit of `text`: a few letters ("İ") would otherwise get longer. */
+function lowerCase(text: string): string {
+  const lower = text.toLowerCase();
+  if (lower.length === text.length) return lower;
+  return Array.from(text, (char) => {
+    const small = char.toLowerCase();
+    return small.length === char.length ? small : char;
+  }).join("");
 }
+
+const separators = new Set([..." /\\_.-\t\n\r"].map((char) => char.charCodeAt(0)));
 
 function isWordStart(text: string, index: number): boolean {
   if (index === 0) return true;
   const b = text.charCodeAt(index - 1);
-  if (
-    b === 32 ||
-    b === 47 ||
-    b === 92 ||
-    b === 95 ||
-    b === 46 ||
-    b === 45 ||
-    b === 9 ||
-    b === 10 ||
-    b === 13
-  ) {
-    return true;
-  }
+  if (separators.has(b)) return true;
   const h = text.charCodeAt(index);
   if (b < 128 && h < 128) return !(b >= 65 && b <= 90) && h >= 65 && h <= 90;
   const before = text.charAt(index - 1);
@@ -92,12 +82,8 @@ function isWordStart(text: string, index: number): boolean {
 /** Precompute filename offset and 32-bit ASCII bitmasks for repeated queries over static lists. */
 export function prepareFuzzyTarget(text: string): PreparedFuzzyTarget {
   const nameStart = lastSeparator(text) + 1;
-  return {
-    text,
-    nameStart,
-    mask: asciiMask(text, 0),
-    nameMask: asciiMask(text, nameStart),
-  };
+  const lower = lowerCase(text);
+  return { text, lower, nameStart, mask: asciiMask(lower), nameMask: asciiMask(lower, nameStart) };
 }
 
 /**
@@ -106,45 +92,19 @@ export function prepareFuzzyTarget(text: string): PreparedFuzzyTarget {
  */
 function alignWindow(
   needle: string,
-  text: string,
-  hay: string | null,
+  { text, lower }: PreparedFuzzyTarget,
   baseOffset: number,
 ): FuzzyMatch | null {
   const n = needle.length;
-  const endLimit = hay ? hay.length : text.length;
-  if (n > endLimit - baseOffset) return null;
+  if (n > text.length - baseOffset) return null;
 
-  // Forward subsequence check + earliest start of needle[0].
-  let first0 = -1;
-  let ni = 0;
-  let nc = needle.charCodeAt(0);
-  if (hay) {
-    for (let i = baseOffset; i < endLimit; i++) {
-      if (hay.charCodeAt(i) === nc) {
-        if (ni === 0) first0 = i;
-        if (++ni === n) break;
-        nc = needle.charCodeAt(ni);
-      }
-    }
-  } else {
-    for (let i = baseOffset; i < endLimit; i++) {
-      if (asciiLowerCode(text.charCodeAt(i)) === nc) {
-        if (ni === 0) first0 = i;
-        if (++ni === n) break;
-        nc = needle.charCodeAt(ni);
-      }
-    }
+  // Do all the letters appear in order? Start from the first place of the first one.
+  const first0 = lower.indexOf(needle.charAt(0), baseOffset);
+  for (let i = 0, at = baseOffset; i < n; i++, at++) {
+    at = lower.indexOf(needle.charAt(i), at);
+    if (at < 0) return null;
   }
-  if (ni < n) return null;
-
-  // Backward scan to tighten the DP window to `[first0 .. lastEnd]`.
-  let lastEnd = endLimit - 1;
-  const lastChar = needle.charCodeAt(n - 1);
-  if (hay) {
-    while (lastEnd >= first0 && hay.charCodeAt(lastEnd) !== lastChar) lastEnd--;
-  } else {
-    while (lastEnd >= first0 && asciiLowerCode(text.charCodeAt(lastEnd)) !== lastChar) lastEnd--;
-  }
+  const lastEnd = lower.lastIndexOf(needle.charAt(n - 1));
 
   const offset = first0;
   const m = lastEnd - first0 + 1;
@@ -169,8 +129,7 @@ function alignWindow(
           bestBeforeAt = j - 2;
         }
       }
-      const c = hay ? hay.charCodeAt(offset + j) : asciiLowerCode(text.charCodeAt(offset + j));
-      if (c !== ch) continue;
+      if (lower.charCodeAt(offset + j) !== ch) continue;
       const posInSeg = offset - baseOffset + j;
       const own = 1 + (posInSeg === 0 || isWordStart(text, offset + j) ? wordStartBonus : 0);
       if (i === 0) {
@@ -211,35 +170,21 @@ function alignWindow(
 /** Precompile a query once when matching against many candidates (Quick Open, Command Palette). */
 export function createFuzzyMatcher(query: string): FuzzyMatcher {
   const needle = query.replace(/\s+/g, "").toLowerCase();
-  if (needle === "") {
-    const emptyMatch: FuzzyMatch = { score: 0, positions: [] };
-    return { empty: true, match: () => emptyMatch, matchPrepared: () => emptyMatch };
-  }
-  const asciiNeedle = isAscii(needle);
-  const needleMask = asciiMask(needle, 0);
+  const needleMask = asciiMask(needle);
 
-  function matchInternal(text: string, nameStart: number, nameMask?: number): FuzzyMatch | null {
-    if (needle.length > text.length) return null;
-    // Fast ASCII zero-alloc path when needle is ASCII (avoids allocating `text.toLowerCase()`).
-    const hay = asciiNeedle ? null : text.toLowerCase();
-    if (nameMask === undefined || (nameMask & needleMask) === needleMask) {
-      const inName = alignWindow(needle, text, hay, nameStart);
+  function matchPrepared(target: PreparedFuzzyTarget): FuzzyMatch | null {
+    if (needle === "") return { score: 0, positions: [] };
+    if ((target.mask & needleMask) !== needleMask) return null;
+    if ((target.nameMask & needleMask) === needleMask) {
+      const inName = alignWindow(needle, target, target.nameStart);
       if (inName) return { score: inName.score + fileNameBonus, positions: inName.positions };
     }
-    return alignWindow(needle, text, hay, 0);
+    return alignWindow(needle, target, 0);
   }
 
   return {
-    empty: false,
-    match: (text) => matchInternal(text, lastSeparator(text) + 1),
-    matchPrepared: (target) => {
-      if ((target.mask & needleMask) !== needleMask) return null;
-      return matchInternal(target.text, target.nameStart, target.nameMask);
-    },
+    empty: needle === "",
+    match: (text) => matchPrepared(prepareFuzzyTarget(text)),
+    matchPrepared,
   };
-}
-
-/** Match `query` against `path`, or `null` if its letters do not all appear in order. */
-export function fuzzyMatch(query: string, path: string): FuzzyMatch | null {
-  return createFuzzyMatcher(query).match(path);
 }

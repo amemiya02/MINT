@@ -2,7 +2,9 @@ import { renderHtml } from "@mint/markdown";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useT } from "../i18n/index.ts";
 import { useDialect } from "../settings/useDialect.ts";
+import { Button } from "../ui/controls.tsx";
 import { Icon, type IconName } from "../ui/Icon.tsx";
+import { InlineMessage } from "./InlineMessage.tsx";
 import type { EditStatus } from "./writing-tasks.ts";
 
 export function ProposedSelectionEdit({
@@ -54,13 +56,8 @@ export function ProposedSelectionEdit({
 }) {
   const t = useT();
   const [rewriting, setRewriting] = useState(false);
-  const [instruction, setInstruction] = useState("");
-  const input = useRef<HTMLInputElement>(null);
   const proposal = useRef<HTMLFieldSetElement>(null);
   const restoring = useRef(false);
-  useEffect(() => {
-    if (rewriting) input.current?.focus();
-  }, [rewriting]);
   useEffect(() => {
     if (status !== "preview" || !restoring.current) return;
     restoring.current = false;
@@ -68,18 +65,16 @@ export function ProposedSelectionEdit({
   }, [status]);
 
   const restore = onRestore && (
-    <button
-      type="button"
-      className="mint-btn"
+    <Button
+      icon="undo"
       disabled={busy}
       onClick={() => {
         restoring.current = !review;
         onRestore();
       }}
     >
-      <Icon name="undo" size={14} />
       {t("writing.review.restore")}
-    </button>
+    </Button>
   );
   const statusBadge = `mint-badge h-auto min-h-[18px] max-w-full py-0.5 whitespace-normal ${
     status === "applied" ? "mint-badge-success" : ""
@@ -198,89 +193,53 @@ export function ProposedSelectionEdit({
         )}
         <div className="flex flex-wrap gap-1.5 empty:hidden">
           {onApply && (
-            <button
-              type="button"
-              className="mint-btn mint-btn-accept"
+            <Button
+              icon="check"
+              className="mint-btn-accept"
               disabled={busy || applyDisabled}
               onClick={onApply}
             >
-              <Icon name="check" size={14} />
               {t(current === undefined ? "writing.edit.apply" : "writing.edit.applyCompared")}
-            </button>
+            </Button>
           )}
           {onDiscard && (
-            <button
-              type="button"
-              className="mint-btn mint-btn-danger"
-              disabled={busy}
-              onClick={onDiscard}
-            >
-              <Icon name="close" size={14} />
+            <Button icon="close" className="mint-btn-danger" disabled={busy} onClick={onDiscard}>
               {t(replyExcerpt ? "writing.reply.dismissComparison" : "writing.edit.discard")}
-            </button>
+            </Button>
           )}
           {restore}
           {onRevert && (
-            <button type="button" className="mint-btn" disabled={busy} onClick={onRevert}>
-              <Icon name="undo" size={14} />
+            <Button icon="undo" disabled={busy} onClick={onRevert}>
               {t(comparingReversion ? "writing.edit.revertCompared" : "writing.edit.revert")}
-            </button>
+            </Button>
           )}
           {onKeepCurrent && (
-            <button type="button" className="mint-btn" disabled={busy} onClick={onKeepCurrent}>
+            <Button disabled={busy} onClick={onKeepCurrent}>
               {t("writing.edit.keepCurrent")}
-            </button>
+            </Button>
           )}
           {onRewrite && !rewriting && (
-            <button
-              type="button"
-              className="mint-btn mint-btn-ghost"
+            <Button
+              icon="comment"
+              className="mint-btn-ghost"
               disabled={busy}
               onClick={() => setRewriting(true)}
             >
-              <Icon name="comment" size={14} />
               {t("writing.edit.rewrite")}
-            </button>
+            </Button>
           )}
         </div>
         {rewriting && onRewrite && recipient && (
-          <form
-            className="mint-composer"
-            onSubmit={async (event) => {
-              event.preventDefault();
-              if (!instruction.trim() || busy) return;
-              if (await onRewrite(instruction.trim())) {
-                setRewriting(false);
-                setInstruction("");
-              }
+          <InlineMessage
+            label={t("writing.edit.rewriteInstruction")}
+            hint={t("writing.edit.rewriteContext", { recipient })}
+            submit={t("writing.edit.sendRewrite")}
+            icon="arrowUp"
+            disabled={busy}
+            onSubmit={async (instruction) => {
+              if (await onRewrite(instruction)) setRewriting(false);
             }}
-          >
-            <label className="block">
-              <span className="mint-label block px-3 pt-2">
-                {t("writing.edit.rewriteInstruction")}
-              </span>
-              <input
-                ref={input}
-                className="mint-composer-input min-h-0 pt-1"
-                value={instruction}
-                disabled={busy}
-                onChange={(event) => setInstruction(event.target.value)}
-              />
-            </label>
-            <div className="mint-composer-bar">
-              <p className="mint-hint min-w-0 flex-1">
-                {t("writing.edit.rewriteContext", { recipient })}
-              </p>
-              <button
-                type="submit"
-                className="mint-btn mint-btn-primary mint-btn-sm"
-                disabled={busy || !instruction.trim()}
-              >
-                <Icon name="arrowUp" size={13} />
-                {t("writing.edit.sendRewrite")}
-              </button>
-            </div>
-          </form>
+          />
         )}
         {conversation}
       </div>

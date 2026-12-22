@@ -5,6 +5,7 @@ import {
   Facet,
   type Range,
   StateField,
+  type Text,
   type Transaction,
 } from "@codemirror/state";
 import {
@@ -14,7 +15,7 @@ import {
   ViewPlugin,
   type ViewUpdate,
 } from "@codemirror/view";
-import type { SyntaxNode, Tree } from "@lezer/common";
+import { type SyntaxNode, Tree } from "@lezer/common";
 
 /**
  * Live preview: the document stays the Markdown source, and syntax nodes are
@@ -122,16 +123,15 @@ function buildRanges(
   scope: "inline" | "block",
   ranges: readonly Span[],
   restrictToRanges = false,
-): { decorations: Range<Decoration>[]; sawToc: boolean } {
+): Range<Decoration>[] {
   const index = getRendererIndex(state.facet(previewRenderer));
   if (scope === "inline" ? !index.hasInline : !index.hasBlock) {
-    return { decorations: [], sawToc: false };
+    return [];
   }
   const { byNode } = index;
   const decorations: Range<Decoration>[] = [];
   const selection = state.selection.ranges;
   const selLines = scope === "block" ? selectedLineSpans(state) : null;
-  let sawToc = false;
 
   const context: PreviewContext = {
     state,
@@ -168,7 +168,6 @@ function buildRanges(
         if (restrictToRanges && ref.name !== "Document" && (ref.from < from || ref.to > to)) {
           return false;
         }
-        if (ref.name === "TableOfContents") sawToc = true;
         const candidates = byNode.get(ref.name);
         if (!candidates) return;
         const node = ref.node;
@@ -178,7 +177,7 @@ function buildRanges(
       },
     });
   }
-  return { decorations, sawToc };
+  return decorations;
 }
 
 function build(
@@ -186,7 +185,7 @@ function build(
   scope: "inline" | "block",
   ranges: readonly Span[],
 ): DecorationSet {
-  const { decorations } = buildRanges(state, scope, ranges);
+  const decorations = buildRanges(state, scope, ranges);
   return decorations.length === 0 ? Decoration.none : Decoration.set(decorations, true);
 }
 
@@ -311,6 +310,50 @@ function dirtySpansForUpdate(
   return mergeSpans(rawDirty);
 }
 
+/** The top-level blocks of `tree` by position. Lezer keeps long lists of them in nested groups. */
+function topBlocks(tree: Tree): Map<number, Tree> {
+  const blocks = new Map<number, Tree>();
+  const visit = (group: Tree, start: number) => {
+    group.children.forEach((child, i) => {
+      if (!(child instanceof Tree)) return;
+      const from = start + (group.positions[i] as number);
+      if (child.type.isAnonymous) visit(child, from);
+      else blocks.set(from, child);
+    });
+  };
+  visit(tree, 0);
+  return blocks;
+}
+
+/**
+ * The blocks a parse without an edit has added or read differently. Every other
+ * block is the same `Tree` object in the same place, and so are its decorations.
+ */
+function reparsedSpans(oldTree: Tree, newTree: Tree, doc: Text): Span[] {
+  const spans: Span[] = [];
+  const before = topBlocks(oldTree);
+  const after = topBlocks(newTree);
+  const compare = (blocks: Map<number, Tree>, others: Map<number, Tree>) => {
+    // Neighbours form one span: after a long parse there are thousands of them.
+    let span: { from: number; to: number } | null = null;
+    for (const [from, block] of blocks) {
+      if (others.get(from) === block) {
+        span = null;
+        continue;
+      }
+      const to = doc.lineAt(Math.min(from + block.length, doc.length)).to;
+      if (span) span.to = to;
+      else {
+        span = { from: doc.lineAt(from).from, to };
+        spans.push(span);
+      }
+    }
+  };
+  compare(after, before);
+  compare(before, after);
+  return spans;
+}
+
 const inlinePreview = ViewPlugin.fromClass(
   class {
     decorations: DecorationSet;
@@ -356,7 +399,7 @@ const inlinePreview = ViewPlugin.fromClass(
         this.decorations = base;
         return;
       }
-      const { decorations: added } = buildRanges(state, "inline", clipped, true);
+      const added = buildRanges(state, "inline", clipped, true);
       const hadOld = hasDecorationInSpans(base, clipped);
       if (!hadOld && added.length === 0) {
         this.decorations = base;
@@ -383,57 +426,32 @@ const inlinePreview = ViewPlugin.fromClass(
   },
 );
 
-interface BlockState {
-  readonly decorations: DecorationSet;
-  readonly hasToc: boolean;
-}
-
-function fullBlockState(state: EditorState): BlockState {
-  const { decorations, sawToc } = buildRanges(state, "block", [{ from: 0, to: state.doc.length }]);
-  return {
-    decorations: decorations.length === 0 ? Decoration.none : Decoration.set(decorations, true),
-    hasToc: sawToc,
-  };
-}
-
-const blockPreview = StateField.define<BlockState>({
-  create: (state) => fullBlockState(state),
+const blockPreview = StateField.define<DecorationSet>({
+  create: (state) => build(state, "block", [{ from: 0, to: state.doc.length }]),
   update(prev, tr) {
     if (!needsRebuild(tr, tr.startState)) return prev;
-    const state = tr.state;
-    const startState = tr.startState;
-    const oldTree = syntaxTree(startState);
-    const newTree = syntaxTree(state);
-
-    // Full rebuild on renderer facet changes, TOC documents on edits/reparse, or background parse finish.
-    if (
-      state.facet(previewRenderer) !== startState.facet(previewRenderer) ||
-      (prev.hasToc && (tr.docChanged || newTree !== oldTree)) ||
-      (!tr.docChanged && newTree !== oldTree)
-    ) {
-      return fullBlockState(state);
+    const { state, startState } = tr;
+    if (state.facet(previewRenderer) !== startState.facet(previewRenderer)) {
+      return build(state, "block", [{ from: 0, to: state.doc.length }]);
     }
 
-    const dirty = dirtySpansForUpdate(startState, state, tr.changes, tr.docChanged);
-    const base = tr.docChanged ? prev.decorations.map(tr.changes) : prev.decorations;
-    const { decorations: added, sawToc } = buildRanges(state, "block", dirty, true);
+    let dirty = dirtySpansForUpdate(startState, state, tr.changes, tr.docChanged);
+    if (!tr.docChanged && syntaxTree(state) !== syntaxTree(startState)) {
+      const reparsed = reparsedSpans(syntaxTree(startState), syntaxTree(state), state.doc);
+      dirty = mergeSpans([...dirty, ...reparsed]);
+    }
+    const base = prev.map(tr.changes);
+    const added = buildRanges(state, "block", dirty, true);
     const hadOld = hasDecorationInSpans(base, dirty);
-
     // Fast path: selection moved within plain prose with no block widgets old or new.
-    if (!hadOld && added.length === 0) {
-      return base === prev.decorations && !sawToc
-        ? prev
-        : { decorations: base, hasToc: prev.hasToc || sawToc };
-    }
-
-    const updated = base.update({
+    if (!hadOld && added.length === 0) return base;
+    return base.update({
       filter: hadOld ? (from, to) => !overlapsAny(dirty, from, to) : undefined,
       add: added,
       sort: true,
     });
-    return { decorations: updated, hasToc: prev.hasToc || sawToc };
   },
-  provide: (field) => EditorView.decorations.from(field, (s) => s.decorations),
+  provide: (field) => EditorView.decorations.from(field),
 });
 
 const previewTheme = EditorView.baseTheme({

@@ -1,64 +1,75 @@
 import type { ReactNode } from "react";
-import { useT } from "../i18n/index.ts";
-import type { PluginManifest } from "./host.ts";
+import type { FolderTree } from "../folder/file-tree.ts";
+import type { FolderState } from "../folder/useFolderValues.ts";
+import { type MessageKey, useT } from "../i18n/index.ts";
+import type { DocumentLocation } from "../tabs/tab-store.ts";
+import { ErrorNotice } from "../ui/controls.tsx";
+import { Pane, PaneBody } from "../ui/Pane.tsx";
+import { canReadFolder, type PluginManifest } from "./host.ts";
 import { pluginName } from "./Plugins.tsx";
 
-export interface FolderPluginPaneProps {
+/** What every folder-level plugin gets from the window. */
+export interface FolderViewProps {
   readonly manifest: PluginManifest;
-  readonly widthClass: string;
+  /** Whether the user lets the plugin read the folder. */
   readonly granted: boolean;
-  readonly folder: string | null | undefined;
-  readonly failed: boolean;
-  readonly loading: boolean;
-  readonly empty: boolean;
-  readonly needFolderText: string;
-  readonly loadingText: string;
-  readonly emptyText: string;
-  readonly banner?: ReactNode;
-  readonly children: ReactNode;
+  readonly tree: FolderTree | null;
+  readonly onOpen: (path: string, location?: DocumentLocation) => void;
 }
 
-/** Shared sidebar pane shell and 5-state availability gate for folder-level plugins. */
+/** The part of the window a plugin may use: the documents to read, and opening one of them. */
+export function permittedFolder({ manifest, granted, tree, onOpen }: FolderViewProps) {
+  const open: typeof onOpen = (path, location) => {
+    if (canReadFolder(manifest.id)) onOpen(path, location);
+  };
+  return { index: granted && tree ? tree.index : null, root: tree?.root ?? "", open };
+}
+
+/** The pane of a folder-level plugin, which says why there is nothing to show if there is not. */
 export function FolderPluginPane({
   manifest,
-  widthClass,
   granted,
-  folder,
-  failed,
-  loading,
+  tree,
+  width,
+  state,
   empty,
   needFolderText,
   loadingText,
   emptyText,
   banner,
   children,
-}: FolderPluginPaneProps) {
+}: Omit<FolderViewProps, "onOpen"> & {
+  readonly width: string;
+  readonly state: FolderState;
+  /** Whether the folder holds nothing for this plugin. */
+  readonly empty: boolean;
+  readonly needFolderText: MessageKey;
+  readonly loadingText: MessageKey;
+  readonly emptyText: MessageKey;
+  /** A notice above what the pane shows. */
+  readonly banner?: ReactNode;
+  readonly children: ReactNode;
+}) {
   const t = useT();
-  const title = pluginName(manifest, t);
+  const problem = !granted
+    ? "plugin.folderDenied"
+    : tree && state === "error" && "plugin.folderError";
   return (
-    <aside
-      aria-label={title}
-      className={`mint-scroll flex h-full shrink-0 flex-col gap-2 overflow-auto border-r border-(--mint-line) bg-(--mint-sidebar-bg) p-2 text-[13px] ${widthClass}`}
-    >
-      <h2 className="mint-pane-title px-2 py-1">{title}</h2>
-      {banner}
-      {!granted ? (
-        <p role="alert" className="mint-notice mint-notice-error">
-          {t("plugin.folderDenied")}
-        </p>
-      ) : !folder ? (
-        <p className="mint-hint px-2">{needFolderText}</p>
-      ) : failed ? (
-        <p role="alert" className="mint-notice mint-notice-error">
-          {t("plugin.folderError")}
-        </p>
-      ) : loading ? (
-        <p className="mint-working px-2">{loadingText}</p>
-      ) : empty ? (
-        <p className="mint-hint px-2">{emptyText}</p>
-      ) : (
-        children
-      )}
-    </aside>
+    <Pane title={pluginName(manifest, t)} width={width}>
+      {granted && banner}
+      <PaneBody>
+        {problem ? (
+          <ErrorNotice message={problem} />
+        ) : !tree ? (
+          <p className="mint-hint px-2">{t(needFolderText)}</p>
+        ) : state === "loading" ? (
+          <p className="mint-working px-2">{t(loadingText)}</p>
+        ) : empty ? (
+          <p className="mint-hint px-2">{t(emptyText)}</p>
+        ) : (
+          children
+        )}
+      </PaneBody>
+    </Pane>
   );
 }

@@ -6,6 +6,7 @@ import {
   externalWrite,
   files,
   launch,
+  openAllWritingTasks,
   readFile,
   runMenuItem,
   settingsPath,
@@ -167,7 +168,7 @@ test("an authorized folder batch continues after a collision and retries only un
         { path: "/book/draft.md", kind: "file" },
       ],
     });
-    await runMenuItem(recovered, "edit.allWritingTasks");
+    await openAllWritingTasks(recovered);
     await recovered.getByRole("button", { name: instruction, exact: true }).click();
     const changes = recovered.getByRole("region", { name: "Folder changes" });
     await expect(changes.getByRole("group", { name: "Modify draft.md" })).toContainText("Written");
@@ -193,7 +194,7 @@ test("an authorized folder batch continues after a collision and retries only un
   expect(await readFile(page, "/book/notes.md")).toBe("# Notes\n");
   expect(requestPaths).toEqual([targets]);
 
-  await runMenuItem(page, "edit.allWritingTasks");
+  await openAllWritingTasks(page);
   await expect(page.getByRole("button", { name: instruction, exact: true })).toBeVisible();
   const savedTasks = await page.evaluate(() =>
     (
@@ -219,7 +220,7 @@ test("an authorized folder batch continues after a collision and retries only un
         { path: "/book/draft.md", kind: "file" },
       ],
     });
-    await runMenuItem(resumed, "edit.allWritingTasks");
+    await openAllWritingTasks(resumed);
     await resumed.getByRole("button", { name: instruction, exact: true }).click();
     const saved = resumed.getByRole("region", { name: "Folder changes" });
     await saved.getByRole("button", { name: "Revert all task edits" }).click({ timeout: 5000 });

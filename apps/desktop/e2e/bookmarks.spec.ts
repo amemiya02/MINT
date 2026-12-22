@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { launch, listPaths, readFile } from "./memory-platform.ts";
+import { launch, listPaths, readFile, restart } from "./memory-platform.ts";
 
 test("bookmark and open same-named documents by path, then remove just one", async ({ page }) => {
   const draft = "/notes/draft/report.md";
@@ -44,7 +44,7 @@ test("reopen a bookmarked document after restarting and keep its removal across 
   await panel.getByRole("button", { name: "Bookmark current document" }).click();
   await expect(entry).toBeVisible();
 
-  await page.reload();
+  await restart(page);
   await bookmarks.click();
   await expect(entry).toBeVisible();
   await entry.press("Enter");
@@ -52,8 +52,34 @@ test("reopen a bookmarked document after restarting and keep its removal across 
   await panel.getByRole("button", { name: `Remove bookmark for ${path}` }).click();
   await expect(entry).toHaveCount(0);
 
-  await page.reload();
+  await restart(page);
   await bookmarks.click();
   await expect(panel).toContainText("No bookmarks yet.");
   await expect(entry).toHaveCount(0);
+});
+
+test("a bookmark follows its document when a folder around it is renamed", async ({ page }) => {
+  await launch(page, {
+    files: { "/notes/draft/report.md": "Report" },
+    openFolderDialogResults: ["/notes"],
+    locale: "en-US",
+  });
+  await page.getByRole("button", { name: "Open Folder…" }).click();
+  const tools = page.getByRole("navigation", { name: "Document tools" });
+  await page.getByRole("treeitem", { name: "draft" }).click();
+  await page.getByRole("treeitem", { name: "report.md" }).click();
+  await tools.getByRole("button", { name: "Bookmarks" }).click();
+  await page.getByRole("button", { name: "Bookmark current document" }).click();
+  await tools.getByRole("button", { name: "Files" }).click();
+  await page.getByRole("treeitem", { name: "draft" }).press("F2");
+  const name = page.getByRole("textbox", { name: "Name" });
+  await name.fill("final");
+  await name.press("Enter");
+  await expect(page.getByRole("treeitem", { name: "final" })).toBeVisible();
+  await tools.getByRole("button", { name: "Bookmarks" }).click();
+  const panel = page.getByRole("complementary", { name: "Bookmarks" });
+  await expect(
+    panel.getByRole("button", { name: "/notes/final/report.md", exact: true }),
+  ).toBeVisible();
+  await expect(panel.getByRole("listitem")).toHaveCount(1);
 });

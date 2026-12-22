@@ -2,6 +2,7 @@ import { expect, type Page, test } from "@playwright/test";
 import {
   externalWrite,
   launch,
+  paneRows,
   pickFile,
   readFile,
   runMenuItem,
@@ -67,7 +68,7 @@ test("the graph opens both ends of an actual reference at the same occurrence as
     )
     .toContain("Results");
   await page.getByRole("button", { name: "Backlinks", exact: true }).click();
-  const backlinks = page.getByRole("complementary", { name: "Backlinks" }).getByRole("button");
+  const backlinks = paneRows(page.getByRole("complementary", { name: "Backlinks" }));
   await expect(backlinks).toHaveCount(1);
   await backlinks.filter({ hasText: "draft.md" }).click();
   await expect
@@ -109,7 +110,7 @@ test("the folder read grant controls graph access and disabling it removes the s
   const { graph, settings, plugin, entry } = await installGraph(page, false);
   const denied = graph.getByRole("alert");
   await expect(denied).toHaveText("Permission to read the current folder was denied.");
-  await expect(graph.getByRole("button")).toHaveCount(0);
+  await expect(paneRows(graph)).toHaveCount(0);
   async function setting(action: string) {
     await page.keyboard.press("ControlOrMeta+,");
     await plugin.getByRole("button", { name: action, exact: true }).click();
@@ -119,7 +120,7 @@ test("the folder read grant controls graph access and disabling it removes the s
   await expect(graph.getByRole("listitem")).toHaveCount(1);
   await setting("Revoke access");
   await expect(denied).toBeVisible();
-  await expect(graph.getByRole("button")).toHaveCount(0);
+  await expect(paneRows(graph)).toHaveCount(0);
   await setting("Disable");
   await expect(graph).toHaveCount(0);
   await expect(entry).toHaveCount(0);
@@ -162,5 +163,5 @@ test("an imported graph package follows the current folder", async ({ page }) =>
   await page.getByRole("treeitem", { name: "notes.md" }).waitFor();
   await entry.click();
   await expect(graph).toContainText("No document references in this folder.");
-  await expect(graph.getByRole("button")).toHaveCount(0);
+  await expect(paneRows(graph)).toHaveCount(0);
 });

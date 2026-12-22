@@ -4,8 +4,8 @@ import { isAbsolutePath, isDocumentPath, joinPath, resolveFrom } from "../paths.
 import type { Platform } from "../platform/platform.ts";
 import type { TabStore } from "../tabs/tab-store.ts";
 import { selectionEdits } from "./selection-edits.ts";
+import { mapReviewRanges } from "./session/review-ranges.ts";
 import type { TaskCopyChange, TaskCopyDocument } from "./writing-sender.ts";
-import { mapReviewRanges } from "./writing-tasks.ts";
 
 export type FolderChange = TaskCopyChange & {
   readonly before?: string;
@@ -127,33 +127,46 @@ function preserveSource(before: string, text: string) {
   return parts.join("") + before.slice(end);
 }
 
-/** Open manuscript edits use the shared editor and its normal save mode. */
+export type FolderChangeProblem = "failed" | "conflict" | "saveFirst" | "missingDependency";
+
+/**
+ * Write one change the author accepted, unless its links or its original text are gone. Edits of
+ * an open manuscript go through its editor and are saved the way the author saves.
+ */
 export async function applyFolderChange(
   platform: Platform,
   store: TabStore,
   root: string,
-  change: FolderChange,
-): Promise<"applied" | "conflict" | "saveFirst"> {
-  const { path, from, before, text } = change;
+  { path, from, before, text, requires }: FolderChange,
+): Promise<"applied" | FolderChangeProblem> {
+  try {
+    await Promise.all(requires.map((path) => platform.readTextFile(joinPath(root, path))));
+  } catch {
+    return "missingDependency";
+  }
   const to = joinPath(root, path);
   const source = joinPath(root, from ?? path);
   const open = () => store.getState().tabs.find((tab) => tab.path === source);
   const tab = open();
-  if (before !== undefined && tab) {
-    if (!(await store.refreshDisk(tab.id))) return "conflict";
-    const liveTab = open();
-    if (!liveTab) return "conflict";
-    const editor = store.editor(liveTab.id);
-    if (!editor || editor.getText() !== before) return "conflict";
-    if (from === undefined) {
-      replaceFolderText(editor, before, text);
-      return "applied";
+  try {
+    if (before !== undefined && tab) {
+      const live = (await store.refreshDisk(tab.id)) ? open() : undefined;
+      const editor = live && store.editor(live.id);
+      if (editor?.getText() !== before) return "conflict";
+      if (from === undefined) {
+        replaceFolderText(editor, before, text);
+        return "applied";
+      }
+      if (live?.dirty) return "saveFirst";
     }
-    if (liveTab.dirty) return "saveFirst";
+    return await store.changeFiles([source], async () => {
+      await platform.applyFolderDocumentEdit(root, { from: source, to, before, after: text });
+      if (from !== undefined) store.pathRenamed(source, to);
+      return "applied" as const;
+    });
+  } catch {
+    return "failed";
   }
-  await platform.applyFolderDocumentEdit(root, { from: source, to, before, after: text });
-  if (from !== undefined) store.pathRenamed(source, to);
-  return "applied";
 }
 
 export interface FolderMutation {
@@ -164,12 +177,12 @@ export interface FolderMutation {
   readonly after?: string;
 }
 
-export type FolderCheckpoint = (
+type FolderCheckpoint = (
   changes: readonly FolderChange[],
   mutation: FolderMutation,
 ) => Promise<void>;
 
-/** Execute only pending authorized changes, in dependency order. */
+/** Execute only pending authorized changes, each after the files it links to. */
 export async function writeFolderBatch(
   platform: Platform,
   store: TabStore,
@@ -179,41 +192,15 @@ export async function writeFolderBatch(
   checkpoint?: FolderCheckpoint,
 ): Promise<FolderChange[]> {
   const changes = [...proposals];
-  const applied = new Set(
-    changes.filter(({ status }) => status === "applied").map(({ path }) => path),
-  );
-  // Build O(C + E) dependency index: unmet prerequisite counts + reverse waiters.
-  const unmet = new Int32Array(changes.length);
-  const waiters = new Map<string, number[]>();
-  const pendingSet = new Set<number>();
-  const readyQueue: number[] = [];
-  for (let index = 0; index < changes.length; index++) {
-    const change = changes[index];
-    if (change?.status !== "preview") continue;
-    pendingSet.add(index);
-    let missing = 0;
-    for (const req of change.requires) {
-      if (!applied.has(req)) {
-        missing++;
-        const list = waiters.get(req);
-        if (list) list.push(index);
-        else waiters.set(req, [index]);
-      }
-    }
-    unmet[index] = missing;
-    if (missing === 0) readyQueue.push(index);
-  }
-  while (readyQueue.length && !signal?.aborted) {
-    // Preserve deterministic earliest-index order matching the original `pending.findIndex`.
-    let bestPos = 0;
-    for (let i = 1; i < readyQueue.length; i++) {
-      if ((readyQueue[i] as number) < (readyQueue[bestPos] as number)) bestPos = i;
-    }
-    const index = readyQueue.splice(bestPos, 1)[0];
-    if (index === undefined) break;
-    pendingSet.delete(index);
-    const change = changes[index];
-    if (!change) continue;
+  const pending = new Set(changes.filter(({ status }) => status === "preview"));
+  while (!signal?.aborted) {
+    const applied = new Set(
+      changes.filter(({ status }) => status === "applied").map(({ path }) => path),
+    );
+    const change = [...pending].find(({ requires }) => requires.every((path) => applied.has(path)));
+    if (!change) break;
+    pending.delete(change);
+    const index = changes.indexOf(change);
     const { path, from, before, text } = change;
     const source = joinPath(root, from ?? path);
     try {
@@ -248,25 +235,14 @@ export async function writeFolderBatch(
       changes[index] = written
         ? { ...change, status: "applied", result: undefined, current: undefined }
         : { ...change, result: "conflict" };
-      if (written) {
-        applied.add(path);
-        for (const waiter of waiters.get(path) ?? []) {
-          if (pendingSet.has(waiter) && --(unmet[waiter] as number) === 0) {
-            readyQueue.push(waiter);
-          }
-        }
-      }
     } catch {
       changes[index] = { ...change, result: "failed" };
     }
   }
-  if (!signal?.aborted) {
-    for (const index of pendingSet) {
-      const change = changes[index];
-      if (change) changes[index] = { ...change, result: "deferred" };
-    }
-  }
-  return changes;
+  if (signal?.aborted) return changes;
+  return changes.map((change) =>
+    pending.has(change) ? { ...change, result: "deferred" } : change,
+  );
 }
 
 function replaceFolderText(editor: MintEditor, before: string, after: string) {
@@ -286,58 +262,28 @@ export async function revertFolderBatch(
   checkpoint?: FolderCheckpoint,
 ): Promise<FolderChange[]> {
   const changes = [...proposals];
-  // O(C + E) reverse dependency ref-count: how many applied/kept changes still require `path`.
-  const dependentsCount = new Map<string, number>();
-  const indexByPath = new Map<string, number>();
-  const pendingSet = new Set<number>();
-  for (let index = 0; index < changes.length; index++) {
-    const change = changes[index];
-    if (!change) continue;
-    if (change.status === "applied" || change.status === "kept") {
-      for (const req of change.requires) {
-        dependentsCount.set(req, (dependentsCount.get(req) ?? 0) + 1);
-      }
-    }
-    if (change.status === "applied" && (position === undefined || index === position)) {
-      pendingSet.add(index);
-      indexByPath.set(change.path, index);
-    }
-  }
-  const readyQueue: number[] = [];
-  for (const index of pendingSet) {
-    const change = changes[index];
-    if (change && (dependentsCount.get(change.path) ?? 0) === 0) readyQueue.push(index);
-  }
-  while (readyQueue.length) {
-    let bestPos = 0;
-    for (let i = 1; i < readyQueue.length; i++) {
-      if ((readyQueue[i] as number) < (readyQueue[bestPos] as number)) bestPos = i;
-    }
-    const index = readyQueue.splice(bestPos, 1)[0];
-    if (index === undefined) break;
-    pendingSet.delete(index);
-    const change = changes[index];
-    if (!change) continue;
-    const next = await revertFolderChange(platform, store, root, change, (edit) =>
+  const pending = new Set(
+    changes.filter(
+      ({ status }, index) => status === "applied" && (position === undefined || index === position),
+    ),
+  );
+  while (true) {
+    const held = new Set(
+      changes.flatMap(({ status, requires }) =>
+        status === "applied" || status === "kept" ? requires : [],
+      ),
+    );
+    const change = [...pending].find(({ path }) => !held.has(path));
+    if (!change) break;
+    pending.delete(change);
+    const index = changes.indexOf(change);
+    changes[index] = await revertFolderChange(platform, store, root, change, (edit) =>
       checkpoint?.(changes, { ...edit, index }),
     );
-    changes[index] = next;
-    if (next.status === "reverted") {
-      for (const req of change.requires) {
-        const remaining = (dependentsCount.get(req) ?? 1) - 1;
-        dependentsCount.set(req, remaining);
-        const waiter = indexByPath.get(req);
-        if (remaining === 0 && waiter !== undefined && pendingSet.has(waiter)) {
-          readyQueue.push(waiter);
-        }
-      }
-    }
   }
-  for (const index of pendingSet) {
-    const change = changes[index];
-    if (change) changes[index] = { ...change, undoResult: "deferred" };
-  }
-  return changes;
+  return changes.map((change) =>
+    pending.has(change) ? { ...change, undoResult: "deferred" } : change,
+  );
 }
 
 async function revertFolderChange(

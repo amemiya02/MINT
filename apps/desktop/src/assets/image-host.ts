@@ -1,4 +1,5 @@
 import type { HostAdapter, ImageFile } from "@mint/editor";
+import { reasonOf } from "../errors.ts";
 import {
   baseName,
   isAbsolutePath,
@@ -110,7 +111,7 @@ export function createImageHost(
         onSaveFailed({
           name: file.name,
           folder,
-          reason: e instanceof Error ? e.message : String(e),
+          reason: reasonOf(e),
         });
         throw e;
       }

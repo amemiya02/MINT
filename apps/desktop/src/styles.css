@@ -69,6 +69,8 @@ body {
 }
 
 .mint-editor .cm-content {
+  /* Wide blocks scroll inside themselves; they never push the text past the window's edge. */
+  min-width: 0;
   max-width: var(--mint-content-width);
   margin: 0 auto;
   padding: 2.75rem 2rem 40vh;

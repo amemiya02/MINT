@@ -1,6 +1,14 @@
 import { expect, type Page, test } from "@playwright/test";
-import JSZip from "jszip";
+import { strToU8, zipSync } from "fflate";
 import { launch, pickFile, readBinaryFile, readFile } from "./memory-platform.ts";
+
+function archive(entries: Record<string, string | Uint8Array>): Buffer {
+  const files = Object.entries(entries).map(([path, content]) => [
+    path,
+    typeof content === "string" ? strToU8(content) : Uint8Array.from(content),
+  ]);
+  return Buffer.from(zipSync(Object.fromEntries(files)));
+}
 
 async function installImporter(page: Page, grant = true) {
   await page.keyboard.press("ControlOrMeta+,");
@@ -35,15 +43,15 @@ test("imports a Notion ZIP into a new folder and opens the converted manuscript"
   await installImporter(page);
   const dialog = await formats(page);
   await dialog.getByLabel("Format").selectOption({ label: "Notion import" });
-  const zip = new JSZip();
   const source = "# Notebook\n\n[Child](Pages/Field%20notes.md)\n";
-  zip.file("Home.md", source);
-  zip.file("Pages/Field notes.md", "# Observations\n\n![Map](.attachments/map.png)\n");
-  zip.file("Pages/.attachments/map.png", Uint8Array.of(137, 80, 78, 71, 0, 255));
   await pickFile(page, dialog.getByRole("button", { name: "Notion export (.zip)" }), {
     name: "Notebook.zip",
     mimeType: "application/zip",
-    buffer: await zip.generateAsync({ type: "nodebuffer" }),
+    buffer: archive({
+      "Home.md": source,
+      "Pages/Field notes.md": "# Observations\n\n![Map](.attachments/map.png)\n",
+      "Pages/.attachments/map.png": Uint8Array.of(137, 80, 78, 71, 0, 255),
+    }),
   });
   await dialog.getByRole("button", { name: "Import", exact: true }).click();
   await dialog.getByRole("button", { name: "Open imported folder" }).click();
@@ -65,22 +73,18 @@ test("converts HTML pages and Notion page links and locates missing references",
   });
   await installImporter(page);
   const dialog = await formats(page);
-  const zip = new JSZip();
   const id = "4273e611af74402ea6a9ab90cf603710";
-  zip.file(
-    "Home.html",
-    '<article><h1>Home</h1><p><a href="Pages/Child.html#block-id">Details</a></p></article>',
-  );
-  zip.file("Pages/Child.html", '<h1>Child</h1><h2 id="block-id">Details</h2><p>Nested page</p>');
-  zip.file(`Research ${id}.md`, "# Research\n");
-  zip.file(
-    "Pages/Checklist.md",
-    `# Checklist\n[Research](https://www.notion.so/Research-${id})\n![Scan](missing%20scan.png)\n[Old page](deleted.md)\n[Missing section](Child.html#removed)\n\n\`[Example](not-a-link)\`\n`,
-  );
+  const buffer = archive({
+    "Home.html":
+      '<article><h1>Home</h1><p><a href="Pages/Child.html#block-id">Details</a></p></article>',
+    "Pages/Child.html": '<h1>Child</h1><h2 id="block-id">Details</h2><p>Nested page</p>',
+    [`Research ${id}.md`]: "# Research\n",
+    "Pages/Checklist.md": `# Checklist\n[Research](https://www.notion.so/Research-${id})\n![Scan](missing%20scan.png)\n[Old page](deleted.md)\n[Missing section](Child.html#removed)\n\n\`[Example](not-a-link)\`\n`,
+  });
   await pickFile(page, dialog.getByRole("button", { name: "Notion export (.zip)" }), {
     name: "Transfer.zip",
     mimeType: "application/zip",
-    buffer: await zip.generateAsync({ type: "nodebuffer" }),
+    buffer,
   });
   await dialog.getByRole("button", { name: "Import", exact: true }).click();
   await expect(dialog).toContainText("Pages/Checklist.md:3");
@@ -113,15 +117,13 @@ test("unpacks Notion's numbered ZIP parts and resolves links across parts", asyn
   });
   await installImporter(page);
   const dialog = await formats(page);
-  const first = new JSZip().file("Index.md", "[Second page](Notes/Page.md)\n");
-  const second = new JSZip().file("Notes/Page.md", "# Second page\n");
-  const wrapper = new JSZip()
-    .file("ExportBlock-123-Part-1.zip", await first.generateAsync({ type: "nodebuffer" }))
-    .file("ExportBlock-123-Part-2.zip", await second.generateAsync({ type: "nodebuffer" }));
   await pickFile(page, dialog.getByRole("button", { name: "Notion export (.zip)" }), {
     name: "Workspace.zip",
     mimeType: "application/zip",
-    buffer: await wrapper.generateAsync({ type: "nodebuffer" }),
+    buffer: archive({
+      "ExportBlock-123-Part-1.zip": archive({ "Index.md": "[Second page](Notes/Page.md)\n" }),
+      "ExportBlock-123-Part-2.zip": archive({ "Notes/Page.md": "# Second page\n" }),
+    }),
   });
   await dialog.getByRole("button", { name: "Import", exact: true }).click();
   await expect(dialog.getByRole("status")).toContainText("/chosen/Workspace");
@@ -159,11 +161,10 @@ test("cancelling and retrying never replaces an existing folder", async ({ page 
   });
   await installImporter(page);
   const dialog = await formats(page);
-  const zip = new JSZip().file("Home.md", "# New");
   await pickFile(page, dialog.getByRole("button", { name: "Notion export (.zip)" }), {
     name: "Notebook.zip",
     mimeType: "application/zip",
-    buffer: await zip.generateAsync({ type: "nodebuffer" }),
+    buffer: archive({ "Home.md": "# New" }),
   });
   const submit = dialog.getByRole("button", { name: "Import", exact: true });
   await submit.click();

@@ -1,7 +1,22 @@
 import { useT } from "../i18n/index.ts";
 import { materialLabel } from "./material-display.ts";
-import { MaterialPreview } from "./TaskContext.tsx";
 import type { NamedMaterial } from "./writing-sender.ts";
+
+// A translucent well, so a preview reads the same on a tinted panel and on a white card.
+export const materialTextClass = "mint-pre mint-scroll max-h-28";
+
+export function MaterialPreview({ material }: { readonly material: NamedMaterial }) {
+  const t = useT();
+  return material.image ? (
+    <img
+      className="max-h-36 max-w-full rounded-(--mint-radius-s) object-contain"
+      src={material.image}
+      alt={materialLabel(material, t)}
+    />
+  ) : (
+    <pre className={materialTextClass}>{material.text}</pre>
+  );
+}
 
 /** Collapsible disclosure list of named writing materials and their previews. */
 export function MaterialDisclosureList({

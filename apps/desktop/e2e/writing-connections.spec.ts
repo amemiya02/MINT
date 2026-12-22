@@ -1,5 +1,12 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import { launch, readFile, runMenuItem, settingsPath } from "./memory-platform.ts";
+import {
+  chooseConnection,
+  launch,
+  readFile,
+  runMenuItem,
+  settingsPath,
+} from "./memory-platform.ts";
+import { showSendDetails } from "./writing-fixtures.ts";
 
 const cloud = "https://writer.example.test/v1";
 const local = "http://127.0.0.1:19896/v1";
@@ -152,9 +159,7 @@ test("the default, review and multi-file connections reach their normal writing 
   const composer = page.getByRole("form", { name: "Draft with AI" });
   const instruction = composer.getByRole("textbox", { name: "Drafting instruction" });
   await instruction.fill("Write an opening line.");
-  await expect(composer.getByRole("group", { name: "Task context to send" })).toContainText(
-    "Cloud writer",
-  );
+  await expect(composer.getByText("Sends only your instruction to Cloud writer")).toBeVisible();
   await expect(composer.getByRole("button", { name: "Generate draft" })).toBeEnabled();
   await instruction.press("Enter");
   await expect(page.getByRole("tabpanel").locator(".cm-content")).toHaveText("Writing result.");
@@ -174,6 +179,7 @@ test("an offline local edit keeps the instruction and asks before retrying in th
   const draft = "/notes/draft.md";
   const original = "A long opening sentence.";
   const typed = "Shorten this, apply directly";
+  const material = "House style: short openings.";
   const received: unknown[] = [];
   let localRequests = 0;
   await page.route(`${local}/chat/completions`, (route) => {
@@ -202,24 +208,45 @@ test("an offline local edit keeps the instruction and asks before retrying in th
   await runMenuItem(page, "edit.askAI");
   const assistant = page.getByRole("region", { name: "Ask AI", exact: true });
   const instruction = assistant.getByRole("textbox", { name: "Instruction" });
+  await assistant.getByText("Add files or paste text", { exact: true }).click();
+  await assistant.getByRole("textbox", { name: "Pasted material" }).fill(material);
+  await assistant.getByRole("button", { name: "Add pasted text" }).click();
+  await showSendDetails(assistant);
+  await assistant.getByLabel("Task call limit").fill("1");
   await instruction.fill(typed);
   await assistant
     .getByRole("button", { name: /Apply directly · Current selection · Local writer/ })
     .click();
   await expect(assistant.getByRole("alert")).toContainText("Local model is unreachable");
   await expect(instruction).toHaveValue(typed);
+  await showSendDetails(assistant);
+  await expect(assistant.getByLabel("Task call limit")).toHaveValue("1");
   await expect(editor).toHaveText(original);
   expect(localRequests).toBe(1);
   expect(received).toEqual([]);
 
-  await assistant
-    .getByLabel("Retry connection")
-    .selectOption({ label: `Cloud writer · ${endpoint}` });
-  await expect(assistant.locator("p").filter({ hasText: endpoint }).first()).toBeVisible();
+  const retry = assistant.getByLabel("Retry connection");
+  await chooseConnection(retry, "Cloud writer");
+  await expect(retry.locator("option:checked")).toHaveAttribute(
+    "title",
+    `Cloud writer · ${endpoint}`,
+  );
   expect(received).toEqual([]);
   await assistant.getByRole("button", { name: "Retry with selected connection" }).click();
   await expect(editor).toHaveText("Short opening.");
-  expect(received).toEqual([{ instruction: typed, selectedText: original }]);
+  // It arrived, so it no longer waits to be sent.
+  await expect(instruction).toHaveCount(0);
+  await assistant.getByRole("button", { name: "Close", exact: true }).click();
+  await editor.press("ControlOrMeta+A");
+  await runMenuItem(page, "edit.askAI");
+  await expect(instruction).toHaveValue("");
+  expect(received).toEqual([
+    {
+      instruction: typed,
+      selectedText: original,
+      taskContext: { materials: [{ name: "Pasted text", text: material }] },
+    },
+  ]);
 });
 
 test("inline completion retries the same excerpt once with an explicitly chosen cloud model", async ({
@@ -260,9 +287,7 @@ test("inline completion retries the same excerpt once with an explicitly chosen 
   await expect(editor).toHaveText("The trail");
   expect(receivedLocal).toEqual([{ before: "The trail", after: "" }]);
   expect(receivedCloud).toEqual([]);
-  await recovery
-    .getByLabel("Retry connection")
-    .selectOption({ label: `Cloud writer · ${endpoint}` });
+  await chooseConnection(recovery.getByLabel("Retry connection"), "Cloud writer");
   await expect(recovery.locator("p").filter({ hasText: endpoint })).toBeVisible();
   expect(receivedCloud).toEqual([]);
   await recovery.getByRole("button", { name: "Retry with selected connection" }).click();
@@ -316,9 +341,7 @@ test("alternate retry previews the earlier conversation that it sends", async ({
   const instruction = assistant.getByRole("textbox", { name: "Instruction", exact: true });
   await instruction.fill(followUp);
   await instruction.press("Enter");
-  await assistant
-    .getByLabel("Retry connection")
-    .selectOption({ label: `Cloud writer · ${endpoint}` });
+  await chooseConnection(assistant.getByLabel("Retry connection"), "Cloud writer");
   const earlier = assistant.getByText("Earlier messages to send", { exact: true });
   await earlier.click({ timeout: 3000 });
   const payload = assistant.locator("details").filter({

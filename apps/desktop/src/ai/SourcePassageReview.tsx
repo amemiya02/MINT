@@ -1,20 +1,21 @@
-import type { MintEditor } from "@mint/editor";
-import { useEffect, useId, useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { type MessageKey, useT } from "../i18n/index.ts";
-import type { Platform } from "../platform/platform.ts";
+import { usePlatform } from "../platform/context.ts";
+import { Button, ErrorNotice } from "../ui/controls.tsx";
 import { Icon } from "../ui/Icon.tsx";
+import { MaterialPreview } from "./MaterialDisclosureList.tsx";
 import { materialLabel } from "./material-display.ts";
 import { usableMaterialText } from "./material-source.ts";
-import {
-  type AffectedStatement,
-  SourceVerification,
-  type VerificationRecipient,
-} from "./SourceVerification.tsx";
+import { useSession } from "./panel/session-context.ts";
+import { useDraft } from "./panel/useDraft.ts";
+import { type AffectedStatement, SourceVerification } from "./SourceVerification.tsx";
+import { mapReviewRanges } from "./session/review-ranges.ts";
+import type { Turn } from "./session/suggestion-ledger.ts";
 import { compareSource, readSourceRevision, sentSource } from "./source-comparison.ts";
 import type { SourceExcerpt, SourcePassage } from "./source-passages.ts";
-import { MaterialPreview } from "./TaskContext.tsx";
-import type { NamedMaterial, TaskContext } from "./writing-sender.ts";
-import { mapReviewRanges } from "./writing-tasks.ts";
+import { useAction } from "./useAction.ts";
+import { useLoaded } from "./useLoaded.ts";
+import type { NamedMaterial } from "./writing-sender.ts";
 
 const quote =
   "mint-scroll max-h-24 overflow-auto border-s-2 border-(--mint-accent) ps-2.5 whitespace-pre-wrap";
@@ -35,37 +36,25 @@ function locate(passage: SourcePassage, live: string, mapper: ReturnType<typeof 
   if (range.located && live.slice(range.from, range.to) === passage.claim) return range;
 }
 
+/** The sources a drafted text relies on, and whether they still say the same. */
 export function SourcePassageReview({
-  draft,
+  turn: { reply: draft, context, recipientId, direct },
   passages,
-  editor,
-  context,
-  platform,
-  recipients,
-  originalRecipient,
 }: {
-  readonly draft: string;
+  readonly turn: Turn;
   readonly passages: readonly SourcePassage[];
-  readonly editor?: MintEditor | null;
-  readonly context?: TaskContext;
-  readonly platform: Platform;
-  readonly recipients: readonly VerificationRecipient[];
-  readonly originalRecipient: string;
 }) {
   const t = useT();
+  const platform = usePlatform();
+  const { editor } = useSession().session.origin;
   const detailId = useId();
   const [selected, setSelected] = useState<SourcePassage | null>(null);
   const [citationStatus, setCitationStatus] = useState<MessageKey | null>(null);
   const [revisions, setRevisions] = useState<ReadonlyMap<NamedMaterial | SourceExcerpt, string>>(
     () => new Map(),
   );
-  const [reading, setReading] = useState<SourceExcerpt | null>(null);
-  const [readError, setReadError] = useState<SourceExcerpt | null>(null);
+  const reading = useAction<SourceExcerpt>();
   const [refresh, setRefresh] = useState(0);
-  const [disk, setDisk] = useState<{
-    generation: number;
-    files: ReadonlyMap<string, string | null>;
-  }>();
   const sourcePaths = useMemo(
     () =>
       new Set(
@@ -75,51 +64,40 @@ export function SourcePassageReview({
       ),
     [passages],
   );
-  useEffect(() => {
-    if (sourcePaths.size === 0) return;
-    let current = true;
-    void Promise.all(
-      [...sourcePaths].map(async (path) => {
-        try {
-          const text = await platform.readTextFile(path);
-          return [path, usableMaterialText(text, { allowBlank: true }) ? text : null] as const;
-        } catch {
-          return [path, null] as const;
-        }
-      }),
-    ).then((files) => {
-      if (current) setDisk({ generation: refresh, files: new Map(files) });
-    });
-    return () => {
-      current = false;
-    };
-  }, [platform, refresh, sourcePaths]);
-  const [live, setLive] = useState(() => editor?.getText() ?? draft);
-  useEffect(() => {
-    setLive(editor?.getText() ?? draft);
-    return editor?.subscribe(({ type }) => {
-      if (type === "change") setLive(editor.getText());
-    });
-  }, [draft, editor]);
+  const { value, loading: readingDisk } = useLoaded(
+    () =>
+      sourcePaths.size > 0 &&
+      Promise.all(
+        [...sourcePaths].map(async (path) => {
+          const text = await platform.readTextFile(path).catch(() => null);
+          const usable = text !== null && usableMaterialText(text, { allowBlank: true });
+          return [path, usable ? text : null] as const;
+        }),
+      ).then((files): ReadonlyMap<string, string | null> => new Map(files)),
+    [platform, refresh, sourcePaths],
+  );
+  const disk = readingDisk ? undefined : value;
+  // Only a draft that went on the page can be followed there.
+  const page = useDraft(editor);
+  const live = direct ? page : draft;
 
   const comparisons = useMemo(() => {
     const current = new Map<SourceExcerpt, string>();
-    const files = disk?.generation === refresh ? disk.files : undefined;
-    if (revisions.size === 0 && !files) return current;
+    if (revisions.size === 0 && !disk) return current;
     for (const { excerpts } of passages) {
       for (const excerpt of excerpts) {
         if (excerpt.imageId) continue;
         const sent = sentSource(excerpt, context);
         const revision =
           revisions.get(sent ?? excerpt) ??
-          (excerpt.sourceFile ? files?.get(excerpt.sourceFile.path) : undefined);
+          (excerpt.sourceFile ? disk?.get(excerpt.sourceFile.path) : undefined);
         if (revision != null) {
           current.set(excerpt, compareSource(excerpt, revision, sent?.text));
         }
       }
     }
     return current;
-  }, [context, disk, passages, refresh, revisions]);
+  }, [context, disk, passages, revisions]);
   const statements = useMemo(() => {
     const result: AffectedStatement[] = [];
     if (!comparisons.size) return result;
@@ -138,38 +116,26 @@ export function SourcePassageReview({
   }, [comparisons, draft, live, passages, t]);
 
   async function chooseRevision(excerpt: SourceExcerpt) {
-    if (reading) return;
-    setReading(excerpt);
-    setReadError(null);
-    try {
-      const file = await platform.pickFile(
-        excerpt.range?.kind === "pdf" && excerpt.format === "extractedText"
-          ? ".pdf,application/pdf"
-          : ".md,.markdown,.txt,.csv,.tsv,.json,text/*",
-      );
-      if (!file) return;
-      const text = await readSourceRevision(file, excerpt);
-      const key = sentSource(excerpt, context) ?? excerpt;
-      setRevisions((previous) => new Map(previous).set(key, text));
-    } catch {
-      setReadError(excerpt);
-    } finally {
-      setReading(null);
-    }
+    const file = await platform.pickFile(
+      excerpt.range?.kind === "pdf" && excerpt.format === "extractedText"
+        ? ".pdf,application/pdf"
+        : ".md,.markdown,.txt,.csv,.tsv,.json,text/*",
+    );
+    if (!file) return;
+    const text = await readSourceRevision(file, excerpt);
+    const key = sentSource(excerpt, context) ?? excerpt;
+    setRevisions((previous) => new Map(previous).set(key, text));
   }
 
   function reveal(passage: SourcePassage) {
     setCitationStatus(null);
     setSelected(selected === passage ? null : passage);
-    if (!editor || selected === passage) return;
-    const live = editor.getText();
+    if (!direct || selected === passage) return;
     const range = locate(passage, live, mapReviewRanges(draft, live));
     if (range) editor.setSelection({ anchor: range.from, head: range.to, scrollIntoView: true });
   }
 
   function cite(passage: SourcePassage) {
-    if (!editor) return;
-    const live = editor.getText();
     const range = locate(passage, live, mapReviewRanges(draft, live));
     if (!range) {
       setCitationStatus("sources.claimChanged");
@@ -259,10 +225,9 @@ export function SourcePassageReview({
                 <blockquote className={quote}>{excerpt.quote}</blockquote>
                 <div className="flex flex-wrap gap-1.5">
                   {excerpt.sourceFile && (
-                    <button
-                      type="button"
-                      className="mint-btn mint-btn-sm"
-                      disabled={reading !== null || disk?.generation !== refresh}
+                    <Button
+                      className="mint-btn-sm"
+                      disabled={reading.busy || readingDisk}
                       onClick={() => {
                         setRevisions((previous) => {
                           const next = new Map(previous);
@@ -273,25 +238,24 @@ export function SourcePassageReview({
                       }}
                     >
                       {t("sources.readCurrent")}
-                    </button>
+                    </Button>
                   )}
-                  <button
-                    type="button"
-                    className="mint-btn mint-btn-sm"
-                    disabled={reading !== null}
-                    onClick={() => void chooseRevision(excerpt)}
+                  <Button
+                    className="mint-btn-sm"
+                    disabled={reading.busy}
+                    onClick={() =>
+                      void reading.run(
+                        () => chooseRevision(excerpt),
+                        () => excerpt,
+                      )
+                    }
                   >
                     {t("sources.chooseRevision")}
-                  </button>
+                  </Button>
                 </div>
-                {readError === excerpt && (
-                  <p role="alert" className="mint-notice mint-notice-error">
-                    {t("sources.unreadable")}
-                  </p>
-                )}
+                {reading.problem === excerpt && <ErrorNotice message="sources.unreadable" />}
                 {excerpt.sourceFile &&
-                  disk?.generation === refresh &&
-                  disk.files.get(excerpt.sourceFile.path) === null &&
+                  disk?.get(excerpt.sourceFile.path) === null &&
                   revised === undefined && (
                     <p className="mint-notice mint-notice-warn">
                       {t("sources.currentUnavailable")}
@@ -312,9 +276,8 @@ export function SourcePassageReview({
               </figure>
             );
           })}
-          {editor && (
-            <button type="button" className="mint-btn mint-btn-sm" onClick={() => cite(selected)}>
-              <Icon name="plus" size={13} />
+          {direct && (
+            <Button icon="plus" className="mint-btn-sm" onClick={() => cite(selected)}>
               {t(
                 selected.excerpts.some((excerpt) => {
                   const revised = comparisons.get(excerpt);
@@ -323,7 +286,7 @@ export function SourcePassageReview({
                   ? "sources.insertOriginalCitation"
                   : "sources.insertCitation",
               )}
-            </button>
+            </Button>
           )}
           {citationStatus && (
             <p role="status" className="mint-hint">
@@ -336,8 +299,7 @@ export function SourcePassageReview({
         <SourceVerification
           key={JSON.stringify(statements)}
           statements={statements}
-          recipients={recipients}
-          originalRecipient={originalRecipient}
+          originalRecipient={recipientId}
         />
       )}
     </section>

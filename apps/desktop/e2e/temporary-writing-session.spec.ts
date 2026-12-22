@@ -1,7 +1,13 @@
 import { expect, test } from "@playwright/test";
 import type { SavedWritingTask } from "../src/ai/writing-tasks.ts";
 import type { MemoryPlatform } from "../src/platform/memory.ts";
-import { launch, readFile, runMenuItem, settingsPath } from "./memory-platform.ts";
+import {
+  launch,
+  openAllWritingTasks,
+  readFile,
+  runMenuItem,
+  settingsPath,
+} from "./memory-platform.ts";
 
 const path = "/notes/temporary-review.md";
 const otherPath = "/notes/other-review.md";
@@ -189,7 +195,7 @@ test("a temporary session allows selective reversion before clearing its review 
 
   await expect(review).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Resume conversation" })).toHaveCount(0);
-  await runMenuItem(page, "edit.allWritingTasks");
+  await openAllWritingTasks(page);
   const allTasks = page.getByRole("dialog", { name: "All writing tasks" });
   await expect(allTasks.getByRole("button", { name: savedTask.title, exact: true })).toBeVisible();
   await expect(allTasks.getByRole("button", { name: instruction, exact: true })).toHaveCount(0);

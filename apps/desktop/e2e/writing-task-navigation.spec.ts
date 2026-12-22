@@ -1,5 +1,12 @@
 import { expect, type Page, test } from "@playwright/test";
-import { launch, readFile, runMenuItem, settingsPath } from "./memory-platform.ts";
+import type { MemoryPlatform } from "../src/platform/memory.ts";
+import {
+  launch,
+  openAllWritingTasks,
+  readFile,
+  runMenuItem,
+  settingsPath,
+} from "./memory-platform.ts";
 
 const origin = "/notes/origin.md";
 const other = "/notes/other.md";
@@ -27,6 +34,23 @@ async function openWritingFixture(page: Page) {
   await settings.getByRole("button", { name: "Use for this launch" }).click();
   await expect(settings.getByRole("region", { name: "Task navigation fixture" })).toBeVisible();
   await settings.getByRole("button", { name: "Close" }).click();
+}
+
+/** Keep the list of saved tasks from arriving until the returned function is called. */
+async function holdWritingTasks(page: Page) {
+  await page.evaluate(() => {
+    const { writingTasks } = (window as unknown as { __MINT_MEMORY_PLATFORM__: MemoryPlatform })
+      .__MINT_MEMORY_PLATFORM__;
+    const { list } = writingTasks;
+    const held = new Promise<void>((resolve) => Object.assign(window, { listTasks: resolve }));
+    Object.assign(writingTasks, {
+      list: async (...args: Parameters<typeof list>) => {
+        await held;
+        return list(...args);
+      },
+    });
+  });
+  return () => page.evaluate(() => (window as unknown as { listTasks: () => void }).listTasks());
 }
 
 async function openSelectionTask(page: Page) {
@@ -63,8 +87,12 @@ test("Writing tasks defaults to the current document and All writing tasks reope
   const tasks = page.getByRole("dialog", { name: "Writing tasks" });
   await expect(tasks.getByText("No saved writing tasks for this document.")).toBeVisible();
 
+  const answer = await holdWritingTasks(page);
   await tasks.getByRole("button", { name: "All writing tasks", exact: true }).click();
   const all = page.getByRole("dialog", { name: "All writing tasks" });
+  await expect(all.getByText("Loading writing tasks…")).toBeVisible();
+  await expect(all.getByText("No writing tasks")).toHaveCount(0);
+  await answer();
   const result = all.getByRole("listitem").filter({ hasText: title });
   await expect(result).toContainText("origin.md");
   await expect(result).toContainText("Complete");
@@ -129,7 +157,7 @@ test("a cross-document inquiry belongs to its working folder and resumes its res
 
   await runMenuItem(page, "tab.close");
   await expect(page.getByRole("tab", { name: "origin.md" })).toHaveCount(0);
-  await runMenuItem(page, "edit.allWritingTasks");
+  await openAllWritingTasks(page);
   const all = page.getByRole("dialog", { name: "All writing tasks" });
   const row = all.getByRole("listitem").filter({ hasText: title });
   await expect(row).toContainText("Working folder · /notes");
@@ -172,7 +200,7 @@ test("background decisions announce once and completion leaves the other editor 
   await page.getByRole("tab", { name: "other.md" }).click();
   await expect(notifications).not.toContainText("Source note");
 
-  await runMenuItem(page, "edit.allWritingTasks");
+  await openAllWritingTasks(page);
   const all = page.getByRole("dialog", { name: "All writing tasks" });
   const row = all.getByRole("listitem").filter({ hasText: title });
   await expect(row).toContainText("Waiting for approval");

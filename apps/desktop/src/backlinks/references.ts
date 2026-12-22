@@ -1,8 +1,7 @@
 import { type DocumentReference, documentReferences, type EditorDialect } from "@mint/editor";
-import { mapConcurrent } from "../folder/concurrent.ts";
+import type { FolderValues, IndexedDocument, Projection } from "../folder/folder-index.ts";
 import { indexWikilinks } from "../folder/wikilinks.ts";
-import { documentExtensions, resolveFrom } from "../paths.ts";
-import type { Platform } from "../platform/platform.ts";
+import { resolveFrom } from "../paths.ts";
 
 export interface FolderReference extends DocumentReference {
   readonly sourceText: string;
@@ -45,51 +44,61 @@ export function locateCitation(
   return anchored.length === 1 ? anchored[0] : undefined;
 }
 
-const READ_CONCURRENCY = 16;
+/** A document's links to other documents, as written. */
+export interface DocumentLinks {
+  readonly document: IndexedDocument;
+  readonly links: readonly {
+    readonly ref: DocumentReference;
+    /** The path a Markdown link leads to. A wikilink depends on the other documents: `null`. */
+    readonly target: string | null;
+  }[];
+}
 
-/** Backlinks request one target. The graph requests all edges between listed documents. */
-export async function folderReferences(
-  platform: Platform,
-  folder: string,
+const projections = new Map<string, Projection<DocumentLinks>>();
+
+/** The links of a document in this dialect. The same dialect gives the same function. */
+export function linksIn(dialect: EditorDialect): Projection<DocumentLinks> {
+  const key = JSON.stringify(dialect);
+  let project = projections.get(key);
+  if (!project) {
+    project = (document) => ({
+      document,
+      links: documentReferences(document.text, dialect).map((ref) => ({
+        ref,
+        target: ref.target.wikilink
+          ? null
+          : ref.target.path
+            ? resolveFrom(document.path, ref.target.path)
+            : document.path,
+      })),
+    });
+    projections.set(key, project);
+  }
+  return project;
+}
+
+/** Where the folder's links lead: to `target` for backlinks, to any listed document for the graph. */
+export function folderReferences(
+  root: string,
+  { paths, values }: FolderValues<DocumentLinks>,
   dialect: EditorDialect,
-  canRead: () => boolean,
   target?: string,
-) {
-  const results: FolderReference[] = [];
-  if (!canRead()) return results;
-  const paths = await platform.listFolderFiles(folder, documentExtensions);
+): FolderReference[] {
   const targets = target === undefined ? new Set(paths) : new Set([target]);
-  const wiki = dialect.wikilinks ? indexWikilinks(folder, paths) : null;
-  const perFile = await mapConcurrent(
-    paths,
-    READ_CONCURRENCY,
-    async (sourcePath) => {
-      let source: string;
-      try {
-        source = await platform.readTextFile(sourcePath);
-      } catch {
-        return null; // A file can disappear between the directory walk and the read.
+  const wiki = dialect.wikilinks ? indexWikilinks(root, paths) : null;
+  const results: FolderReference[] = [];
+  for (const { document, links } of values) {
+    for (const { ref, target: resolved } of links) {
+      let targetPath = resolved;
+      if (targetPath === null) {
+        const matches = wiki?.(document.path, ref.target.path);
+        if (matches?.length !== 1 || !matches[0]) continue;
+        targetPath = matches[0];
       }
-      if (!canRead()) return null;
-      const found: FolderReference[] = [];
-      for (const ref of documentReferences(source, dialect)) {
-        let targetPath: string;
-        if (ref.target.wikilink) {
-          const matches = wiki?.(sourcePath, ref.target.path);
-          if (matches?.length !== 1 || !matches[0]) continue;
-          targetPath = matches[0];
-        } else {
-          targetPath = ref.target.path ? resolveFrom(sourcePath, ref.target.path) : sourcePath;
-        }
-        if (targets.has(targetPath))
-          found.push({ ...ref, sourcePath, targetPath, sourceText: source, dialect });
-      }
-      return found;
-    },
-    canRead,
-  );
-  for (const list of perFile) {
-    if (list) results.push(...list);
+      if (!targets.has(targetPath)) continue;
+      const { path: sourcePath, text: sourceText } = document;
+      results.push({ ...ref, sourcePath, targetPath, sourceText, dialect });
+    }
   }
   return results;
 }

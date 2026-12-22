@@ -1,17 +1,11 @@
-import { useEffect, useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { useT } from "../i18n/index.ts";
 import { baseName, parentPath } from "../paths.ts";
+import { Button, ErrorNotice } from "../ui/controls.tsx";
 import { Icon } from "../ui/Icon.tsx";
-
-// One key per absolute path keeps additions and removals independent across windows.
-const prefix = "mint.bookmark:";
-
-function readBookmarks(): string[] {
-  return Object.keys(localStorage)
-    .filter((key) => key.startsWith(prefix))
-    .map((key) => key.slice(prefix.length))
-    .sort();
-}
+import { IconButton } from "../ui/IconButton.tsx";
+import { Pane, PaneBody } from "../ui/Pane.tsx";
+import { addBookmark, bookmarks, removeBookmark, subscribeToBookmarks } from "./bookmark-store.ts";
 
 export function Bookmarks({
   activePath,
@@ -21,50 +15,28 @@ export function Bookmarks({
   onOpen: (path: string) => void;
 }) {
   const t = useT();
-  const [paths, setPaths] = useState(readBookmarks);
+  const paths = useSyncExternalStore(subscribeToBookmarks, bookmarks);
   const [error, setError] = useState(false);
-  useEffect(() => {
-    const onStorage = (event: StorageEvent) => {
-      if (event.key === null || event.key.startsWith(prefix)) setPaths(readBookmarks());
-    };
-    window.addEventListener("storage", onStorage);
-    setPaths(readBookmarks());
-    return () => window.removeEventListener("storage", onStorage);
-  }, []);
 
-  function update(path: string, add: boolean) {
+  function add(path: string) {
     try {
-      if (add) localStorage.setItem(prefix + path, "1");
-      else localStorage.removeItem(prefix + path);
-      setPaths(readBookmarks());
+      addBookmark(path);
       setError(false);
     } catch {
       setError(true);
     }
   }
   return (
-    <aside
-      aria-label={t("bookmarks.label")}
-      className="flex h-full w-60 shrink-0 flex-col border-r border-(--mint-line) bg-(--mint-sidebar-bg) text-[13px]"
-    >
-      <h2 className="mint-pane-title flex h-8 shrink-0 items-center border-b border-(--mint-line) px-3">
-        {t("bookmarks.label")}
-      </h2>
-      <div className="mint-scroll flex min-h-0 flex-1 flex-col gap-2 overflow-auto p-2">
-        <button
-          type="button"
+    <Pane title={t("bookmarks.label")}>
+      <PaneBody>
+        <Button
           disabled={!activePath || paths.includes(activePath)}
-          onClick={() => activePath && update(activePath, true)}
-          className="mint-btn"
+          onClick={() => activePath && add(activePath)}
         >
           <Icon name="plus" size={14} />
           {t("bookmarks.add")}
-        </button>
-        {error && (
-          <p role="alert" className="mint-notice mint-notice-error">
-            {t("bookmarks.saveError")}
-          </p>
-        )}
+        </Button>
+        {error && <ErrorNotice message="bookmarks.saveError" />}
         {!paths.length && <p className="mint-hint px-1">{t("bookmarks.empty")}</p>}
         <ul>
           {paths.map((path) => (
@@ -79,19 +51,17 @@ export function Bookmarks({
                 <span className="block break-all font-medium">{baseName(path)}</span>
                 <span className="mint-hint block break-all">{parentPath(path)}</span>
               </button>
-              <button
-                type="button"
-                aria-label={t("bookmarks.remove", { path })}
-                title={t("bookmarks.remove", { path })}
-                onClick={() => update(path, false)}
-                className="mint-icon-btn size-6"
+              <IconButton
+                label={t("bookmarks.remove", { path })}
+                className="size-6"
+                onClick={() => removeBookmark(path)}
               >
                 <Icon name="close" size={14} />
-              </button>
+              </IconButton>
             </li>
           ))}
         </ul>
-      </div>
-    </aside>
+      </PaneBody>
+    </Pane>
   );
 }

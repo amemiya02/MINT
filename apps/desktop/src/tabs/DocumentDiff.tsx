@@ -1,5 +1,6 @@
 import { Fragment, useMemo } from "react";
 import { useT } from "../i18n/index.ts";
+import { Button } from "../ui/controls.tsx";
 import { compareLines, type DiffLine, diffLines, rawLines } from "./line-diff.ts";
 
 /** Offsets in the draft and the exact historical bytes for each consecutive change. */
@@ -52,15 +53,14 @@ export function DocumentDiff({
               <span className="mint-diff-side block py-0">{`  ${text}`}</span>
             )}
             {range && (
-              <button
-                type="button"
-                className="mint-btn mint-btn-sm my-1 flex w-fit font-(family-name:--mint-font-ui)"
+              <Button
+                className="mint-btn-sm my-1 flex w-fit font-(family-name:--mint-font-ui)"
                 onClick={() =>
                   onRestore?.(after.slice(0, range.from) + range.original + after.slice(range.to))
                 }
               >
                 {t("history.restoreChange")}
-              </button>
+              </Button>
             )}
           </Fragment>
         );

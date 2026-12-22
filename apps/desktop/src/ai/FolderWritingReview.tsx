@@ -1,69 +1,39 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { useT } from "../i18n/index.ts";
-import { baseName, joinPath, parentPath } from "../paths.ts";
-import type { Platform } from "../platform/platform.ts";
-import { useTabStore } from "../tabs/context.ts";
+import { baseName, parentPath } from "../paths.ts";
+import { Button, ErrorNotice } from "../ui/controls.tsx";
 import { Icon } from "../ui/Icon.tsx";
-import { applyFolderChange, type FolderChange } from "./folder-changes.ts";
+import type { FolderChange, FolderChangeProblem } from "./folder-changes.ts";
+import { useStore } from "./observable.ts";
 import { ProposedSelectionEdit } from "./ProposedSelectionEdit.tsx";
+import { useSession } from "./panel/session-context.ts";
+import type { Turn } from "./session/suggestion-ledger.ts";
+import { isBusy } from "./session/writing-session.ts";
 
-const failureClass = "mint-notice mint-notice-error";
-
+/** The files a folder task wants to change, or has changed, each with its own decision. */
 export function FolderWritingReview({
-  root,
+  turn,
+  index,
   changes,
-  platform,
-  source,
-  busy,
-  batch,
-  retry,
-  revert,
-  decide,
 }: {
-  readonly root: string;
+  readonly turn: Turn;
+  readonly index: number;
   readonly changes: readonly FolderChange[];
-  readonly platform: Platform;
-  readonly source: boolean;
-  readonly busy: boolean;
-  readonly batch: boolean;
-  readonly retry: () => Promise<void>;
-  readonly revert: (position?: number) => Promise<void>;
-  readonly decide: (position: number, status: "applied" | "discarded" | "kept") => void;
 }) {
   const t = useT();
-  const store = useTabStore();
-  const locked = useRef(false);
-  const [applying, setApplying] = useState(false);
-  const [failure, setFailure] = useState<{
-    position: number;
-    kind: "failed" | "conflict" | "saveFirst" | "missingDependency";
-  }>();
+  const { session } = useSession();
+  const busy = useStore(session, isBusy);
+  const showSource = useStore(session, (state) => state.showSource);
+  const [failure, setFailure] = useState<{ position: number; kind: FolderChangeProblem }>();
+  const batch = turn.direct;
   const applied = new Set(
     changes.filter(({ status }) => status === "applied").map(({ path }) => path),
   );
-  async function apply(change: FolderChange, position: number) {
-    if (locked.current) return;
-    locked.current = true;
-    setApplying(true);
+
+  async function apply(position: number) {
     setFailure(undefined);
-    try {
-      try {
-        await Promise.all(
-          change.requires.map((path) => platform.readTextFile(joinPath(root, path))),
-        );
-      } catch {
-        setFailure({ position, kind: "missingDependency" });
-        return;
-      }
-      const result = await applyFolderChange(platform, store, root, change);
-      if (result === "applied") decide(position, result);
-      else setFailure({ position, kind: result });
-    } catch {
-      setFailure({ position, kind: "failed" });
-    } finally {
-      setApplying(false);
-      locked.current = false;
-    }
+    const kind = await session.applyFile(turn, position);
+    if (kind) setFailure({ position, kind });
   }
 
   return (
@@ -76,26 +46,24 @@ export function FolderWritingReview({
       {batch && (
         <div className="flex flex-wrap gap-1.5 empty:hidden">
           {changes.some(({ status }) => status === "preview") && (
-            <button
-              type="button"
-              className="mint-btn mint-btn-sm"
+            <Button
+              icon="history"
+              className="mint-btn-sm"
               disabled={busy}
-              onClick={() => void retry()}
+              onClick={() => void session.changeFolder(index, "write")}
             >
-              <Icon name="history" size={13} />
               {t("writing.folder.retry")}
-            </button>
+            </Button>
           )}
           {applied.size > 0 && (
-            <button
-              type="button"
-              className="mint-btn mint-btn-sm"
+            <Button
+              icon="undo"
+              className="mint-btn-sm"
               disabled={busy}
-              onClick={() => void revert()}
+              onClick={() => void session.changeFolder(index, "revert")}
             >
-              <Icon name="undo" size={13} />
               {t("writing.edit.revertAll")}
-            </button>
+            </Button>
           )}
         </div>
       )}
@@ -129,57 +97,49 @@ export function FolderWritingReview({
             after={text}
             status={status}
             statusLabel={batch && status === "applied" ? t("writing.folder.written") : undefined}
-            source={source}
+            source={showSource}
             showAppliedComparison={change.undoResult === "conflict" && change.current !== undefined}
             current={change.current}
-            busy={busy || applying}
+            busy={busy}
             applyDisabled={blocked}
-            onApply={
-              !batch && status === "preview" ? () => void apply(change, position) : undefined
+            onApply={!batch && status === "preview" ? () => void apply(position) : undefined}
+            onDiscard={
+              status === "preview"
+                ? () => session.decideFile(turn, position, "discarded")
+                : undefined
             }
-            onDiscard={status === "preview" ? () => decide(position, "discarded") : undefined}
             conversation={
               <>
-                {change.result && (
-                  <p role="alert" className={failureClass}>
-                    {t(`writing.folder.${change.result}`)}
-                  </p>
-                )}
-                {change.undoResult && (
-                  <p role="alert" className={failureClass}>
-                    {t(`writing.folder.undo.${change.undoResult}`)}
-                  </p>
-                )}
+                <ErrorNotice message={change.result && `writing.folder.${change.result}`} />
+                <ErrorNotice
+                  message={change.undoResult && `writing.folder.undo.${change.undoResult}`}
+                />
                 {requires.length > 0 && (
                   <p className="mint-hint">
                     {t("writing.folder.requires", { paths: requires.join(", ") })}
                   </p>
                 )}
                 {failure?.position === position && (
-                  <p role="alert" className={failureClass}>
-                    {t(`writing.folder.${failure.kind}`)}
-                  </p>
+                  <ErrorNotice message={`writing.folder.${failure.kind}`} />
                 )}
                 {batch && status === "applied" && (
                   <div className="flex flex-wrap gap-1.5">
-                    <button
-                      type="button"
-                      className="mint-btn mint-btn-sm"
+                    <Button
+                      icon="undo"
+                      className="mint-btn-sm"
                       disabled={busy}
-                      onClick={() => void revert(position)}
+                      onClick={() => void session.changeFolder(index, "revert", position)}
                     >
-                      <Icon name="undo" size={13} />
                       {t("writing.folder.revert")}
-                    </button>
+                    </Button>
                     {change.undoResult === "conflict" && (
-                      <button
-                        type="button"
-                        className="mint-btn mint-btn-sm"
+                      <Button
+                        className="mint-btn-sm"
                         disabled={busy}
-                        onClick={() => decide(position, "kept")}
+                        onClick={() => session.decideFile(turn, position, "kept")}
                       >
                         {t("writing.edit.keepCurrent")}
-                      </button>
+                      </Button>
                     )}
                   </div>
                 )}

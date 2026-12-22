@@ -1,5 +1,11 @@
 import { expect, type Page, test } from "@playwright/test";
-import { launch, readFile, settingsPath } from "./memory-platform.ts";
+import {
+  externalWrite,
+  launch,
+  openFromOutside,
+  readFile,
+  settingsPath,
+} from "./memory-platform.ts";
 
 async function openDocument(page: Page, text: string, settings?: object) {
   const path = "/notes/doc.md";
@@ -31,6 +37,18 @@ test("the status bar shows words, characters and reading time, counting Chinese 
   await page.keyboard.type("再见 bye");
   await expect(status(page)).toContainText("11 words");
   await expect(status(page)).toContainText("28 characters");
+});
+
+test("the status bar never shows the count of another document", async ({ page }) => {
+  const [one, two] = ["/notes/one.md", "/notes/two.md"];
+  await launch(page, { files: { [one]: "a b c d\n", [two]: "a\n" }, locale: "en-US" });
+  await openFromOutside(page, [{ path: one, kind: "file" }]);
+  await expect(status(page)).toContainText("4 words");
+  await openFromOutside(page, [{ path: two, kind: "file" }]);
+  await expect(status(page)).toContainText("1 word");
+  await externalWrite(page, one, "e f g h\n");
+  await page.getByRole("tab", { name: "one.md" }).click();
+  await expect(status(page)).toContainText("4 words");
 });
 
 test("the status bar is translated", async ({ page }) => {

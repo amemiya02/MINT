@@ -1,6 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import {
   files as allFiles,
+  holdQuestions,
   launch,
   questionsAsked,
   readFile,
@@ -65,6 +66,94 @@ test("after a crash, the next start offers to restore the unsaved work", async (
   await expect(next.getByText("Saved", { exact: true })).toBeVisible();
   expect(await readFile(next, path)).toBe("# Draft\nprecious words");
   await expect.poll(() => recoveryFiles(next)).toEqual({});
+});
+
+test("the unsaved work is restored into a document that is already open", async ({
+  page,
+  browser,
+}) => {
+  await launch(page, { files: seed, openDialogResults: [path], locale: "en-US" });
+  await typeUnsavedWork(page, "precious words");
+  const leftOver = await recoveryFiles(page);
+  await page.close();
+
+  // Double-clicking the document starts MINT, so it opens while the question is still shown.
+  const next = await browser.newPage();
+  const answer = await holdQuestions(next);
+  await launch(next, {
+    files: { ...seed, ...leftOver },
+    openedPaths: [{ path, kind: "file" }],
+    questionDialogResults: ["yes"],
+    locale: "en-US",
+  });
+  const editor = next.getByRole("textbox");
+  await expect(editor).toContainText("# Draft");
+  await answer();
+
+  await expect(editor).toContainText("# Draftprecious words");
+  await expect(next.getByRole("tab")).toHaveCount(1);
+  await expect(next.getByText("Unsaved changes")).toBeVisible();
+  expect(JSON.stringify(await recoveryFiles(next))).toContain("precious words");
+  await expect(next.getByRole("alert")).toHaveCount(0);
+
+  await next.keyboard.press("ControlOrMeta+S");
+  await expect.poll(() => readFile(next, path)).toBe("# Draft\nprecious words");
+  await expect.poll(() => recoveryFiles(next)).toEqual({});
+});
+
+test("recovered work never replaces what was typed while the question was shown", async ({
+  page,
+  browser,
+}) => {
+  await launch(page, { files: seed, openDialogResults: [path], locale: "en-US" });
+  await typeUnsavedWork(page, "precious words");
+  const leftOver = await recoveryFiles(page);
+  await page.close();
+
+  const next = await browser.newPage();
+  const answer = await holdQuestions(next);
+  await launch(next, {
+    files: { ...seed, ...leftOver },
+    openedPaths: [{ path, kind: "file" }],
+    questionDialogResults: ["yes"],
+    locale: "en-US",
+  });
+  await expect(next.getByRole("textbox")).toContainText("# Draft");
+  await next.getByRole("textbox").click();
+  await next.keyboard.press("ControlOrMeta+End");
+  await next.keyboard.type("typed since");
+  await answer();
+
+  await expect(next.getByRole("tab")).toHaveCount(2);
+  await expect(next.getByRole("tab", { name: "Untitled" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(next.getByRole("main").getByRole("textbox")).toContainText("precious words");
+  await next.getByRole("tab", { name: "draft.md" }).click();
+  await expect(next.getByRole("main").getByRole("textbox")).toContainText("typed since");
+});
+
+test("restoring work over a document changed since the crash asks which text to keep", async ({
+  page,
+  browser,
+}) => {
+  await launch(page, { files: seed, openDialogResults: [path], locale: "en-US" });
+  await typeUnsavedWork(page, "mine");
+  const leftOver = await recoveryFiles(page);
+  await page.close();
+
+  const next = await browser.newPage();
+  await launch(next, {
+    files: { ...seed, ...leftOver, [path]: "# Draft\nsynced from elsewhere\n" },
+    questionDialogResults: ["yes"],
+    locale: "en-US",
+  });
+  await expect(next.getByRole("textbox")).toContainText("mine");
+  await expect(next.getByRole("alert")).toContainText("draft.md was changed by another program");
+  await next.keyboard.press("ControlOrMeta+S");
+  await next.waitForTimeout(300);
+  expect(await readFile(next, path)).toBe("# Draft\nsynced from elsewhere\n");
 });
 
 test("the unsaved work can be discarded instead of restored", async ({ page, browser }) => {

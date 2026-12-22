@@ -1,4 +1,5 @@
 import { isWithin } from "../paths.ts";
+import type { Platform } from "../platform/platform.ts";
 
 export interface WritingPreference {
   readonly topic: string;
@@ -42,6 +43,22 @@ export function readWritingPreferences(json: string | null): StoredWritingPrefer
     throw new Error("Invalid writing preferences");
   }
   return preferences;
+}
+
+/** Remember a preference, in place of the one with the same topic and folder. */
+export async function saveWritingPreference(
+  platform: Pick<Platform, "readAppData" | "compareAndWriteAppData">,
+  preference: StoredWritingPreference,
+) {
+  let previous: string | null;
+  let next: string;
+  do {
+    previous = await platform.readAppData(writingPreferencesFile);
+    const others = readWritingPreferences(previous).filter(
+      ({ key, folder }) => key !== preference.key || folder !== preference.folder,
+    );
+    next = JSON.stringify([...others, preference]);
+  } while (!(await platform.compareAndWriteAppData(writingPreferencesFile, previous, next)));
 }
 
 export function resolveWritingPreferences(

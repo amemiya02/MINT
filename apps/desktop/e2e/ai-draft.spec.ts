@@ -1,5 +1,13 @@
 import { expect, test } from "@playwright/test";
-import { launch, readFile, runMenuItem, savedDialogs } from "./memory-platform.ts";
+import {
+  chooseConnection,
+  launch,
+  openAllWritingTasks,
+  readFile,
+  runMenuItem,
+  savedDialogs,
+} from "./memory-platform.ts";
+import { connectModel, showSendDetails } from "./writing-fixtures.ts";
 
 test("draft from the welcome screen, keep editing after cancelling Save, then choose a path", async ({
   page,
@@ -14,14 +22,13 @@ test("draft from the welcome screen, keep editing after cancelling Save, then ch
     }),
   );
   await launch(page, { locale: "en-US", directories: ["/notes"], saveDialogResults: [null, path] });
+  await connectModel(page, "Field model", address);
   await page.getByRole("button", { name: "Draft with AI" }).click();
 
   const composer = page.getByRole("form", { name: "Draft with AI" });
-  await composer.getByLabel("API address").fill(address);
-  await composer.getByLabel("Model name").fill("fixture-model");
   await composer.getByLabel("Drafting instruction").fill(instruction);
   await expect(composer.getByText("Direct edit · Untitled draft")).toBeVisible();
-  await expect(composer.getByText(`${address}/chat/completions`)).toBeVisible();
+  await expect(composer.getByText("Sends only your instruction to Field model")).toBeVisible();
 
   const [sent] = await Promise.all([
     page.waitForRequest(`${address}/chat/completions`),
@@ -59,7 +66,7 @@ test("draft from the welcome screen, keep editing after cancelling Save, then ch
 
   await runMenuItem(page, "tab.close");
   await expect(page.getByRole("tab", { name: "field-notes.md" })).toHaveCount(0);
-  await runMenuItem(page, "edit.allWritingTasks");
+  await openAllWritingTasks(page);
   const tasks = page.getByRole("dialog", { name: "All writing tasks" });
   const result = tasks.getByRole("listitem").filter({ hasText: instruction });
   await expect(result).toContainText("field-notes.md");
@@ -96,8 +103,9 @@ test("a blank draft can be written by hand while an approved Agent generates tex
 
   await page.getByRole("button", { name: "Draft with AI" }).click();
   const composer = page.getByRole("form", { name: "Draft with AI" });
-  await composer.getByLabel("Writing connection").selectOption({ label: executable });
-  await expect(composer.getByText("Codex read-only shell")).toBeVisible();
+  await chooseConnection(composer.getByLabel("Writing connection"), "Codex");
+  await showSendDetails(composer);
+  await expect(composer.getByText("MINT requests read-only mode", { exact: false })).toBeVisible();
   await composer.getByLabel("Drafting instruction").fill(instruction);
   await page.route(endpoint, async (route) => {
     expect(route.request().postDataJSON()).toEqual({
@@ -137,7 +145,7 @@ test("drafting can send through a model configured in Settings", async ({ page }
 
   await page.getByRole("button", { name: "Draft with AI" }).click();
   const composer = page.getByRole("form", { name: "Draft with AI" });
-  await expect(composer.getByText(endpoint)).toBeVisible();
+  await expect(composer.getByText("Sends only your instruction to Lab model")).toBeVisible();
   await composer.getByLabel("Drafting instruction").fill("Draft a lab update.");
   const [sent] = await Promise.all([
     page.waitForRequest(endpoint),
@@ -161,11 +169,10 @@ test("a draft request stays local if the author saves the empty tab first", asyn
     });
   });
   await launch(page, { locale: "en-US", directories: ["/notes"], saveDialogResults: [path] });
+  await connectModel(page, "Field model", address);
   await page.getByRole("button", { name: "Draft with AI" }).click();
 
   const composer = page.getByRole("form", { name: "Draft with AI" });
-  await composer.getByLabel("API address").fill(address);
-  await composer.getByLabel("Model name").fill("fixture-model");
   await composer.getByLabel("Drafting instruction").fill("Draft some field notes.");
   await page.keyboard.press("ControlOrMeta+S");
   await expect(page.getByRole("tab", { name: "empty.md" })).toBeVisible();
@@ -189,10 +196,9 @@ test("closing a temporary draft keeps the saved manuscript and clears its writin
     }),
   );
   await launch(page, { locale: "en-US", directories: ["/notes"], saveDialogResults: [path] });
+  await connectModel(page, "Field model", address);
   await page.getByRole("button", { name: "Draft with AI" }).click();
   const composer = page.getByRole("form", { name: "Draft with AI" });
-  await composer.getByLabel("API address").fill(address);
-  await composer.getByLabel("Model name").fill("fixture");
   await composer.getByLabel("Temporary session").check({ timeout: 3000 });
   await composer.getByLabel("Drafting instruction").fill(instruction);
   await composer.getByRole("button", { name: "Generate draft" }).click();
@@ -203,7 +209,7 @@ test("closing a temporary draft keeps the saved manuscript and clears its writin
   const close = page.getByRole("dialog", { name: "Close temporary session" });
   await close.getByRole("button", { name: "Close temporary session" }).click();
   await expect(close).toBeHidden();
-  await runMenuItem(page, "edit.allWritingTasks");
+  await openAllWritingTasks(page);
   await expect(page.getByRole("dialog", { name: "All writing tasks" })).toBeVisible();
   await expect(page.getByRole("button", { name: instruction, exact: true })).toHaveCount(0);
   expect(await readFile(page, path)).toBe(manuscript);
@@ -261,7 +267,7 @@ test("retry previews and reuses the approved follow-up excerpt after a disconnec
   await settings.getByRole("button", { name: "Close", exact: true }).click();
   await page.getByRole("button", { name: "Draft with AI" }).click();
   const draft = page.getByRole("form", { name: "Draft with AI" });
-  await draft.getByLabel("Writing connection").selectOption({ label: "First model" });
+  await chooseConnection(draft.getByLabel("Writing connection"), "First model");
   await draft.getByLabel("Drafting instruction").fill("Write from the interview.");
   await draft.getByRole("button", { name: "Generate draft" }).click();
   const approval = draft.getByRole("group", { name: "Additional material requested" });
@@ -270,8 +276,8 @@ test("retry previews and reuses the approved follow-up excerpt after a disconnec
   await approval.getByRole("button", { name: "Add pasted text" }).click();
   await approval.getByRole("radio", { name: "Pasted text" }).check();
   await approval.getByRole("button", { name: "Allow once" }).click();
-  await draft.getByLabel("Retry connection").selectOption({ label: `Second model · ${second}` });
-  const retry = draft.getByRole("region", { name: "Material send plan" });
+  await chooseConnection(draft.getByLabel("Retry connection"), "Second model");
+  const retry = draft.getByRole("group", { name: "Task context sent" });
   await retry.getByText("Pasted text", { exact: true }).click();
   await expect(retry.getByText(excerpt, { exact: true })).toBeVisible();
   expect(received).toHaveLength(1);

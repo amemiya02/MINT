@@ -22,7 +22,17 @@ export async function launch(page: Page, options: MemoryPlatformOptions = {}): P
     (window as unknown as MintWindow).__MINT_MEMORY__ = seed;
   }, options);
   await page.goto("/");
-  // The first render installs the application's menu and keyboard accelerators.
+  await started(page);
+}
+
+/** Start the shell again, as after quitting. Only the browser's own storage is kept. */
+export async function restart(page: Page): Promise<void> {
+  await page.reload();
+  await started(page);
+}
+
+/** The first render installs the application's menu and keyboard accelerators. */
+async function started(page: Page): Promise<void> {
   await page.waitForFunction(
     () => (window as unknown as MintWindow).__MINT_MEMORY_PLATFORM__?.menu.length > 0,
   );
@@ -82,6 +92,82 @@ export function externalWrite(page: Page, path: string, text: string): Promise<v
   return page.evaluate(
     ([p, t]) => (window as unknown as MintWindow).__MINT_MEMORY_PLATFORM__.externalWrite(p, t),
     [path, text] as const,
+  );
+}
+
+/** Change a file the way another program would, before its watcher has reported the change. */
+export function unreportedWrite(page: Page, path: string, text: string): Promise<void> {
+  return page.evaluate(
+    ([p, t]) => {
+      (window as unknown as MintWindow).__MINT_MEMORY_PLATFORM__.files.set(p, t);
+    },
+    [path, text] as const,
+  );
+}
+
+/**
+ * Keep every question dialog of the pages opened after this on screen until the returned function
+ * is called, so a test can act while the user is still deciding. Call it before `launch`.
+ */
+export async function holdQuestions(page: Page): Promise<() => Promise<void>> {
+  await page.addInitScript(() => {
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let platform: MemoryPlatform;
+    Object.defineProperty(window, "__MINT_MEMORY_PLATFORM__", {
+      get: () => platform,
+      set(created: MemoryPlatform) {
+        platform = created;
+        const ask = created.showQuestionDialog;
+        created.showQuestionDialog = async (options) => {
+          await held;
+          return ask(options);
+        };
+      },
+    });
+    Object.assign(window, { answerQuestions: release });
+  });
+  return () =>
+    page.evaluate(() => (window as unknown as { answerQuestions: () => void }).answerQuestions());
+}
+
+/** From now on, note every document the shell reads; the returned function lists them so far. */
+export async function trackReads(page: Page): Promise<() => Promise<string[]>> {
+  await page.evaluate(() => {
+    const platform = (window as unknown as MintWindow).__MINT_MEMORY_PLATFORM__;
+    const read = platform.readTextFile;
+    const paths: string[] = [];
+    platform.readTextFile = (path) => {
+      paths.push(path);
+      return read.call(platform, path);
+    };
+    Object.assign(window, { documentsRead: paths });
+  });
+  return () =>
+    page.evaluate(() => [...(window as unknown as { documentsRead: string[] }).documentsRead]);
+}
+
+/** Make a method of the platform fail, for every call or for those whose first argument is `path`. */
+export function failCalls(
+  page: Page,
+  method: "writeTextFile" | "searchFolder",
+  reason: string,
+  path?: string,
+): Promise<void> {
+  return page.evaluate(
+    ([name, message, only]) => {
+      const platform = (window as unknown as MintWindow).__MINT_MEMORY_PLATFORM__;
+      const call = platform[name] as (...args: unknown[]) => Promise<unknown>;
+      Object.assign(platform, {
+        [name]: (...args: unknown[]) =>
+          only === undefined || args[0] === only
+            ? Promise.reject(new Error(message))
+            : call.apply(platform, args),
+      });
+    },
+    [method, reason, path] as const,
   );
 }
 
@@ -170,6 +256,33 @@ export async function runMenuItem(page: Page, id: string): Promise<void> {
   );
 }
 
+/** Open the saved writing tasks of every document. */
+export async function openAllWritingTasks(page: Page) {
+  await runMenuItem(page, "edit.writingTasks");
+  // An open document shows its own tasks first.
+  const own = page.getByRole("dialog", { name: "Writing tasks", exact: true });
+  if (await own.isVisible()) await own.getByRole("button", { name: "All writing tasks" }).click();
+}
+
+/** Ask AI about the selection, or in a new document, and list the writing skills. */
+export async function openWritingSkills(page: Page) {
+  await runMenuItem(page, "edit.askAI");
+  await page.getByLabel("Instruction", { exact: true }).fill("/");
+}
+
+/** Open the export dialog and choose the format with this value. */
+/** What a pane lists as buttons, without the one that hides the pane. */
+export function paneRows(pane: Locator): Locator {
+  return pane.getByRole("button", { name: /^(?!Hide Sidebar$)/ });
+}
+
+export async function openExport(page: Page, format: string): Promise<Locator> {
+  await runMenuItem(page, "file.export");
+  const dialog = page.getByRole("dialog");
+  await dialog.locator("select").first().selectOption(format);
+  return dialog;
+}
+
 /** Versions MINT has installed (and restarted into) so far. */
 export function updatesInstalled(page: Page): Promise<string[]> {
   return page.evaluate(() => [
@@ -218,4 +331,10 @@ export async function pickFile(
     { name: file.name, bytes: [...file.buffer] },
   );
   await button.click();
+}
+
+/** Choose the connection called `name`: a list shows it with its host or version only. */
+export async function chooseConnection(list: Locator, name: string) {
+  const option = list.locator("option:enabled", { hasText: name });
+  await list.selectOption((await option.getAttribute("value")) ?? []);
 }

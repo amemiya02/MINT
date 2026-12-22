@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { launch, menu, readFile } from "./memory-platform.ts";
+import { launch, menu, questionsAsked, readAppData, readFile } from "./memory-platform.ts";
 
 const palette = (page: Page) => page.getByRole("dialog", { name: "Command Palette" });
 const search = (page: Page) => palette(page).getByRole("combobox");
@@ -66,6 +66,38 @@ test("the palette opens again at once after running a command", async ({ page })
   await page.waitForTimeout(200);
   await expect(search(page)).toBeVisible();
   await expect(search(page)).toHaveValue("");
+});
+
+test("the unfiltered palette starts with the commands used last and ends with the app's own", async ({
+  page,
+}) => {
+  await openDocument(page, "text\n");
+  const listed = () =>
+    results(page).evaluateAll((options) => options.map((o) => o.getAttribute("data-command")));
+  await page.keyboard.press("ControlOrMeta+Shift+P");
+  await expect(results(page).first()).toHaveAttribute("data-command", "file.new");
+  expect((await listed()).slice(-2)).toEqual(["app.settings", "app.quit"]);
+
+  await search(page).fill("tglsrc");
+  await search(page).press("Enter");
+  await expect(statusBar(page).getByText("Source Mode", { exact: true })).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+Shift+P");
+  await expect(results(page).first()).toHaveAttribute("data-command", "view.toggleSourceMode");
+  // Still listed once, and remembered for the next start.
+  expect((await listed()).filter((id) => id === "view.toggleSourceMode")).toHaveLength(1);
+  expect(JSON.parse((await readAppData(page, "recent.json")) ?? "null").commands).toEqual([
+    "view.toggleSourceMode",
+  ]);
+});
+
+test("quitting from the palette does not put Quit at the top of it", async ({ page }) => {
+  await launch(page, {
+    appData: { "recent.json": JSON.stringify({ commands: ["app.quit", "file.save"] }) },
+    locale: "en-US",
+  });
+  await page.keyboard.press("ControlOrMeta+Shift+P");
+  await expect(results(page).first()).toHaveAttribute("data-command", "file.save");
+  await expect(results(page).last()).toHaveAttribute("data-command", "app.quit");
 });
 
 test("Escape closes the palette without running anything", async ({ page }) => {
@@ -163,4 +195,22 @@ test("command names follow the UI language", async ({ page }) => {
   await expect(page.getByRole("dialog", { name: "命令面板" })).toBeVisible();
   await page.getByRole("combobox").fill("加粗");
   await expect(page.getByRole("option").first()).toContainText("加粗");
+});
+
+test("⌘Q asks about unsaved work, and cancelling keeps MINT open", async ({ page }) => {
+  const path = "/notes/doc.md";
+  await launch(page, {
+    files: { [path]: "text\n" },
+    openDialogResults: [path],
+    questionDialogResults: ["cancel"],
+    locale: "en-US",
+  });
+  await page.keyboard.press("ControlOrMeta+O");
+  await expect(page.locator(".cm-content")).toBeFocused();
+  await page.keyboard.type("draft ");
+
+  await page.keyboard.press("ControlOrMeta+Q");
+
+  await expect.poll(() => questionsAsked(page)).toHaveLength(1);
+  await expect(page.locator(".cm-content")).toContainText("draft text");
 });

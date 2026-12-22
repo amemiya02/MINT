@@ -12,7 +12,6 @@ import { getAllWindows, getCurrentWindow } from "@tauri-apps/api/window";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { message } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { relaunch } from "@tauri-apps/plugin-process";
 import { check } from "@tauri-apps/plugin-updater";
 import { createModelSender, type ModelResponseEvent } from "../ai/model.ts";
 import type { WritingReply } from "../ai/writing-sender.ts";
@@ -39,7 +38,6 @@ const nativeItems = {
   copy: "Copy",
   paste: "Paste",
   selectAll: "SelectAll",
-  quit: "Quit",
 } as const satisfies Record<string, PredefinedMenuItemOptions["item"]>;
 
 type NativeModelEvent =
@@ -48,15 +46,17 @@ type NativeModelEvent =
   | { readonly kind: "done"; readonly error: number | string | null }
   | { readonly kind: "data"; readonly bytes: number[] };
 
+/** Lets the backend stop a request, which it can only do once it has started it. */
 function writingCancellation(signal?: AbortSignal) {
-  const requestId = signal ? crypto.randomUUID() : undefined;
+  const requestId = crypto.randomUUID();
   let started = false;
   function stop() {
-    if (started && requestId) void invoke("stop_writing_request", { requestId }).catch(() => {});
+    if (started) void invoke("stop_writing_request", { requestId }).catch(() => {});
   }
   signal?.addEventListener("abort", stop, { once: true });
   return {
     requestId,
+    stop,
     started() {
       started = true;
       if (signal?.aborted) stop();
@@ -67,20 +67,33 @@ function writingCancellation(signal?: AbortSignal) {
   };
 }
 
+/** `onMessage` can throw to stop the request, which then rejects with that error. */
 async function runWritingChannel<E extends { kind: string }, R>(
   signal: AbortSignal | undefined,
   onMessage: (event: Exclude<E, { kind: "started" }>, finish: (result: R) => void) => void,
-  start: (onEvent: Channel<E>, requestId: string | undefined) => Promise<void>,
+  start: (onEvent: Channel<E>, requestId: string) => Promise<void>,
 ): Promise<R> {
   if (signal?.aborted) throw "stopped";
   const cancellation = writingCancellation(signal);
   let finish: (result: R) => void = () => {};
-  const completed = new Promise<R>((resolve) => {
+  let fail: (error: unknown) => void = () => {};
+  const completed = new Promise<R>((resolve, reject) => {
     finish = resolve;
+    fail = reject;
   });
+  // It can reject before `start` has returned and it is awaited below.
+  completed.catch(() => {});
   const onEvent = new Channel<E>((event) => {
-    if (event.kind === "started") cancellation.started();
-    else onMessage(event as Exclude<E, { kind: "started" }>, finish);
+    if (event.kind === "started") {
+      cancellation.started();
+      return;
+    }
+    try {
+      onMessage(event as Exclude<E, { kind: "started" }>, finish);
+    } catch (error) {
+      fail(error);
+      cancellation.stop();
+    }
   });
   try {
     await start(onEvent, cancellation.requestId);
@@ -133,9 +146,9 @@ const sendTauriModelMessage = createModelSender(async (request, receive, signal)
 export function createTauriPlatform(): Platform {
   return {
     locale: navigator.language,
-    saveWritingPreference: (preference) => invoke("save_writing_preference", { preference }),
     writingTasks: {
       list: (path, all) => invoke("list_writing_tasks", { path, all }),
+      has: (path) => invoke("has_writing_tasks", { path }),
       listReviewsInFolder: (folder) => invoke("list_writing_reviews_in_folder", { folder }),
       create: (task) => invoke("create_writing_task", { task }),
       update: (task, expectedUpdatedAt) =>
@@ -144,6 +157,7 @@ export function createTauriPlatform(): Platform {
       createTemporary: (id) => invoke("create_temporary_writing_task", { id }),
       removeTemporary: (id) => invoke("delete_temporary_writing_task", { id }),
     },
+    hasWritingTasks: (path) => invoke("has_writing_tasks", { path }),
     externalAgent: {
       discover: () => invoke("discover_external_agents"),
       saved: () => invoke("saved_external_agents"),
@@ -174,9 +188,15 @@ export function createTauriPlatform(): Platform {
         return reply;
       },
     },
-    sendMcpRequest: (request, signal) => {
+    async sendMcpRequest(request, signal) {
       signal?.throwIfAborted();
-      return invoke("send_mcp_request", { request });
+      const { requestId, started, dispose } = writingCancellation(signal);
+      const onStarted = new Channel<null>(started);
+      try {
+        return await invoke("send_mcp_request", { request, requestId, onStarted });
+      } finally {
+        dispose();
+      }
     },
     sendModelMessage: sendTauriModelMessage,
     listModelConnections: () => invoke("list_model_connections"),
@@ -189,6 +209,8 @@ export function createTauriPlatform(): Platform {
     writeBinaryFile: (path, bytes) =>
       invoke<void>("write_binary_file", { path, data: toBase64(bytes) }),
     writeTextFile: (path, text) => invoke<void>("write_text_file", { path, text }),
+    saveDocument: (path, text, expected) => invoke("save_document", { path, text, expected }),
+    resolveDocumentPath: (path) => invoke<string>("resolve_document_path", { path }),
     recordVersion: (path, text) => invoke<void>("record_version", { path, text }),
     listVersions: (path) => invoke<number[]>("list_versions", { path }),
     readVersion: (path, id) => invoke<string>("read_version", { path, id }),
@@ -327,24 +349,38 @@ export function createTauriPlatform(): Platform {
         dragDropEnabled: false,
       }),
     closeWindow: () => getCurrentWindow().close(),
+    quit: () => invoke<void>("quit"),
     onCloseRequested(handler) {
       // Tauri destroys the window after the listener unless it calls preventDefault().
       const unlisten = getCurrentWindow().onCloseRequested(async (event) => {
-        if (!(await handler())) event.preventDefault();
+        let closes = false;
+        try {
+          closes = await handler();
+        } finally {
+          if (!closes) {
+            event.preventDefault();
+            void invoke<void>("keep_running");
+          }
+        }
       });
       return () => void unlisten.then((stop) => stop());
     },
     settingsPath: () => invoke<string>("settings_path"),
     readSettings: () => invoke<SettingsFile>("read_settings"),
-    writeSettings: (values) => invoke<void>("write_settings", { values }),
+    patchSettings(key, value) {
+      const run = () => invoke<void>("patch_settings", { key, value });
+      settingsPatched = settingsPatched.then(run, run);
+      return settingsPatched;
+    },
     onOpenPaths(listener) {
-      // Paths wait in the backend until a window takes them, so none is lost before this runs.
       const take = () =>
         void invoke<OpenedPath[]>("take_opened_paths").then((paths) => {
           if (paths.length > 0) listener(paths);
         });
       const unlisten = listen("paths-opened", take);
-      take();
+      // Paths wait in the backend until a window takes them. Any that arrived while the
+      // listener was being registered announced themselves too early.
+      void unlisten.then(take);
       return () => void unlisten.then((stop) => stop());
     },
     onSettingsChanged(listener) {
@@ -365,16 +401,15 @@ export function createTauriPlatform(): Platform {
         status: "available",
         update: {
           version: update.version,
-          async install() {
-            await update.downloadAndInstall();
-            await relaunch();
-          },
+          install: () => invoke<void>("install_update", { rid: update.rid }),
         },
       };
     },
   };
 }
 
+/** The last settings change, which the next one waits for so that they apply in order. */
+let settingsPatched: Promise<void> = Promise.resolve();
 let windowMenu: Menu | null = null;
 let menuGeneration = 0;
 let menuInstall: Promise<void> = Promise.resolve();
@@ -411,8 +446,4 @@ function toBase64(data: Uint8Array): string {
     binary += String.fromCharCode(...data.subarray(i, i + 0x8000));
   }
   return btoa(binary);
-}
-
-export function isTauri(): boolean {
-  return "__TAURI_INTERNALS__" in window;
 }

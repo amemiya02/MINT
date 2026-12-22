@@ -1,5 +1,3 @@
-export { rawLines as sourceLines } from "../tabs/line-diff.ts";
-
 import { type MaterialRange, materialImageLimit, type NamedMaterial } from "./writing-sender.ts";
 
 type Pdf = Awaited<ReturnType<typeof import("unpdf").getDocumentProxy>>;
@@ -69,7 +67,7 @@ function canvasFor(width: number, height: number) {
   return { canvas, context };
 }
 
-export const materialTextLimit = 2 * 1024 * 1024;
+const materialTextLimit = 2 * 1024 * 1024;
 
 interface MaterialTextOptions {
   readonly allowBlank?: boolean;

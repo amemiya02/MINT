@@ -7,7 +7,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::env;
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, Read, Seek};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,6 +19,7 @@ use tauri::{AppHandle, Manager, WebviewWindow};
 mod process;
 mod task_copy;
 
+pub(crate) use process::stop_all;
 use process::AgentProcess;
 
 const REGISTRY: &str = "external-agents.json";
@@ -26,13 +27,24 @@ const POLICY_REVISION: &str = "codex-exec-2";
 static REGISTRY_LOCK: Mutex<()> = Mutex::new(());
 const MAX_INPUT: usize = 256 * 1024;
 const MAX_OUTPUT: u64 = 8 * 1024 * 1024;
-const TIMEOUT: Duration = Duration::from_secs(120);
+/// How long Codex may report nothing. It reports each step, and a step can be a slow command.
+const SILENCE: Duration = Duration::from_secs(10 * 60);
 
 const UNAVAILABLE: &str = "agentUnavailable";
 const CHANGED: &str = "agentChanged";
 const ACCESS_REQUIRED: &str = "agentAccessRequired";
 const SANDBOX_UNAVAILABLE: &str = "agentTaskCopyUnavailable";
 const FAILED: &str = "agentFailed";
+
+/// A failure with what Codex said about it, such as a usage limit or a missing sign-in.
+fn failure(reason: &str) -> String {
+    let reason = reason.trim();
+    if reason.is_empty() {
+        return FAILED.to_owned();
+    }
+    let start = reason.char_indices().rev().nth(499).map_or(0, |(at, _)| at);
+    format!("{FAILED}: {}", &reason[start..])
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -43,11 +55,18 @@ pub enum AgentAccess {
 }
 
 #[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct WritingPreference {
+    topic: String,
+    guidance: String,
+}
+
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WritingRequest {
     instruction: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    preferences: Option<Vec<crate::writing_preferences::WritingPreference>>,
+    preferences: Option<Vec<WritingPreference>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     task_copy: Option<task_copy::Mode>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -292,8 +311,8 @@ fn inspect(app: &AppHandle, path: &Path) -> Result<ExternalAgent, String> {
 }
 
 fn registry(app: &AppHandle) -> Result<Vec<ExternalAgent>, String> {
-    let dir = app_data_dir(app)?.join("ai");
-    app_data::read(&dir, REGISTRY)
+    app_data_dir(app)
+        .and_then(|data| app_data::read(&data.join("ai"), REGISTRY))
         .map_err(|_| FAILED.to_owned())?
         .map_or(Ok(Vec::new()), |text| {
             serde_json::from_str(&text).map_err(|_| FAILED.to_owned())
@@ -304,11 +323,13 @@ fn update_registry(
     app: &AppHandle,
     update: impl FnOnce(&mut Vec<ExternalAgent>) -> Result<(), String>,
 ) -> Result<(), String> {
-    let _lock = REGISTRY_LOCK.lock().map_err(|_| FAILED.to_owned())?;
+    let _lock = crate::lock(&REGISTRY_LOCK);
     let mut records = registry(app)?;
     update(&mut records)?;
     let json = serde_json::to_string_pretty(&records).map_err(|_| FAILED.to_owned())?;
-    app_data::write(&app_data_dir(app)?.join("ai"), REGISTRY, &json).map_err(|_| FAILED.to_owned())
+    app_data_dir(app)
+        .and_then(|data| app_data::write(&data.join("ai"), REGISTRY, &json))
+        .map_err(|_| FAILED.to_owned())
 }
 
 fn restore(mut agent: ExternalAgent, records: Vec<ExternalAgent>) -> ExternalAgent {
@@ -361,7 +382,7 @@ pub async fn discover_external_agents(app: AppHandle) -> Result<Vec<PathBuf>, St
                 }
             }
         }
-        Ok(paths)
+        Ok::<_, String>(paths)
     })
     .await
 }
@@ -369,8 +390,7 @@ pub async fn discover_external_agents(app: AppHandle) -> Result<Vec<PathBuf>, St
 #[tauri::command]
 pub async fn saved_external_agents(app: AppHandle) -> Result<Vec<ExternalAgent>, String> {
     blocking(move || {
-        let saved = registry(&app)?;
-        Ok(saved
+        let saved = registry(&app)?
             .into_iter()
             .map(|stored| match inspect(&app, &stored.path) {
                 Ok(current) if current.revision != stored.revision => current,
@@ -384,7 +404,8 @@ pub async fn saved_external_agents(app: AppHandle) -> Result<Vec<ExternalAgent>,
                     ..stored
                 },
             })
-            .collect())
+            .collect();
+        Ok::<_, String>(saved)
     })
     .await
 }
@@ -394,7 +415,7 @@ pub async fn inspect_external_agent(
     app: AppHandle,
     path: PathBuf,
 ) -> Result<ExternalAgent, String> {
-    blocking(move || Ok(restore(inspect(&app, &path)?, registry(&app)?))).await
+    blocking(move || Ok::<_, String>(restore(inspect(&app, &path)?, registry(&app)?))).await
 }
 
 #[tauri::command]
@@ -593,6 +614,8 @@ fn run_codex(
     let output = tempfile::NamedTempFile::new_in(private.path()).map_err(|_| failed())?;
     let stdout = output.reopen().map_err(|_| failed())?;
     let mut reader = BufReader::new(output.reopen().map_err(|_| failed())?);
+    let mut problems = tempfile::tempfile_in(private.path()).map_err(|_| failed())?;
+    let stderr = problems.try_clone().map_err(|_| failed())?;
     let mut command = codex_command(path, &paths);
     command.args([
         "--ask-for-approval",
@@ -620,20 +643,20 @@ fn run_codex(
         .current_dir(workspace.as_path())
         .stdin(Stdio::from(stdin))
         .stdout(Stdio::from(stdout))
-        .stderr(Stdio::null());
+        .stderr(Stdio::from(stderr));
     let mut child = AgentProcess::spawn(&mut command).map_err(|_| failed())?;
-    let start = Instant::now();
+    let mut heard = Instant::now();
     let mut output = AgentOutput::default();
     let result = loop {
         if stopped.load(Ordering::Relaxed) {
             break Err("stopped".to_owned());
         }
-        if start.elapsed() >= TIMEOUT {
-            break Err("timeout".to_owned());
-        }
         let status = child.try_wait().map_err(|_| failed());
-        if let Err(error) = output.read(&mut reader, events) {
-            break Err(error);
+        match output.read(&mut reader, events) {
+            Ok(true) => heard = Instant::now(),
+            Ok(false) if heard.elapsed() >= SILENCE => break Err("timeout".to_owned()),
+            Ok(false) => {}
+            Err(error) => break Err(error),
         }
         match status {
             Err(error) => break Err(error),
@@ -649,7 +672,7 @@ fn run_codex(
                 } else if output.text.is_some() {
                     Err("interrupted".to_owned())
                 } else {
-                    Err(failed())
+                    Err(failure(&last_text(&mut problems)))
                 };
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(40)),
@@ -697,28 +720,33 @@ fn codex_command(path: &Path, paths: &[PathBuf]) -> Command {
 #[derive(Default)]
 struct AgentOutput {
     line: Vec<u8>,
-    bytes: u64,
+    /// How much text the messages so far hold.
+    received: usize,
     text: Option<String>,
     completed: bool,
 }
 
 impl AgentOutput {
+    /// Read what Codex has written since; returns whether there was anything.
+    /// One event and all the messages have a limit, but not the output as a whole:
+    /// most of it reports the commands Codex runs.
     fn read(
         &mut self,
         reader: &mut BufReader<File>,
         events: Option<&Channel<AgentEvent>>,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
+        let mut heard = false;
         loop {
             let bytes = (&mut *reader)
-                .take(MAX_OUTPUT - self.bytes + 1)
+                .take(MAX_OUTPUT + 1 - self.line.len() as u64)
                 .read_until(b'\n', &mut self.line)
                 .map_err(|_| FAILED.to_owned())?;
-            self.bytes += bytes as u64;
-            if self.bytes > MAX_OUTPUT {
+            heard |= bytes > 0;
+            if self.line.len() as u64 > MAX_OUTPUT {
                 return Err(FAILED.to_owned());
             }
             if bytes == 0 || self.line.last() != Some(&b'\n') {
-                return Ok(());
+                return Ok(heard);
             }
             if let Ok(event) = serde_json::from_slice::<Value>(&self.line) {
                 match event["type"].as_str() {
@@ -727,6 +755,10 @@ impl AgentOutput {
                             .as_str()
                             .filter(|s| !s.trim().is_empty())
                         {
+                            self.received += text.len();
+                            if self.received as u64 > MAX_OUTPUT {
+                                return Err(FAILED.to_owned());
+                            }
                             if let Some(events) = events {
                                 let delta = if self.text.is_some() {
                                     format!("\n\n{text}")
@@ -743,11 +775,10 @@ impl AgentOutput {
                     Some("turn.completed") => self.completed = true,
                     Some("turn.failed") => {
                         return Err(if self.text.is_some() {
-                            "interrupted"
+                            "interrupted".to_owned()
                         } else {
-                            FAILED
-                        }
-                        .to_owned())
+                            failure(event["error"]["message"].as_str().unwrap_or_default())
+                        })
                     }
                     _ => {}
                 }
@@ -757,10 +788,58 @@ impl AgentOutput {
     }
 }
 
+/// The end of what Codex wrote to its standard error.
+fn last_text(problems: &mut File) -> String {
+    let mut bytes = Vec::new();
+    let length = problems.seek(SeekFrom::End(0)).unwrap_or_default();
+    let _ = problems
+        .seek(SeekFrom::Start(length.saturating_sub(4096)))
+        .and_then(|_| problems.read_to_end(&mut bytes));
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
 fn temporary_input(input: &[u8], directory: &Path) -> std::io::Result<File> {
     use std::io::Write;
     let mut stdin = tempfile::tempfile_in(directory)?;
     stdin.write_all(input)?;
     stdin.rewind()?;
     Ok(stdin)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    fn read(output: &str) -> Result<AgentOutput, String> {
+        let mut file = tempfile::tempfile().unwrap();
+        file.write_all(output.as_bytes()).unwrap();
+        file.rewind().unwrap();
+        let mut agent = AgentOutput::default();
+        agent.read(&mut BufReader::new(file), None).map(|_| agent)
+    }
+
+    #[test]
+    fn a_long_run_is_not_cut_off_for_what_its_commands_print() {
+        let command = format!(
+            "{{\"type\":\"item.completed\",\"item\":{{\"type\":\"command_execution\",\"aggregated_output\":\"{}\"}}}}\n",
+            "x".repeat(1024 * 1024)
+        );
+        let message = "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"Done\"}}\n{\"type\":\"turn.completed\"}\n";
+
+        let agent = read(&(command.repeat(9) + message)).unwrap();
+
+        assert_eq!(agent.text.as_deref(), Some("Done"));
+        assert!(agent.completed);
+    }
+
+    #[test]
+    fn a_failed_turn_says_why() {
+        let output = "{\"type\":\"turn.failed\",\"error\":{\"message\":\"You have hit your usage limit.\"}}\n";
+
+        assert_eq!(
+            read(output).err().unwrap(),
+            "agentFailed: You have hit your usage limit."
+        );
+    }
 }

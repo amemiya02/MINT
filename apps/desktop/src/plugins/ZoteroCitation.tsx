@@ -1,14 +1,13 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useZoteroLibrary, ZoteroPager } from "../ai/useZoteroLibrary.tsx";
 import { useT } from "../i18n/index.ts";
-import type { Platform } from "../platform/platform.ts";
+import { Button, ErrorNotice } from "../ui/controls.tsx";
 import { Icon } from "../ui/Icon.tsx";
 import { useModalDialog } from "../window/useModalDialog.ts";
 import { canCite } from "./host.ts";
 
 interface Props {
   id: string;
-  platform: Platform;
   granted: boolean;
   insert(text: string): boolean;
 }
@@ -32,22 +31,16 @@ export function ZoteroCitation(props: Props) {
   );
 }
 
-function Picker({ id, platform, granted, insert, onClose }: Props & { onClose(): void }) {
+function Picker({ id, granted, insert, onClose }: Props & { onClose(): void }) {
   const t = useT();
   const { props, close } = useModalDialog(onClose);
-  const [start, setStart] = useState(0);
-  const { results, failed, load, reset } = useZoteroLibrary(platform);
+  const [search, setSearch] = useState({ query: "", start: 0 });
+  const allowed = granted && canCite(id);
+  const { page, failed } = useZoteroLibrary(allowed ? search : null);
   const [actionError, setActionError] = useState<"zotero.denied" | "zotero.noDraft" | null>(null);
-  useEffect(() => {
-    setActionError(null);
-    if (granted && canCite(id)) void load("", start, () => canCite(id));
-    else reset();
-    return reset;
-  }, [id, granted, start, load, reset]);
-  const failure = !granted
+  const failure = !allowed
     ? "zotero.denied"
     : (actionError ?? (failed ? "zotero.unavailable" : null));
-  const page = results?.page ?? null;
   return (
     <dialog
       {...props}
@@ -56,9 +49,7 @@ function Picker({ id, platform, granted, insert, onClose }: Props & { onClose():
     >
       <h2 className="mint-dialog-title mb-3">{t("zotero.insert")}</h2>
       {failure ? (
-        <p role="alert" className="mint-notice mint-notice-error">
-          {t(failure)}
-        </p>
+        <ErrorNotice message={failure} />
       ) : !page ? (
         <p className="mint-working">{t("zotero.loading")}</p>
       ) : (
@@ -86,13 +77,15 @@ function Picker({ id, platform, granted, insert, onClose }: Props & { onClose():
               </li>
             ))}
           </ul>
-          <ZoteroPager start={start} hasNext={page.next} onNavigate={setStart} variant="outline" />
+          <ZoteroPager
+            start={search.start}
+            hasNext={page.next}
+            onNavigate={(start) => setSearch({ ...search, start })}
+          />
         </>
       )}
       <div className="mt-4 flex justify-end">
-        <button className="mint-btn" type="button" onClick={close}>
-          {t("settings.close")}
-        </button>
+        <Button onClick={close}>{t("settings.close")}</Button>
       </div>
     </dialog>
   );

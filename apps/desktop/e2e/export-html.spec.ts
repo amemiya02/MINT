@@ -1,6 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import {
   launch,
+  openExport,
   readFile,
   runMenuItem,
   savedDialogs,
@@ -57,8 +58,7 @@ test("exports the document as a single HTML file that renders offline", async ({
   context,
 }) => {
   await openReport(page, ["/notes/out.html"]);
-  await runMenuItem(page, "file.exportHtml");
-  const dialog = page.getByRole("dialog", { name: "Export as HTML" });
+  const dialog = await openExport(page, "html");
   await expect(dialog).toBeVisible();
   await dialog.getByLabel("Theme").selectOption({ label: "Paper" });
   await dialog.getByLabel("Appearance").selectOption({ label: "Dark" });
@@ -108,8 +108,7 @@ test("exports the document as a single HTML file that renders offline", async ({
 
 test("cancelling the save dialog writes nothing", async ({ page }) => {
   await openReport(page, [null]);
-  await runMenuItem(page, "file.exportHtml");
-  const dialog = page.getByRole("dialog", { name: "Export as HTML" });
+  const dialog = await openExport(page, "html");
   await dialog.getByLabel("Embed images").uncheck();
   await dialog.getByRole("button", { name: "Export" }).click();
   await expect(dialog).toHaveCount(0);
@@ -133,8 +132,7 @@ test("uses the LaTeX theme from older settings in a standalone export", async ({
   await page.keyboard.press("ControlOrMeta+O");
   await expect(page.locator(".cm-content")).toBeVisible();
   await expect(page.locator("body")).toHaveCSS("background-color", "rgb(37, 35, 33)");
-  await runMenuItem(page, "file.exportHtml");
-  const dialog = page.getByRole("dialog", { name: "Export as HTML" });
+  const dialog = await openExport(page, "html");
   await expect(dialog.getByLabel("Theme").locator("option:checked")).toHaveText("LaTeX");
   await expect(dialog.getByLabel("Appearance")).toHaveValue("dark");
   await dialog.getByRole("button", { name: "Export" }).click();
@@ -156,10 +154,10 @@ test("is in the command palette, in Chinese too", async ({ page }) => {
   await page.keyboard.press("ControlOrMeta+O");
   await expect(page.locator(".cm-content")).toBeVisible();
   await page.keyboard.press("ControlOrMeta+Shift+P");
-  await page.keyboard.type("导出为 HTML");
+  await page.keyboard.type("导出");
   await page.keyboard.press("Enter");
-  const dialog = page.getByRole("dialog", { name: "导出为 HTML" });
-  await dialog.getByRole("button", { name: "导出" }).click();
+  const dialog = page.getByRole("dialog", { name: "导入 / 导出" });
+  await dialog.getByRole("button", { name: "导出", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   expect(await readFile(page, "/notes/报告.html")).toContain("<h1>报告</h1>");
 });
@@ -183,9 +181,23 @@ test("exports the current draft as HTML from the format chooser", async ({ page 
   await expect(page.getByText("Unsaved changes")).toBeVisible();
 });
 
+test("the format used last is offered first the next time", async ({ page }) => {
+  await openReport(page, ["/notes/report.docx"]);
+  const dialog = await openExport(page, "docx");
+  await dialog.getByRole("button", { name: "Export", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await runMenuItem(page, "file.export");
+  await expect(dialog.getByLabel("Format")).toHaveValue("docx");
+  // Cancelled exports do not count.
+  await dialog.getByLabel("Format").selectOption("pdf");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await runMenuItem(page, "file.export");
+  await expect(dialog.getByLabel("Format")).toHaveValue("docx");
+});
+
 test("HTML export protects the open manuscript as a destination", async ({ page }) => {
   await openReport(page, ["/notes/report.md"]);
-  await runMenuItem(page, "file.exportHtml");
+  await openExport(page, "html");
   await page.getByRole("button", { name: "Export", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("different from the manuscript");
   expect(await readFile(page, "/notes/report.md")).toBe(doc);

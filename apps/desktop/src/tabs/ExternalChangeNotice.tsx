@@ -1,5 +1,7 @@
 import { useId, useState } from "react";
 import { useT } from "../i18n/index.ts";
+import { Button } from "../ui/controls.tsx";
+import { Notice } from "../ui/Notice.tsx";
 import { useModalDialog } from "../window/useModalDialog.ts";
 import { useTabStore } from "./context.ts";
 import { DocumentDiff } from "./DocumentDiff.tsx";
@@ -17,59 +19,26 @@ export function ExternalChangeNotice({ tab }: { readonly tab: Tab }) {
 
   return (
     <>
-      <div
-        role="alert"
-        className="mint-notice mint-notice-warn flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 mint-notice-bar"
-      >
-        {external.kind === "conflict" ? (
-          <>
-            <span>{t("external.conflict", { name })}</span>
-            <span className="flex gap-2">
-              <button
-                type="button"
-                className="mint-btn mint-btn-sm"
-                onClick={() => store.resolveConflict(tab.id, "keepMine")}
-              >
-                {t("external.keepMine")}
-              </button>
-              <button
-                type="button"
-                className="mint-btn mint-btn-sm"
-                onClick={() => store.resolveConflict(tab.id, "loadDisk")}
-              >
-                {t("external.loadDisk")}
-              </button>
-              <button
-                type="button"
-                className="mint-btn mint-btn-sm"
-                onClick={() => setComparing(true)}
-              >
-                {t("external.compare")}
-              </button>
-            </span>
-          </>
-        ) : (
-          <>
-            <span>{t("external.missing", { name })}</span>
-            <span className="flex gap-2">
-              <button
-                type="button"
-                className="mint-btn mint-btn-sm"
-                onClick={() => void store.save(tab.id)}
-              >
-                {t("external.save")}
-              </button>
-              <button
-                type="button"
-                className="mint-btn mint-btn-sm"
-                onClick={() => store.dismissExternal(tab.id)}
-              >
-                {t("external.dismiss")}
-              </button>
-            </span>
-          </>
-        )}
-      </div>
+      {external.kind === "conflict" ? (
+        <Notice
+          tone="warning"
+          actions={[
+            { label: t("external.keepMine"), run: () => store.resolveConflict(tab.id, "keepMine") },
+            { label: t("external.loadDisk"), run: () => store.resolveConflict(tab.id, "loadDisk") },
+            { label: t("external.compare"), run: () => setComparing(true) },
+          ]}
+        >
+          {t("external.conflict", { name })}
+        </Notice>
+      ) : (
+        <Notice
+          tone="warning"
+          actions={[{ label: t("external.save"), run: () => void store.save(tab.id) }]}
+          onDismiss={() => store.dismissExternal(tab.id)}
+        >
+          {t("external.missing", { name })}
+        </Notice>
+      )}
       {comparing && external.kind === "conflict" && (
         <CompareDialog
           name={name}
@@ -116,15 +85,11 @@ function CompareDialog({ name, local, disk, onChoose, onClose }: CompareDialogPr
       </div>
       <DocumentDiff before={local} after={disk} />
       <div className="flex justify-end gap-2 border-t border-(--mint-line) px-5 py-3">
-        <button type="button" className="mint-btn mint-btn-ghost" onClick={close}>
+        <Button className="mint-btn-ghost" onClick={close}>
           {t("external.compare.close")}
-        </button>
-        <button type="button" className="mint-btn" onClick={() => choose("keepMine")}>
-          {t("external.keepMine")}
-        </button>
-        <button type="button" className="mint-btn" onClick={() => choose("loadDisk")}>
-          {t("external.loadDisk")}
-        </button>
+        </Button>
+        <Button onClick={() => choose("keepMine")}>{t("external.keepMine")}</Button>
+        <Button onClick={() => choose("loadDisk")}>{t("external.loadDisk")}</Button>
       </div>
     </dialog>
   );

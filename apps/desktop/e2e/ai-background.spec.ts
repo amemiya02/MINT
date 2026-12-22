@@ -1,7 +1,13 @@
 import { createServer, type ServerResponse } from "node:http";
 import { expect, test } from "@playwright/test";
 import type { MemoryPlatform } from "../src/platform/memory.ts";
-import { launch, readFile, runMenuItem, settingsPath } from "./memory-platform.ts";
+import {
+  chooseConnection,
+  launch,
+  readFile,
+  runMenuItem,
+  settingsPath,
+} from "./memory-platform.ts";
 
 type MintWindow = { __MINT_MEMORY_PLATFORM__: MemoryPlatform };
 
@@ -85,9 +91,7 @@ test("a background edit keeps complete suggestions and partial replies across st
     await page.keyboard.press("ControlOrMeta+A");
     await page.getByRole("button", { name: "Ask AI", exact: true }).click();
     const inline = page.getByRole("region", { name: "Ask AI" });
-    await inline.getByLabel("Recipient").selectOption({
-      label: `First model · http://127.0.0.1:${address.port}/First/v1/chat/completions`,
-    });
+    await chooseConnection(inline.getByLabel("Recipient"), "First model");
     await inline
       .getByRole("textbox", { name: "Instruction" })
       .fill("Tighten the sentence, apply directly");
@@ -126,9 +130,7 @@ test("a background edit keeps complete suggestions and partial replies across st
     await expect(conversation.getByText("A dropped reply", { exact: true })).toBeVisible();
     disconnect?.();
     await expect(conversation.getByText("Connection interrupted", { exact: true })).toBeVisible();
-    await conversation.getByLabel("Retry connection").selectOption({
-      label: `Second model · http://127.0.0.1:${address.port}/Second/v1/chat/completions`,
-    });
+    await chooseConnection(conversation.getByLabel("Retry connection"), "Second model");
     await conversation.getByRole("button", { name: "Retry with selected connection" }).click();
     await expect(conversation.getByText("Generation limit reached", { exact: true })).toBeVisible();
     await expect(conversation.getByRole("button", { name: "Apply proposed edit" })).toHaveCount(0);

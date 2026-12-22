@@ -1,6 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import {
   launch,
+  openExport,
   printedDocuments,
   readFile,
   runMenuItem,
@@ -58,8 +59,7 @@ async function openReport(page: Page) {
 }
 
 async function exportPdf(page: Page) {
-  await runMenuItem(page, "file.exportPdf");
-  const dialog = page.getByRole("dialog", { name: "Export as PDF" });
+  const dialog = await openExport(page, "pdf");
   await expect(dialog).toBeVisible();
   // Printing always embeds images: the print view has no folder to resolve them against.
   await expect(dialog.getByLabel("Embed images")).toHaveCount(0);
@@ -117,9 +117,11 @@ test("is in the command palette, in Chinese too", async ({ page }) => {
   await page.keyboard.press("ControlOrMeta+O");
   await expect(page.locator(".cm-content")).toBeVisible();
   await page.keyboard.press("ControlOrMeta+Shift+P");
-  await page.keyboard.type("导出为 PDF");
+  // Found by format, though the command's title names none.
+  await page.keyboard.type("pdf");
   await page.keyboard.press("Enter");
-  const dialog = page.getByRole("dialog", { name: "导出为 PDF" });
+  const dialog = page.getByRole("dialog", { name: "导入 / 导出" });
+  await dialog.getByLabel("格式").selectOption("pdf");
   await expect(dialog.getByText("存储为 PDF")).toBeVisible();
   await dialog.getByRole("button", { name: "打印…" }).click();
   await expect(dialog).toHaveCount(0);

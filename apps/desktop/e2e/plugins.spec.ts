@@ -1,14 +1,37 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import {
   launch,
   pickFile,
   readFile,
+  restart,
   runMenuItem,
   savedDialogs,
   settingsPath,
 } from "./memory-platform.ts";
 
-test("a writer controls access to the active draft and manages the statistics plugin", async ({
+const original = {
+  apiVersion: 1,
+  id: "example.draft",
+  name: "Draft metrics",
+  permissions: ["document.read"],
+  statistics: ["words"],
+};
+const upload = (manifest: object) => ({
+  name: "draft.mint.json",
+  mimeType: "application/json",
+  buffer: Buffer.from(JSON.stringify(manifest)),
+});
+/** Settings → Plugins, showing what installing `manifest` asks for. */
+async function chooseFile(page: Page, manifest: object) {
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await pickFile(
+    page,
+    settings.getByRole("button", { name: "Install a MINT plugin file" }),
+    upload(manifest),
+  );
+}
+
+test("a writer controls access to the active draft and manages a statistics plugin", async ({
   page,
 }) => {
   await launch(page, { locale: "en-US" });
@@ -19,14 +42,11 @@ test("a writer controls access to the active draft and manages the statistics pl
     return page.getByRole("dialog", { name: "Settings" });
   };
   const dialog = await settings();
-  await dialog
-    .getByRole("group", { name: "Writing statistics" })
-    .getByRole("button", { name: "Install", exact: true })
-    .click();
+  await chooseFile(page, original);
   await expect(dialog.getByText("Read the current document")).toBeVisible();
   await dialog.getByRole("button", { name: "Deny access" }).click();
   await dialog.getByRole("button", { name: "Close", exact: true }).click();
-  const entry = page.getByRole("button", { name: "Writing statistics" });
+  const entry = page.getByRole("button", { name: "Draft metrics" });
   await entry.click();
   await expect(page.getByRole("alert")).toHaveText(
     "Permission to read the current document was denied.",
@@ -42,7 +62,7 @@ test("a writer controls access to the active draft and manages the statistics pl
   await dialog.getByRole("button", { name: "Disable" }).click();
   await dialog.getByRole("button", { name: "Close", exact: true }).click();
   await expect(entry).toHaveCount(0);
-  await page.reload();
+  await restart(page);
   await settings();
   await dialog.getByRole("button", { name: "Enable" }).click();
   await dialog.getByRole("button", { name: "Close", exact: true }).click();
@@ -52,14 +72,45 @@ test("a writer controls access to the active draft and manages the statistics pl
   await settings();
   await dialog.getByRole("button", { name: "Uninstall" }).click();
   await dialog.getByRole("button", { name: "Close", exact: true }).click();
-  await page.reload();
+  await restart(page);
   await expect(entry).toHaveCount(0);
   await settings();
-  await expect(
-    dialog
-      .getByRole("group", { name: "Writing statistics" })
-      .getByRole("button", { name: "Install", exact: true }),
-  ).toBeVisible();
+  await expect(dialog.getByRole("group", { name: "Draft metrics" })).toHaveCount(0);
+});
+
+test("the statistics plugin of an earlier release keeps working until it is uninstalled", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem("seeded")) return;
+    sessionStorage.setItem("seeded", "1");
+    const manifest = {
+      apiVersion: 1,
+      id: "mint.writing-statistics",
+      name: "Writing statistics",
+      permissions: ["document.read"],
+      statistics: ["words", "characters", "readingMinutes"],
+    };
+    localStorage.setItem(
+      `mint.plugin.v1.${manifest.id}`,
+      JSON.stringify({ manifest, enabled: true, grants: ["document.read"] }),
+    );
+  });
+  await launch(page, { locale: "en-US" });
+  await page.keyboard.press("ControlOrMeta+n");
+  await page.locator(".cm-content").fill("first draft");
+  await page.getByRole("button", { name: "Writing statistics" }).click();
+  await expect(page.getByRole("dialog", { name: "Writing statistics" })).toContainText("Words: 2");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("ControlOrMeta+,");
+  const plugin = page.getByRole("group", { name: "Writing statistics" });
+  await plugin.getByRole("button", { name: "Uninstall" }).click();
+  // MINT no longer offers it: the status bar always shows the same counts.
+  await expect(plugin).toHaveCount(0);
+  await restart(page);
+  await page.keyboard.press("ControlOrMeta+,");
+  await expect(page.getByRole("group", { name: "Tag browser" })).toBeVisible();
+  await expect(plugin).toHaveCount(0);
 });
 
 test("a local MINT plugin contributes the document metrics its author selected", async ({
@@ -102,14 +153,11 @@ test("another window can revoke a live view, and enabling it again leaves it clo
   await page.keyboard.press("ControlOrMeta+n");
   await page.locator(".cm-content").fill("draft");
   await page.keyboard.press("ControlOrMeta+,");
-  await page
-    .getByRole("group", { name: "Writing statistics" })
-    .getByRole("button", { name: "Install", exact: true })
-    .click();
+  await chooseFile(page, original);
   await page.getByRole("button", { name: "Allow access" }).click();
   await page.getByRole("button", { name: "Close", exact: true }).click();
-  await page.getByRole("button", { name: "Writing statistics" }).click();
-  const view = page.getByRole("dialog", { name: "Writing statistics" });
+  await page.getByRole("button", { name: "Draft metrics" }).click();
+  const view = page.getByRole("dialog", { name: "Draft metrics" });
   await expect(view).toContainText("Words: 1");
   const manager = await context.newPage();
   await manager.goto("/");
@@ -121,21 +169,8 @@ test("another window can revoke a live view, and enabling it again leaves it clo
   await manager.getByRole("button", { name: "Disable" }).click();
   await expect(view).toHaveCount(0);
   await manager.getByRole("button", { name: "Enable" }).click();
-  await expect(page.getByRole("button", { name: "Writing statistics" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Draft metrics" })).toBeVisible();
   await expect(view).toHaveCount(0);
-});
-
-const original = {
-  apiVersion: 1,
-  id: "example.draft",
-  name: "Draft metrics",
-  permissions: ["document.read"],
-  statistics: ["words"],
-};
-const upload = (manifest: object) => ({
-  name: "draft.mint.json",
-  mimeType: "application/json",
-  buffer: Buffer.from(JSON.stringify(manifest)),
 });
 
 test("updating a local plugin retains its existing document grant", async ({ page }) => {
@@ -180,15 +215,15 @@ test("a writer can decline an additional action, then approve the update", async
     templates: [{ name: "Review marker", text: "REVIEW" }],
   };
   await page.keyboard.press("ControlOrMeta+,");
-  const statistics = settings.getByRole("group", { name: "Writing statistics" });
-  await statistics.getByRole("button", { name: "Install", exact: true }).click();
+  const tags = settings.getByRole("group", { name: "Tag browser" });
+  await tags.getByRole("button", { name: "Install", exact: true }).click();
   await settings.getByRole("button", { name: "Deny access" }).click();
   await pickFile(page, input, upload(original));
   await settings
     .getByRole("group", { name: "Draft metrics" })
     .getByRole("button", { name: "Allow access" })
     .click();
-  await expect(statistics.getByRole("button", { name: "Allow access" })).toBeVisible();
+  await expect(tags.getByRole("button", { name: "Allow access" })).toBeVisible();
   await pickFile(page, input, upload(expanded));
   const review = settings.getByRole("group", { name: "Update Draft toolkit" });
   await expect(review).toContainText("Modify the current document at the selection");

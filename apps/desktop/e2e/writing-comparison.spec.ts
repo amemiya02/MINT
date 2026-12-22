@@ -1,6 +1,13 @@
 import { expect, test } from "@playwright/test";
 import type { MemoryPlatform } from "../src/platform/memory.ts";
-import { launch, readFile, runMenuItem, settingsPath } from "./memory-platform.ts";
+import {
+  chooseConnection,
+  launch,
+  readFile,
+  runMenuItem,
+  settingsPath,
+} from "./memory-platform.ts";
+import { showSendDetails } from "./writing-fixtures.ts";
 
 test("compare the same writing baseline, mix proposals, and continue with another connection", async ({
   browser,
@@ -58,14 +65,12 @@ test("compare the same writing baseline, mix proposals, and continue with anothe
   await editor.press("ControlOrMeta+A");
   await page.getByRole("button", { name: "Ask AI", exact: true }).click();
   const inline = page.getByRole("region", { name: "Ask AI" });
-  await inline
-    .getByLabel("Recipient")
-    .selectOption({ label: `First model · ${first}/chat/completions` });
-  const context = inline.getByRole("group", { name: "Task context to send" });
-  await context.getByLabel("Include the full current draft").check();
-  await context.getByText("Add files or paste text").click();
-  await context.getByLabel("Pasted material").fill("Field notes from Tuesday.");
-  await context.getByRole("button", { name: "Add pasted text" }).click();
+  await chooseConnection(inline.getByLabel("Recipient"), "First model");
+  await showSendDetails(inline);
+  await inline.getByLabel("Include the full current draft").check();
+  await inline.getByText("Add files or paste text").click();
+  await inline.getByLabel("Pasted material").fill("Field notes from Tuesday.");
+  await inline.getByRole("button", { name: "Add pasted text" }).click();
   await inline.getByRole("textbox", { name: "Instruction" }).fill(instruction);
   await inline.getByRole("textbox", { name: "Instruction" }).press("Enter");
   const requested = inline.getByRole("group", { name: "Additional material requested" });
@@ -79,12 +84,12 @@ test("compare the same writing baseline, mix proposals, and continue with anothe
 
   await editor.press("ControlOrMeta+End");
   await page.keyboard.insertText("\n\nLater author notes.");
-  await sidebar.getByRole("button", { name: "Retry same baseline" }).click();
-  const approval = sidebar.getByRole("group", { name: "Retry same baseline" });
+  await sidebar.getByRole("button", { name: "Try another connection" }).click();
+  const approval = sidebar.getByRole("group", { name: "Try another connection" });
   const secondLabel = `Second model · ${second}/chat/completions`;
-  await approval.getByLabel("Retry connection").selectOption({ label: secondLabel });
+  await chooseConnection(approval.getByLabel("Retry connection"), "Second model");
   const plan = approval.getByRole("group", { name: "Task call plan" });
-  await expect(plan).toContainText(secondLabel);
+  await expect(approval).toContainText(secondLabel);
   await expect(plan).toContainText("1 planned writing call");
   await plan.getByLabel("Task call limit").fill("1");
   await expect(approval).toContainText(instruction);
@@ -94,7 +99,7 @@ test("compare the same writing baseline, mix proposals, and continue with anothe
   await expect(approval.getByText(extraMaterial, { exact: true })).toBeVisible();
   expect(requests).toHaveLength(2);
   const sendBaseline = approval.getByRole("button", {
-    name: `Send same baseline to ${secondLabel}`,
+    name: `Send the same request to ${secondLabel}`,
   });
   await sendBaseline.click();
   await expect(
@@ -103,8 +108,8 @@ test("compare the same writing baseline, mix proposals, and continue with anothe
   await expect(sidebar.getByRole("button", { name: "Retry with selected connection" })).toHaveCount(
     0,
   );
-  await sidebar.getByRole("button", { name: "Retry same baseline" }).click();
-  await approval.getByLabel("Retry connection").selectOption({ label: secondLabel });
+  await sidebar.getByRole("button", { name: "Try another connection" }).click();
+  await chooseConnection(approval.getByLabel("Retry connection"), "Second model");
   expect(requests).toHaveLength(3);
   await sendBaseline.click();
 
@@ -155,7 +160,8 @@ test("compare the same writing baseline, mix proposals, and continue with anothe
     "**First opening.**\r\n\r\nOld note.  \n\nSecond ending.\r\n\r\nLater author notes.";
   await expect.poll(() => readFile(page, path)).toBe(mixed);
 
-  await sidebar.getByLabel("Recipient for next message").selectOption({ label: secondLabel });
+  await chooseConnection(sidebar.getByLabel("Recipient for next message"), "Second model");
+  await showSendDetails(sidebar);
   await sidebar.getByLabel("Send earlier instructions and replies with this message").check();
   await expect(sidebar.getByRole("button", { name: "Compare proposals" })).toBeVisible();
   expect(requests).toHaveLength(4);
@@ -224,17 +230,17 @@ test("compare the same writing baseline, mix proposals, and continue with anothe
 
     const resumedSidebar = resumed.getByRole("complementary", { name: "Writing Assistant" });
     const nextRecipient = resumedSidebar.getByLabel("Recipient for next message");
-    await expect(nextRecipient.locator("option", { hasText: secondLabel })).toHaveCount(1);
+    await expect(nextRecipient.locator("option", { hasText: "Second model" })).toHaveCount(1);
     await expect(nextRecipient).toHaveValue("");
     await resumedSidebar
       .getByRole("article")
       .filter({ hasText: instruction })
-      .getByRole("button", { name: "Retry same baseline" })
+      .getByRole("button", { name: "Try another connection" })
       .click();
-    const renewedApproval = resumedSidebar.getByRole("group", { name: "Retry same baseline" });
-    await renewedApproval.getByLabel("Retry connection").selectOption({ label: secondLabel });
+    const renewedApproval = resumedSidebar.getByRole("group", { name: "Try another connection" });
+    await chooseConnection(renewedApproval.getByLabel("Retry connection"), "Second model");
     await renewedApproval
-      .getByRole("button", { name: `Send same baseline to ${secondLabel}` })
+      .getByRole("button", { name: `Send the same request to ${secondLabel}` })
       .click();
     const renewed = resumed.getByRole("dialog", { name: "Compare writing alternatives" });
     await expect(renewed.getByText("New observation.", { exact: true })).toBeVisible();

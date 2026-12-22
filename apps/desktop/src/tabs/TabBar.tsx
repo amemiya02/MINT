@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { useT } from "../i18n/index.ts";
 import { Icon } from "../ui/Icon.tsx";
 import { useTabStore, useTabsState } from "./context.ts";
@@ -9,7 +10,16 @@ import type { Pane } from "./tab-store.ts";
 export function TabBar({ pane }: { readonly pane: Pane }) {
   const t = useT();
   const store = useTabStore();
-  const { tabs, selected } = useTabsState();
+  const { tabs, activeId, selected } = useTabsState();
+  const current = selected[pane];
+  // However a tab became current (shortcut, Quick Open, a link), it is in view.
+  useEffect(() => {
+    if (current !== null)
+      document.getElementById(`tab-${current}`)?.parentElement?.scrollIntoView({
+        block: "nearest",
+        inline: "nearest",
+      });
+  }, [current]);
 
   async function close(id: number) {
     if (!(await store.close(id))) return;
@@ -27,7 +37,7 @@ export function TabBar({ pane }: { readonly pane: Pane }) {
         .filter((tab) => tab.pane === pane)
         .map((tab) => {
           const name = tabName(t, tab);
-          const active = tab.id === selected[pane];
+          const active = tab.id === current;
           // Always in the page and clickable; quiet until the tab is current, hovered, or focused.
           const action = `mint-icon-btn size-5 transition-opacity duration-100 focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 ${
             active ? "opacity-75 hover:opacity-100" : "opacity-0"
@@ -37,7 +47,10 @@ export function TabBar({ pane }: { readonly pane: Pane }) {
               key={tab.id}
               className={`group relative flex shrink-0 items-center border-r border-(--mint-line) pr-1.5 transition-colors duration-100 ${
                 active
-                  ? "bg-(--mint-bg) font-medium text-(--mint-fg) after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] after:bg-(--mint-accent)"
+                  ? `bg-(--mint-bg) font-medium text-(--mint-fg) after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] ${
+                      // With two panes, only the one commands and typing go to is marked.
+                      tab.id === activeId ? "after:bg-(--mint-accent)" : "after:bg-(--mint-border)"
+                    }`
                   : "text-(--mint-muted) hover:bg-(--mint-hover) hover:text-(--mint-fg)"
               }`}
             >

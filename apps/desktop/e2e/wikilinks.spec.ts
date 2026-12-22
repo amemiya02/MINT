@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { launch, readFile, runMenuItem } from "./memory-platform.ts";
+import { launch, paneRows, readFile, runMenuItem, settingsPath } from "./memory-platform.ts";
 
 async function openFolder(page: Page, filename: string) {
   await runMenuItem(page, "file.openFolder");
@@ -33,6 +33,23 @@ test("each folder remembers its own wikilink setting", async ({ page }) => {
   await folderSetting(page, "/research", true);
   await openFolder(page, "b.md");
   await folderSetting(page, "/drafts", false);
+});
+
+test("a folder saved under another spelling of its path keeps its wikilinks", async ({ page }) => {
+  await launch(page, {
+    files: {
+      "/research/a.md": "[[Report]]",
+      [settingsPath]: '{"wikilinkFolders":["/Research","/drafts"]}',
+    },
+    directories: ["/research"],
+    openFolderDialogResults: ["/Research"],
+    locale: "en-US",
+  });
+  await openFolder(page, "a.md");
+  await folderSetting(page, "/research", true);
+  expect(JSON.parse((await readFile(page, settingsPath)) ?? "")).toEqual({
+    wikilinkFolders: ["/research", "/drafts"],
+  });
 });
 
 test("an existing wikilink previews and opens a named section only in the enabled folder", async ({
@@ -108,7 +125,7 @@ test("backlinks select the exact source occurrence and omit disabled, literal an
   await openFolder(page, "a.md");
   await page.keyboard.press("ControlOrMeta+O");
   await page.getByRole("button", { name: "Backlinks", exact: true }).click();
-  const results = page.getByRole("complementary", { name: "Backlinks" }).getByRole("button");
+  const results = paneRows(page.getByRole("complementary", { name: "Backlinks" }));
   await expect(results).toHaveCount(1);
   await expect(results.first()).toContainText("standard");
   await folderSetting(page, "/research", false, true);

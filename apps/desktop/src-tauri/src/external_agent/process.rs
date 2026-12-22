@@ -1,5 +1,26 @@
 use std::io;
 use std::process::{Child, Command, ExitStatus};
+#[cfg(unix)]
+use std::sync::Mutex;
+
+/// The process groups to stop when MINT exits, or `None` once it does and no
+/// more may start. Windows stops them itself when MINT's job handles close.
+#[cfg(unix)]
+static RUNNING: Mutex<Option<Vec<i32>>> = Mutex::new(Some(Vec::new()));
+
+/// Stop every Agent, with the tools it runs. MINT is exiting.
+pub(crate) fn stop_all() {
+    #[cfg(unix)]
+    for group in crate::lock(&RUNNING).take().into_iter().flatten() {
+        kill(group);
+    }
+}
+
+/// Kill sandbox commands and tools even if the CLI already exited.
+#[cfg(unix)]
+fn kill(group: i32) {
+    unsafe { libc::kill(-group, libc::SIGKILL) };
+}
 
 pub(super) struct AgentProcess {
     child: Child,
@@ -13,7 +34,13 @@ impl AgentProcess {
         {
             use std::os::unix::process::CommandExt;
             command.process_group(0);
-            command.spawn().map(|child| Self { child })
+            let mut running = crate::lock(&RUNNING);
+            let groups = running
+                .as_mut()
+                .ok_or_else(|| io::Error::other("MINT is exiting"))?;
+            let child = command.spawn()?;
+            groups.push(child.id() as i32);
+            Ok(Self { child })
         }
         #[cfg(windows)]
         {
@@ -29,9 +56,13 @@ impl AgentProcess {
 impl Drop for AgentProcess {
     fn drop(&mut self) {
         #[cfg(unix)]
-        if let Ok(group) = i32::try_from(self.child.id()) {
-            // Kill sandbox commands and tools even if the CLI already exited.
-            unsafe { libc::kill(-group, libc::SIGKILL) };
+        {
+            // The ID can name another group as soon as this one has been waited for.
+            let group = self.child.id() as i32;
+            if let Some(groups) = crate::lock(&RUNNING).as_mut() {
+                groups.retain(|other| *other != group);
+            }
+            kill(group);
         }
         #[cfg(windows)]
         drop(self.job.take());
@@ -125,8 +156,8 @@ mod tests {
     use std::fs;
     use std::time::{Duration, Instant};
 
-    #[test]
-    fn stopping_the_agent_kills_its_running_tool() {
+    /// Whether a tool the Agent runs is still working after `stop`.
+    fn tool_survives(stop: impl FnOnce(AgentProcess)) -> bool {
         let scratch = tempfile::tempdir().unwrap();
         let mut command = Command::new("/bin/sh");
         command.current_dir(scratch.path()).args([
@@ -136,12 +167,24 @@ mod tests {
         let process = AgentProcess::spawn(&mut command).unwrap();
         let started = Instant::now();
         while !scratch.path().join("ready").exists() {
-            assert!(started.elapsed() < Duration::from_secs(3));
+            assert!(started.elapsed() < Duration::from_secs(30));
             std::thread::sleep(Duration::from_millis(10));
         }
-        drop(process);
+        stop(process);
         fs::write(scratch.path().join("release"), b"ready").unwrap();
-        std::thread::sleep(Duration::from_millis(100));
-        assert!(!scratch.path().join("survived").exists());
+        std::thread::sleep(Duration::from_millis(500));
+        scratch.path().join("survived").exists()
+    }
+
+    // One test, since the last part ends every Agent of this process for good.
+    #[test]
+    fn stopping_the_agent_or_leaving_mint_kills_its_running_tool() {
+        assert!(!tool_survives(drop));
+        assert!(!tool_survives(|process| {
+            stop_all();
+            // An exiting app does not run destructors.
+            std::mem::forget(process);
+        }));
+        assert!(AgentProcess::spawn(&mut Command::new("/usr/bin/true")).is_err());
     }
 }

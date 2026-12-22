@@ -60,6 +60,38 @@ test("a shortcut recorded in the settings window is saved in settings.json and w
   expect(await readFile(page, doc)).toBe("**word**\n");
 });
 
+test("one unusable entry leaves the other custom shortcuts in place", async ({ page }) => {
+  const settings = {
+    "format.bold": "CmdOrCtrl+Shift+J",
+    "format.italic": 5,
+    "view.fromNewerVersion": "CmdOrCtrl+Shift+Y",
+  };
+  await openDocument(page, "word\n", JSON.stringify({ shortcuts: settings }));
+
+  const alert = page.getByRole("alert");
+  await expect(alert).toContainText("shortcuts.format.italic");
+  await expect(alert).toContainText("shortcuts.view.fromNewerVersion");
+  await expect(alert).not.toContainText("format.bold");
+
+  await page.keyboard.press("ControlOrMeta+,");
+  await expect(shortcutRow(page, "Bold")).toContainText(mac ? "⇧⌘J" : "Ctrl+Shift+J");
+  await expect(shortcutRow(page, "Italic")).toContainText(mac ? "⌘I" : "Ctrl+I");
+
+  // Recording another shortcut keeps the entry a newer version of MINT wrote. The unusable one
+  // had no effect and was reported, so it goes.
+  await shortcutRow(page, "Command Palette…").getByRole("button", { name: "Record" }).click();
+  await page.keyboard.press("ControlOrMeta+Shift+U");
+  await expect
+    .poll(() => savedSettings(page))
+    .toEqual({
+      shortcuts: {
+        "format.bold": "CmdOrCtrl+Shift+J",
+        "view.fromNewerVersion": "CmdOrCtrl+Shift+Y",
+        "view.commandPalette": "CmdOrCtrl+Shift+U",
+      },
+    });
+});
+
 test("while recording, the pressed keys do not run the command they belong to", async ({
   page,
 }) => {

@@ -5,25 +5,27 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
-use ignore::{Match, Walk, WalkBuilder};
+use ignore::{DirEntry, Match, WalkBuilder, WalkState};
 
 /// A recursive walk over `root` that skips ignored and hidden entries. Use it
 /// for anything that visits "the files of a folder" so every feature agrees on
 /// what belongs to it. Symbolic links are not followed.
-pub fn walker(root: &Path) -> Walk {
-    WalkBuilder::new(root)
+pub fn builder(root: &Path) -> WalkBuilder {
+    let mut builder = WalkBuilder::new(root);
+    builder
         .hidden(true)
         // A folder need not be a git repository for its .gitignore to apply.
         .require_git(false)
-        .follow_links(false)
-        .build()
+        .follow_links(false);
+    builder
 }
 
 /// Decides, path by path, whether a change under a folder concerns git's own
 /// files (`.git`) or an entry its `.gitignore` / `.ignore` files exclude, the
-/// same files [`walker`] skips. Ignore files are read lazily, only for the
+/// same files [`builder`] skips. Ignore files are read lazily, only for the
 /// directories that changed paths lie in, so nothing walks the folder.
 pub struct IgnoredPaths {
     root: PathBuf,
@@ -77,7 +79,7 @@ impl IgnoredPaths {
     fn rules_of(&mut self, dir: &Path) -> &Gitignore {
         self.rules.entry(dir.to_path_buf()).or_insert_with(|| {
             let mut builder = GitignoreBuilder::new(dir);
-            // `.ignore` comes last so it takes precedence, as in `walker`. A
+            // `.ignore` comes last so it takes precedence, as in `builder`. A
             // missing file is fine; a malformed line is skipped.
             for name in [".gitignore", ".ignore"] {
                 let _ = builder.add(dir.join(name));
@@ -93,26 +95,42 @@ impl IgnoredPaths {
     }
 }
 
-/// Every file under `root` (see [`walker`]) whose extension is one of
-/// `extensions` (case-insensitive, without the dot), or every file when
-/// `extensions` is empty. Sorted by path. Unreadable entries are skipped, and
-/// the reason is logged.
+/// Every file under `root` (see [`builder`] and [`file`]), sorted by path.
 pub fn list_files(root: &Path, extensions: &[String]) -> Vec<PathBuf> {
-    let mut files: Vec<PathBuf> = walker(root)
-        .filter_map(readable)
-        .filter(|entry| entry.file_type().is_some_and(|t| t.is_file()))
-        .map(ignore::DirEntry::into_path)
-        .filter(|path| extensions.is_empty() || has_extension(path, extensions))
-        .collect();
+    let files = Mutex::new(Vec::new());
+    builder(root).build_parallel().run(|| {
+        Box::new(|entry| {
+            if let Some(path) = file(entry, extensions) {
+                crate::lock(&files).push(path);
+            }
+            WalkState::Continue
+        })
+    });
+    let mut files = files.into_inner().unwrap_or_else(PoisonError::into_inner);
     files.sort();
     files
 }
 
-/// The entry, or `None` (with the reason logged) if it cannot be read.
-fn readable(entry: Result<ignore::DirEntry, ignore::Error>) -> Option<ignore::DirEntry> {
-    entry
+/// The path of a walked entry if it is a file with one of `extensions`
+/// (case-insensitive, without the dot), or any file when `extensions` is empty.
+/// An entry that cannot be read, or that the page cannot name because its path
+/// is not Unicode text, is skipped, and the reason is logged.
+pub fn file(entry: Result<DirEntry, ignore::Error>, extensions: &[String]) -> Option<PathBuf> {
+    let entry = entry
         .inspect_err(|e| eprintln!("MINT: skipping an unreadable entry: {e}"))
-        .ok()
+        .ok()?;
+    if !entry.file_type()?.is_file() {
+        return None;
+    }
+    let path = entry.into_path();
+    if !extensions.is_empty() && !has_extension(&path, extensions) {
+        return None;
+    }
+    if path.to_str().is_none() {
+        eprintln!("MINT: skipping {path:?}: its name is not Unicode text");
+        return None;
+    }
+    Some(path)
 }
 
 fn has_extension(path: &Path, extensions: &[String]) -> bool {

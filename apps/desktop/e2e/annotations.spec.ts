@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
-import { launch, readFile, runMenuItem, settingsPath } from "./memory-platform.ts";
+import { launch, readAppData, readFile, runMenuItem, settingsPath } from "./memory-platform.ts";
+import { countWrites } from "./writing-fixtures.ts";
 
 test("annotate the selected occurrence and keep its excerpt when it is deleted", async ({
   page,
@@ -38,6 +39,26 @@ test("annotate the selected occurrence and keep its excerpt when it is deleted",
   await expect(lost).toContainText("Check the second sentence.");
   await expect(lost.getByRole("button", { name: "Go to target" })).toHaveCount(0);
   expect(await readFile(page, path)).toBe(original);
+});
+
+test("a half-written annotation stays when a shortcut asks for another dialog", async ({
+  page,
+}) => {
+  await launch(page, {
+    files: { "/notes/draft.md": "A sentence.\n" },
+    openDialogResults: ["/notes/draft.md"],
+    locale: "en-US",
+  });
+  await page.keyboard.press("ControlOrMeta+O");
+  await page.getByRole("textbox").focus();
+  await page.keyboard.press("Shift+End");
+  await runMenuItem(page, "edit.addAnnotation");
+  const note = page.getByRole("textbox", { name: "Annotation" });
+  await note.fill("Half a tho");
+  for (const command of ["file.quickOpen", "view.commandPalette", "app.settings"])
+    await runMenuItem(page, command);
+  await expect(page.getByRole("dialog")).toHaveCount(1);
+  await expect(note).toHaveValue("Half a tho");
 });
 
 test("reopening a saved document restores the annotation and its decision", async ({ page }) => {
@@ -121,4 +142,32 @@ test("annotate and revisit a table cell, a formula, and an image from Live Previ
   await expect(lost).toContainText("Verify the measurement.");
   await expect(lost.getByRole("blockquote")).toHaveText("10");
   expect(await readFile(page, path)).toBe(original);
+});
+
+test("typing in an annotated document saves moved annotations in pauses", async ({ page }) => {
+  const path = "/notes/draft.md";
+  await launch(page, {
+    files: { [path]: "Opening.\n\nAnnotated sentence.\n", [settingsPath]: '{"autosave":false}' },
+    openedPaths: [{ path, kind: "file" }],
+    locale: "en-US",
+  });
+  const editor = page.locator(".cm-content");
+  await editor.press("ControlOrMeta+End");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Shift+End");
+  await runMenuItem(page, "edit.addAnnotation");
+  await page.getByRole("textbox", { name: "Annotation" }).fill("Check this.");
+  await page.getByRole("button", { name: "Save annotation" }).click();
+  await editor.press("ControlOrMeta+Home");
+  const writes = await countWrites(page, "annotations:");
+  await page.keyboard.type("Thirty more characters of text ");
+  expect(await writes()).toBeLessThanOrEqual(2);
+  await page.keyboard.press("ControlOrMeta+S");
+  await runMenuItem(page, "tab.close");
+  await expect
+    .poll(async () => {
+      const saved = JSON.parse((await readAppData(page, `annotations:${path}`)) ?? "{}");
+      return (Object.values(saved)[0] as { range: { from: number } }).range.from;
+    })
+    .toBe("Thirty more characters of text Opening.\n\n".length);
 });

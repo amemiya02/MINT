@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useT } from "../i18n/index.ts";
-import { baseName, documentExtensions, isWithin } from "../paths.ts";
+import { baseName, documentExtensions, isWithin, relativePath } from "../paths.ts";
 import type { Platform } from "../platform/platform.ts";
 import { FuzzyPickerDialog, highlightFuzzyMatch } from "../ui/FuzzyPickerDialog.tsx";
 import {
@@ -87,7 +87,7 @@ function useCandidates(
     const candidates: Candidate[] = [];
     for (const path of paths) {
       if (!isWithin(path, folder)) continue;
-      const label = path.slice(folder.length).replace(/^[\\/]+/, "");
+      const label = relativePath(folder, path);
       candidates.push({
         path,
         label,

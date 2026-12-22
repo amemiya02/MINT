@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useT } from "../i18n/index.ts";
 import { useTabStore, useTabsState } from "../tabs/context.ts";
 import { tabName } from "../tabs/tab-name.ts";
+import { Button, Checkbox } from "../ui/controls.tsx";
 import { ProposedSelectionEdit } from "./ProposedSelectionEdit.tsx";
 import { applyWritingSelection, type WritingSelection } from "./writing-selection.ts";
 
@@ -13,6 +14,7 @@ function replyRows(reply: string) {
   return Math.min(14, Math.max(4, rows));
 }
 
+/** A reply of the model, and what the author can do with it or with the part they select. */
 export function ReplyExcerpt({
   reply,
   origin,
@@ -30,18 +32,26 @@ export function ReplyExcerpt({
   const cursorTab = tabs.find((tab) => tab.id === activeId);
   const originTab = tabs.find((tab) => tab.id === originId);
   const replyField = useRef<HTMLTextAreaElement>(null);
-  const [excerpt, setExcerpt] = useState("");
   const [replacing, setReplacing] = useState(false);
   const [showSource, setShowSource] = useState(false);
   const [comparison, setComparison] = useState<{ current: string; excerpt: string } | null>(null);
-
+  // Said in words: the field stops showing its selection once the focus is elsewhere.
+  const [partly, setPartly] = useState(false);
   useEffect(() => {
-    const field = replyField.current;
-    if (!field) return;
-    const select = () => setExcerpt(field.value.slice(field.selectionStart, field.selectionEnd));
-    field.addEventListener("select", select);
-    return () => field.removeEventListener("select", select);
+    // React's onSelect misses a selection made without the mouse or the keyboard.
+    const read = () => {
+      const field = replyField.current;
+      if (field) setPartly(field.selectionStart < field.selectionEnd);
+    };
+    document.addEventListener("selectionchange", read);
+    return () => document.removeEventListener("selectionchange", read);
   }, []);
+
+  function chosen() {
+    const field = replyField.current;
+    // The field counts a line ending as one character, whatever the reply has there.
+    return field?.value.slice(field.selectionStart, field.selectionEnd) || reply;
+  }
 
   function insertAtCursor() {
     const current = store.getState();
@@ -50,12 +60,13 @@ export function ReplyExcerpt({
     const editor = store.editor(cursorTab.id);
     if (!editor) return;
     const { head } = editor.getSelection();
-    editor.replaceRange({ from: head, to: head }, excerpt);
+    editor.replaceRange({ from: head, to: head }, chosen());
     editor.focus();
     onUsed?.();
   }
 
   async function replaceOriginal() {
+    const excerpt = chosen();
     setReplacing(true);
     try {
       const fresh = await store.refreshDisk(originId);
@@ -84,53 +95,49 @@ export function ReplyExcerpt({
         rows={replyRows(reply)}
         value={reply}
       />
-      {!excerpt && <p className="mint-hint">{t("writing.reply.selectHint")}</p>}
+      <p className="mint-hint" role="status">
+        {t(partly ? "writing.reply.partHint" : "writing.reply.selectHint")}
+      </p>
       <div className="flex flex-wrap gap-1.5">
         {cursorTab && (
-          <button
-            type="button"
-            className="mint-btn mint-btn-sm"
+          <Button
+            className="mint-btn-sm"
             title={cursorTab.path ?? undefined}
-            disabled={!excerpt || replacing || !!cursorTab.external}
+            disabled={replacing || !!cursorTab.external}
             onClick={insertAtCursor}
           >
             {t("writing.reply.insert", { name: tabName(t, cursorTab) })}
-          </button>
+          </Button>
         )}
         {originTab && (
-          <button
-            type="button"
-            className="mint-btn mint-btn-sm"
+          <Button
+            className="mint-btn-sm"
             title={originTab.path ?? undefined}
-            disabled={!excerpt || replacing}
+            disabled={replacing}
             onClick={() => void replaceOriginal()}
           >
             {t("writing.reply.replace", { name: tabName(t, originTab) })}
-          </button>
+          </Button>
         )}
-        <button
-          type="button"
-          className="mint-btn mint-btn-sm"
-          disabled={!excerpt || replacing}
+        <Button
+          className="mint-btn-sm"
+          disabled={replacing}
           onClick={() => {
-            store.restoreDocument(null, excerpt);
+            store.restoreDocument(null, chosen());
             onUsed?.();
           }}
         >
           {t("writing.reply.newDraft")}
-        </button>
+        </Button>
       </div>
       {comparison && (
         <>
-          <label className="flex items-center gap-1.5 text-[12.5px] text-(--mint-muted)">
-            <input
-              type="checkbox"
-              className="mint-check"
-              checked={showSource}
-              onChange={(event) => setShowSource(event.target.checked)}
-            />
-            {t("writing.edit.source")}
-          </label>
+          <Checkbox
+            className="text-[12.5px] text-(--mint-muted)"
+            checked={showSource}
+            onChange={setShowSource}
+            label={t("writing.edit.source")}
+          />
           <ProposedSelectionEdit
             before={origin.text}
             after={comparison.excerpt}

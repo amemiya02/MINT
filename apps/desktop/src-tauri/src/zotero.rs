@@ -1,3 +1,4 @@
+use crate::model::{require_document_window, service_client};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -64,19 +65,11 @@ pub(crate) async fn list_zotero_items(
     start: u32,
     query: Option<String>,
 ) -> Result<Page, String> {
-    if window.label() != "main" && !window.label().starts_with("window-") {
-        return Err("denied".into());
-    }
+    require_document_window(&window).map_err(|_| "denied")?;
     let query = query.as_deref().unwrap_or_default().trim();
     if query.encode_utf16().count() > 200 || query.chars().any(char::is_control) {
         return Err("invalid query".into());
     }
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(5))
-        .build()
-        .map_err(|e| e.to_string())?;
     let mut url = reqwest::Url::parse("http://127.0.0.1:23119/api/users/0/items/top")
         .map_err(|e| e.to_string())?;
     {
@@ -93,6 +86,9 @@ pub(crate) async fn list_zotero_items(
             parameters.append_pair("qmode", "titleCreatorYear");
         }
     }
+    let client = service_client(&url, Duration::from_secs(5))
+        .build()
+        .map_err(|e| e.to_string())?;
     let mut response = client.get(url).send().await.map_err(|e| e.to_string())?;
     if !response.status().is_success() {
         return Err("unavailable".into());

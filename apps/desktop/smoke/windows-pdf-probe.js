@@ -45,6 +45,8 @@
       control.dispatchEvent(new Event(select ? "change" : "input", { bubbles: true }));
       await new Promise((resolve) => setTimeout(resolve, 0));
     };
+    await set("Format", "pdf");
+    await until("PDF options", () => dialog.innerText.includes("Paper size"));
     await set("Paper size", "A5");
     await set("Margins (mm)", "22");
     await set("Font size (pt)", "16");

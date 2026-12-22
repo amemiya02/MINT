@@ -1,3 +1,4 @@
+// biome-ignore lint/style/noRestrictedImports: runs on a click or a command, up to one position, within the budget its caller gives.
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import type { EditorState } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";

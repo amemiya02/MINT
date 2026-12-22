@@ -1,6 +1,5 @@
-import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
-import type { EditorState, Text } from "@codemirror/state";
-import type { SyntaxNode, Tree } from "@lezer/common";
+import type { Text } from "@codemirror/state";
+import { Tree } from "@lezer/common";
 import { headingLevel } from "./live-preview/headings.ts";
 import { urlOwners } from "./live-preview/inline-spans.ts";
 
@@ -17,90 +16,72 @@ export interface OutlineHeading {
 /** Blocks that hold headings; every other block is skipped without looking inside. */
 const containers = new Set(["Document", "Blockquote", "BulletList", "OrderedList", "ListItem"]);
 
-const outlineCache = new WeakMap<Tree, WeakMap<Text, OutlineHeading[]>>();
+/**
+ * The text of each heading, by its syntax node. An incremental parse reuses the
+ * nodes of unchanged blocks, so an edit only reads the headings it touched.
+ */
+const texts = new WeakMap<Tree, string>();
 
-/** Headings in document order, positions in editor (not file) offsets. */
-export function outline(state: EditorState, complete: boolean): OutlineHeading[] {
-  const tree: Tree =
-    (complete ? ensureSyntaxTree(state, state.doc.length, 1000) : null) ?? syntaxTree(state);
-  const byDoc = outlineCache.get(tree);
-  const cached = byDoc?.get(state.doc);
-  if (cached) return cached;
-
+/** Headings of the parsed part of the document, in order, positions in editor (not file) offsets. */
+export function headingsIn(tree: Tree, doc: Text): OutlineHeading[] {
   const headings: OutlineHeading[] = [];
-  tree.iterate({
-    enter(ref) {
-      const level = headingLevel(ref.name);
-      if (level) {
-        headings.push({ level, text: headingText(state, ref.node), from: ref.from });
-        return false;
+  const visit = (node: Tree, from: number) => {
+    const level = headingLevel(node.type.name);
+    if (level) {
+      let text = texts.get(node);
+      if (text === undefined) {
+        text = headingText(doc.sliceString(from, from + node.length), node);
+        texts.set(node, text);
       }
-      return containers.has(ref.name);
-    },
-  });
-  let nextByDoc = byDoc;
-  if (!nextByDoc) {
-    nextByDoc = new WeakMap<Text, OutlineHeading[]>();
-    outlineCache.set(tree, nextByDoc);
-  }
-  nextByDoc.set(state.doc, headings);
+      headings.push({ level, text, from });
+    } else if (node.type.isAnonymous || containers.has(node.type.name)) {
+      node.children.forEach((child, i) => {
+        if (child instanceof Tree) visit(child, from + (node.positions[i] as number));
+      });
+    }
+  };
+  visit(tree, 0);
   return headings;
 }
 
-function headingText(state: EditorState, heading: SyntaxNode): string {
-  const marks = heading.getChildren("HeaderMark");
-  let from = heading.from;
-  let to = heading.to;
-  if (heading.name.startsWith("ATX")) {
+/** `source` is the Markdown of the `heading` node. */
+function headingText(source: string, heading: Tree): string {
+  const marks = heading.topNode.getChildren("HeaderMark");
+  let pos = 0;
+  let to = source.length;
+  if (heading.type.name.startsWith("ATX")) {
     const [open, close] = marks;
-    if (open) from = open.to;
-    if (close && close.from > from) to = close.from;
+    if (open) pos = open.to;
+    if (close && close.from > pos) to = close.from;
   } else {
     const underline = marks[marks.length - 1];
-    if (underline) to = state.doc.lineAt(underline.from).from;
+    if (underline) to = source.lastIndexOf("\n", underline.from) + 1;
   }
-
-  // Fast path: headings with only HeaderMark children (no inline formatting nodes) need no subtree walk.
-  let hasInlineChild = false;
-  for (let child = heading.firstChild; child; child = child.nextSibling) {
-    if (child.name !== "HeaderMark") {
-      hasInlineChild = true;
-      break;
-    }
-  }
-  if (!hasInlineChild) return state.sliceDoc(from, to).replace(/\s+/g, " ").trim();
 
   // Drop markers and link destinations, keep what live preview shows.
   let text = "";
-  let pos = from;
-  heading.toTree().iterate({
-    from: from - heading.from,
-    to: to - heading.from,
-    enter(ref) {
-      const name = ref.name;
+  heading.iterate({
+    from: pos,
+    to,
+    enter(node) {
+      const { name } = node;
       const hidden =
         name.endsWith("Mark") ||
         name === "LinkTitle" ||
         name === "LinkLabel" ||
-        (name === "URL" && urlOwners.has(ref.node.parent?.name ?? ""));
+        (name === "URL" && urlOwners.has(node.node.parent?.name ?? ""));
       if (!hidden) return;
-      const start = Math.max(from, heading.from + ref.from);
-      const end = Math.min(to, heading.from + ref.to);
-      if (start > pos) text += state.sliceDoc(pos, start);
-      pos = Math.max(pos, end);
+      if (node.from > pos) text += source.slice(pos, node.from);
+      pos = Math.max(pos, Math.min(to, node.to));
       return false;
     },
   });
-  if (to > pos) text += state.sliceDoc(pos, to);
-  return text.replace(/\s+/g, " ").trim();
+  return (text + source.slice(pos, to)).replace(/\s+/g, " ").trim();
 }
 
+/** Whether both outlines read the same: positions may differ. */
 export function sameOutline(a: readonly OutlineHeading[], b: readonly OutlineHeading[]): boolean {
   return (
-    a.length === b.length &&
-    a.every((h, i) => {
-      const other = b[i];
-      return other && h.level === other.level && h.text === other.text && h.from === other.from;
-    })
+    a.length === b.length && a.every((h, i) => h.level === b[i]?.level && h.text === b[i]?.text)
   );
 }

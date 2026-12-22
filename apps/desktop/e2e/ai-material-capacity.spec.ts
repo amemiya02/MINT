@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import { launch, readFile, settingsPath } from "./memory-platform.ts";
+import { chooseConnection, launch, readFile, settingsPath } from "./memory-platform.ts";
+import { connectModel, showMaterialLimits, showSendDetails } from "./writing-fixtures.ts";
 
 const address = "https://bounded.example.test/v1";
 const endpoint = `${address}/chat/completions`;
@@ -8,16 +9,15 @@ const privatePassage = "# Internal\nPrivate ranger contact details.\n";
 
 async function draftWithNotes(page: Page) {
   await launch(page, { locale: "en-US" });
+  await connectModel(page, "Bounded model", address);
   await page.getByRole("button", { name: "Draft with AI" }).click();
   const draft = page.getByRole("form", { name: "Draft with AI" });
-  await draft.getByLabel("API address").fill(address);
-  await draft.getByLabel("Model name").fill("bounded-fixture");
   await draft.getByLabel("Drafting instruction").fill("Write a visitor bulletin.");
   return draft;
 }
 
 async function dropNotes(draft: Locator, text: string) {
-  await draft.getByRole("group", { name: "Task context to send" }).evaluate((target, text) => {
+  await draft.getByRole("textbox", { name: /nstruction/ }).evaluate((target, text) => {
     const dataTransfer = new DataTransfer();
     dataTransfer.items.add(new File([text], "field-notes.md"));
     target.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer }));
@@ -131,6 +131,7 @@ test("a bounded endpoint receives every section in the previewed batches", async
   const draft = await draftWithNotes(page);
   const send = draft.getByRole("button", { name: "Generate draft" });
   await dropNotes(draft, first + second);
+  await showMaterialLimits(draft);
   await draft.getByLabel("Material limit (UTF-8 bytes)").fill("25");
   await expect(send).toBeDisabled();
   await draft.getByLabel("Material handling").selectOption("batch");
@@ -156,6 +157,23 @@ test("a bounded endpoint receives every section in the previewed batches", async
   ]);
 });
 
+test("material that grows past the author's own limit shows what holds the request back", async ({
+  page,
+}) => {
+  const draft = await draftWithNotes(page);
+  const send = draft.getByRole("button", { name: "Generate draft" });
+  await dropNotes(draft, "Short.\n");
+  await showMaterialLimits(draft);
+  await draft.getByLabel("Material limit (UTF-8 bytes)").fill("25");
+  await showSendDetails(draft);
+  await expect(draft.getByLabel("Material handling")).toBeHidden();
+  await expect(send).toBeEnabled();
+
+  await dropNotes(draft, "A second note that is much longer than the first.\n");
+  await expect(send).toBeDisabled();
+  await expect(draft.getByLabel("Material handling")).toBeVisible();
+});
+
 test("a draft call limit pauses between batches and keeps completed results", async ({ page }) => {
   const first = "# Water\nRidge is open.\n";
   const second = "# Trail\nTrail is open.\n";
@@ -164,11 +182,11 @@ test("a draft call limit pauses between batches and keeps completed results", as
   await ready;
   const draft = await draftWithNotes(page);
   await dropNotes(draft, first + second + third);
+  await showMaterialLimits(draft);
   await draft.getByLabel("Material limit (UTF-8 bytes)").fill("24");
   await draft.getByLabel("Material handling").selectOption("batch");
   const plan = draft.getByRole("group", { name: "Task call plan" });
   await expect(plan).toContainText("70 UTF-8 bytes of material");
-  await expect(plan).toContainText(endpoint);
   await expect(plan).toContainText("3 planned writing calls");
   await plan.getByLabel("Task call limit").fill("1");
   expect(received).toHaveLength(0);
@@ -230,15 +248,16 @@ test("Ask AI sends the approved local summary with the selection to the chosen m
     ["Bounded model", address],
   ]);
   const destination = composer.getByRole("combobox", { name: "Recipient" });
-  await destination.selectOption({ label: `Other model · ${otherAddress}/chat/completions` });
+  await chooseConnection(destination, "Other model");
   await composer
     .getByLabel("Instruction", { exact: true })
     .fill("Update this bulletin, apply directly");
   await dropNotes(composer, publicPassage + privatePassage);
+  await showMaterialLimits(composer);
   await composer.getByLabel("Material limit (UTF-8 bytes)").fill("24");
   await composer.getByLabel("Material handling").selectOption("summary");
   await composer.getByLabel("Summary to send").fill(summary);
-  await destination.selectOption({ label: `Bounded model · ${endpoint}` });
+  await chooseConnection(destination, "Bounded model");
 
   const preview = composer.getByRole("region", { name: "Material send plan" });
   await expect(preview).toContainText(`Summary · Bounded model · ${endpoint}`);

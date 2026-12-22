@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
-import { launch, readFile, settingsPath } from "./memory-platform.ts";
+import { chooseConnection, launch, readFile, settingsPath } from "./memory-platform.ts";
+import { showSendDetails } from "./writing-fixtures.ts";
 
 async function configureAgent(page: Page, executable: string) {
   await page.keyboard.press("ControlOrMeta+,");
@@ -57,7 +58,8 @@ test("Ask AI comments inline and continues from the original selection", async (
   const inline = page.getByRole("region", { name: "Ask AI" });
   await inline.getByLabel("Action").selectOption({ label: "Comment only" });
   await expect(inline.getByLabel("Scope")).toHaveValue("selection");
-  await expect(inline.getByLabel("Recipient")).toContainText(executable);
+  await expect(inline.getByLabel("Recipient")).toHaveAttribute("title", `Codex · ${executable}`);
+  await showSendDetails(inline);
   await expect(inline.getByText(selection, { exact: true })).toBeVisible();
   await expect(inline.getByText("Private paragraph.", { exact: true })).toHaveCount(0);
   await inline.getByLabel("Scope").selectOption({ label: "Current document" });
@@ -194,7 +196,7 @@ test("selection rewrites preview first or apply with one undo step", async ({ pa
   await settings.getByRole("button", { name: "Use for this launch" }).click();
   await expect(settings.getByRole("region", { name: "Editorial model" })).toBeVisible();
   await settings.getByRole("button", { name: "Close" }).click();
-  await inline.getByLabel("Recipient").selectOption({ label: `Editorial model · ${endpoint}` });
+  await chooseConnection(inline.getByLabel("Recipient"), "Editorial model");
   await instruction.fill("Shorten this sentence, apply directly");
   await expect(inline.getByLabel("Action")).toHaveValue("direct");
   await instruction.press("Enter");
@@ -240,7 +242,9 @@ test("a selected reply excerpt can be used in the manuscript or in a new draft",
   const executable = "/fixtures/codex";
   const source = "Opening stays.  \r\n\r\nOriginal sentence.\r\n";
   const excerpt = "Use this sentence.";
-  const reply = `Extra context.\n${excerpt}\nLeave this out.`;
+  // An Agent answers with the line endings of the file it edited; the field counts each as one.
+  const reply = `Extra context.\r\n${excerpt}\r\nLeave this out.`;
+  const shown = reply.replaceAll("\r\n", "\n");
   await page.route("**/__test/reply-excerpt", (route) =>
     route.fulfill({
       json: {
@@ -275,7 +279,7 @@ test("a selected reply excerpt can be used in the manuscript or in a new draft",
   await inline.getByRole("textbox", { name: "Instruction" }).fill("Suggest wording.");
   await inline.getByRole("textbox", { name: "Instruction" }).press("Enter");
   const replyText = inline.getByRole("textbox", { name: "AI reply" });
-  await expect(replyText).toHaveValue(reply);
+  await expect(replyText).toHaveValue(shown);
 
   await page.getByRole("button", { name: "Open draft.md in other pane" }).click();
   await page.keyboard.press("ControlOrMeta+O");
@@ -285,15 +289,23 @@ test("a selected reply excerpt can be used in the manuscript or in a new draft",
   await referenceEditor.click();
   await page.keyboard.press("End");
 
+  // Nothing selected in the reply: all of it.
+  const insert = inline.getByRole("button", { name: "Insert at cursor in reference.md" });
+  await insert.click();
+  await expect(referenceEditor).toContainText("Leave this out.");
+  await page.keyboard.press("ControlOrMeta+Z");
+  await expect(referenceEditor).toHaveText("Reference text:");
+  await page.keyboard.press("ControlOrMeta+End");
+
   await replyText.evaluate(
     (field: HTMLTextAreaElement, [from, to]) => {
       field.focus();
       field.setSelectionRange(from, to);
     },
-    [reply.indexOf(excerpt), reply.indexOf(excerpt) + excerpt.length] as const,
+    [shown.indexOf(excerpt), shown.indexOf(excerpt) + excerpt.length] as const,
   );
-  const insert = inline.getByRole("button", { name: "Insert at cursor in reference.md" });
-  await expect(insert).toBeEnabled();
+  // The field does not show its selection while the author works elsewhere, so the words do.
+  await expect(inline.getByText("These use only the part you selected.")).toBeVisible();
   await insert.click();
   await expect(referenceEditor).toHaveText(`Reference text: ${excerpt}`);
   const manuscriptEditor = manuscript.locator(".cm-content");

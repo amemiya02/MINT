@@ -2,22 +2,26 @@
 //! later recovery data). This is where MINT keeps its own state, never in a
 //! folder the user opened.
 
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use crate::fs::if_exists;
+
 static WRITES: Mutex<()> = Mutex::new(());
 
-/// Resolve a name inside the app data directory. Only plain file names are
-/// accepted, so a caller cannot reach outside it.
-fn resolve(dir: &Path, name: &str) -> io::Result<PathBuf> {
-    let valid = !name.is_empty()
+/// Whether `name` is a plain file name, which cannot reach outside a directory.
+pub fn is_plain_name(name: &str) -> bool {
+    !name.is_empty()
         && !name.starts_with('.')
         && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
-    if !valid {
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+}
+
+/// Resolve a name inside the app data directory.
+fn resolve(dir: &Path, name: &str) -> io::Result<PathBuf> {
+    if !is_plain_name(name) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             format!("invalid app data name: {name:?}"),
@@ -28,18 +32,12 @@ fn resolve(dir: &Path, name: &str) -> io::Result<PathBuf> {
 
 /// Read a named file, or `None` if it does not exist yet.
 pub fn read(dir: &Path, name: &str) -> io::Result<Option<String>> {
-    match crate::fs::read_text(&resolve(dir, name)?) {
-        Ok(text) => Ok(Some(text)),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e),
-    }
+    if_exists(crate::fs::read_text(&resolve(dir, name)?))
 }
 
 /// Write a named file atomically, creating the app data directory if needed.
 pub fn write(dir: &Path, name: &str, text: &str) -> io::Result<()> {
-    let _write = WRITES
-        .lock()
-        .map_err(|_| io::Error::other("app data lock poisoned"))?;
+    let _write = crate::lock(&WRITES);
     write_locked(dir, name, text)
 }
 
@@ -49,9 +47,7 @@ pub fn compare_and_write(
     expected: Option<&str>,
     text: &str,
 ) -> io::Result<bool> {
-    let _write = WRITES
-        .lock()
-        .map_err(|_| io::Error::other("app data lock poisoned"))?;
+    let _write = crate::lock(&WRITES);
     if read(dir, name)?.as_deref() != expected {
         return Ok(false);
     }
@@ -60,9 +56,7 @@ pub fn compare_and_write(
 }
 
 fn write_locked(dir: &Path, name: &str, text: &str) -> io::Result<()> {
-    let path = resolve(dir, name)?;
-    fs::create_dir_all(dir)?;
-    crate::fs::write_atomic(&path, text.as_bytes())
+    crate::fs::write_private(&resolve(dir, name)?, text.as_bytes())
 }
 
 #[cfg(test)]

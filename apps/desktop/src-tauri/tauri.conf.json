@@ -26,7 +26,7 @@
       "dangerousDisableAssetCspModification": ["style-src"],
       "assetProtocol": {
         "enable": true,
-        "scope": []
+        "scope": { "allow": [], "requireLiteralLeadingDot": false }
       }
     }
   },

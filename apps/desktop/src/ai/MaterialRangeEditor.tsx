@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useT } from "../i18n/index.ts";
+import { Button, ErrorNotice, TextArea, TextField, Working } from "../ui/controls.tsx";
 import { Icon } from "../ui/Icon.tsx";
 import {
   loadMaterialSource,
@@ -7,22 +8,18 @@ import {
   prepareRangedMaterial,
   usableMaterialText,
 } from "./material-source.ts";
+import { useAction } from "./useAction.ts";
 import type { ImageRegion, MaterialRange, NamedMaterial } from "./writing-sender.ts";
 
-const labelled = "grid min-w-0 gap-1";
+type RangeProblem = "invalidRange" | "noPageText" | "materialTooLarge";
+
+function rangeProblem(error: unknown): RangeProblem {
+  const code = error instanceof Error ? error.message : "";
+  return code === "noPageText" || code === "materialTooLarge" ? code : "invalidRange";
+}
+
 type Coordinate = keyof ImageRegion;
 const coordinates = ["x", "y", "width", "height"] as const;
-
-function initialRegion(previous?: MaterialRange): Partial<Record<Coordinate, string>> {
-  return previous?.kind === "image"
-    ? {
-        x: String(previous.x),
-        y: String(previous.y),
-        width: String(previous.width),
-        height: String(previous.height),
-      }
-    : { x: "0", y: "0" };
-}
 
 export function MaterialRangeEditor({
   source,
@@ -42,7 +39,9 @@ export function MaterialRangeEditor({
   const [page, setPage] = useState(
     previous?.range?.kind === "pdf" ? String(previous.range.page) : "1",
   );
-  const [region, setRegion] = useState(() => initialRegion(previous?.range));
+  const [region, setRegion] = useState<Partial<Record<Coordinate, string | number>>>(
+    previous?.range?.kind === "image" ? previous.range : {},
+  );
   const fallback = source.kind === "pdf" ? "extractedText" : "caption";
   const [requestedFormat, setFormat] = useState(previous?.format ?? fallback);
   const format =
@@ -50,10 +49,9 @@ export function MaterialRangeEditor({
       ? fallback
       : requestedFormat;
   const [caption, setCaption] = useState(previous?.format === "caption" ? previous.text : "");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<"invalidRange" | "noPageText" | "materialTooLarge" | null>(
-    null,
-  );
+  const { busy, problem, setProblem, run } = useAction<RangeProblem>();
+  const [unreadable, setUnreadable] = useState(false);
+  const error = unreadable ? "invalidRange" : problem;
   useEffect(() => {
     let current = true;
     const reading = loadMaterialSource(source);
@@ -62,7 +60,7 @@ export function MaterialRangeEditor({
         if (current) setLoaded(result);
       },
       () => {
-        if (current) setError("invalidRange");
+        if (current) setUnreadable(true);
       },
     );
     return () => {
@@ -72,12 +70,7 @@ export function MaterialRangeEditor({
   }, [source]);
 
   const bitmap = loaded?.kind === "image" ? loaded.bitmap : undefined;
-  const value = {
-    x: region.x ?? "",
-    y: region.y ?? "",
-    width: region.width ?? String(bitmap?.width ?? ""),
-    height: region.height ?? String(bitmap?.height ?? ""),
-  };
+  const value = { x: 0, y: 0, width: bitmap?.width ?? "", height: bitmap?.height ?? "", ...region };
   const rect = {
     x: Number(value.x),
     y: Number(value.y),
@@ -108,17 +101,8 @@ export function MaterialRangeEditor({
   const canAccept = range && (format !== "caption" || usableMaterialText(caption));
 
   async function accept() {
-    if (!loaded || !range || !canAccept || busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      onAccept(await prepareRangedMaterial(source.file.name, loaded, range, format, caption));
-    } catch (problem) {
-      const code = problem instanceof Error ? problem.message : "";
-      setError(code === "noPageText" || code === "materialTooLarge" ? code : "invalidRange");
-    } finally {
-      setBusy(false);
-    }
+    if (!loaded || !range || !canAccept) return;
+    onAccept(await prepareRangedMaterial(source.file.name, loaded, range, format, caption));
   }
 
   return (
@@ -130,11 +114,7 @@ export function MaterialRangeEditor({
         <Icon name="file" size={14} className="shrink-0 text-(--mint-muted)" />
         {source.file.name}
       </legend>
-      {!loaded && !error && (
-        <p role="status">
-          <span className="mint-working">{t("materials.reading")}</span>
-        </p>
-      )}
+      {!loaded && !error && <Working message="materials.reading" />}
       {loaded?.kind === "pdf" && (
         <label className="mint-label flex flex-wrap items-center gap-2">
           {t("materials.pdfPage")}
@@ -175,19 +155,15 @@ export function MaterialRangeEditor({
           <div className="@container">
             <div className="grid grid-cols-2 gap-2 @sm:grid-cols-4">
               {coordinates.map((key) => (
-                <label key={key} className={`${labelled} mint-label`}>
-                  {t(`materials.coordinate.${key}`)}
-                  <input
-                    className="mint-field w-full font-normal tabular-nums"
-                    type="number"
-                    min={key === "x" || key === "y" ? 0 : 1}
-                    value={value[key]}
-                    onChange={(event) => {
-                      const number = event.target.value;
-                      setRegion((previous) => ({ ...previous, [key]: number }));
-                    }}
-                  />
-                </label>
+                <TextField
+                  key={key}
+                  label={t(`materials.coordinate.${key}`)}
+                  controlClass="w-full tabular-nums"
+                  type="number"
+                  min={key === "x" || key === "y" ? 0 : 1}
+                  value={value[key]}
+                  onChange={(number) => setRegion((previous) => ({ ...previous, [key]: number }))}
+                />
               ))}
             </div>
           </div>
@@ -204,9 +180,8 @@ export function MaterialRangeEditor({
               className="mint-field"
               value={format}
               onChange={(event) => {
-                const next = event.target.value as typeof format;
-                setFormat(next);
-                setError(null);
+                setFormat(event.target.value as typeof format);
+                setProblem(null);
               }}
             >
               {source.kind === "pdf" && (
@@ -219,40 +194,31 @@ export function MaterialRangeEditor({
             </select>
           </label>
           {format === "caption" && (
-            <label className={labelled}>
-              <span className="mint-label">{t("materials.format.caption")}</span>
-              <textarea
-                className="mint-field w-full"
-                rows={2}
-                value={caption}
-                onChange={(event) => setCaption(event.target.value)}
-              />
-            </label>
+            <TextArea
+              label={t("materials.format.caption")}
+              rows={2}
+              value={caption}
+              onChange={setCaption}
+            />
           )}
         </>
       )}
-      {error && (
-        <p role="alert" className="mint-notice mint-notice-error">
-          {t(`materials.${error}`)}
-        </p>
-      )}
+      {error && <ErrorNotice message={`materials.${error}`} />}
       <div className="flex flex-wrap gap-2">
-        <button
-          className="mint-btn mint-btn-sm"
-          type="button"
+        <Button
+          icon="check"
+          className="mint-btn-sm"
           disabled={!canAccept || busy}
-          onClick={() => void accept()}
+          onClick={() => void run(accept, rangeProblem)}
         >
-          <Icon name="check" size={14} />
           {t("materials.useRange")}
-        </button>
-        <button
-          className="mint-btn mint-btn-ghost mint-btn-sm mint-btn-wrap max-w-full shrink"
-          type="button"
+        </Button>
+        <Button
+          className="mint-btn-ghost mint-btn-sm mint-btn-wrap max-w-full shrink"
           onClick={onRemove}
         >
           {t("materials.remove", { name: source.file.name })}
-        </button>
+        </Button>
       </div>
     </fieldset>
   );

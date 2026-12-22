@@ -1,8 +1,9 @@
 //! Checked edits used by the move preview, its rollback, and undo.
 use std::fs;
-use std::io::{self, Write};
+use std::io;
 use std::path::Path;
-use tempfile::{Builder, NamedTempFile, TempPath};
+
+use crate::folder_edit::{conflict, Edit};
 
 pub(crate) fn valid_folder_path(path: &str) -> bool {
     path.split('/').all(|part| {
@@ -25,143 +26,33 @@ pub(crate) fn valid_folder_document(path: &str) -> bool {
             })
 }
 
-pub(crate) fn create(to: &Path, text: &[u8]) -> io::Result<()> {
-    let directory = parent(to)?;
-    let mut temp = NamedTempFile::new_in(directory)?;
-    temp.write_all(text)?;
-    temp.as_file().sync_all()?;
-    temp.persist_noclobber(to).map_err(|e| e.error)?;
-    crate::fs::sync_dir(directory);
-    Ok(())
-}
-
-fn parent(path: &Path) -> io::Result<&Path> {
-    path.parent()
-        .ok_or_else(|| io::Error::other("missing parent"))
-}
-
-fn check(path: &Path, expected: &[u8]) -> io::Result<()> {
-    if !fs::symlink_metadata(path)?.is_file() || fs::read(path)? != expected {
-        return Err(io::Error::other("file changed since preview"));
-    }
-    Ok(())
-}
-
-/// Move exactly one existing entry without overwriting a concurrently created one.
-fn move_entry(from: &Path, to: &Path) -> io::Result<()> {
-    let mut path = TempPath::try_from_path(from)?;
-    path.disable_cleanup(true);
-    path.persist_noclobber(to).map_err(|e| e.error)
-}
-
-/// Claim the entry being removed, so a newer document is preserved even
-/// if another editor replaced it after our last comparison.
-fn remove_checked(path: &Path, expected: &[u8]) -> io::Result<()> {
-    check(path, expected)?;
-    let backup = Builder::new()
-        .prefix(".mint-move-")
-        .tempdir_in(parent(path)?)?;
-    let original = backup.path().join("original");
-    fs::rename(path, &original)?;
-    if let Err(error) = check(&original, expected) {
-        if let Err(restore) = move_entry(&original, path) {
-            let saved = backup.keep().join("original");
-            return Err(io::Error::other(format!(
-                "{error}; could not restore {} ({restore}); original preserved at {}",
-                path.display(),
-                saved.display()
-            )));
-        }
-        return Err(error);
-    }
-    Ok(())
-}
-
-/// Windows may briefly refuse replacement while an indexer or another reader
-/// holds the destination. Recheck the preview before each atomic publish.
-fn publish_rewrite(mut temp: NamedTempFile, to: &Path, before: &[u8]) -> io::Result<()> {
-    let mut retries = 0;
-    loop {
-        check(to, before)?;
-        match temp.persist(to) {
-            Ok(_) => return Ok(()),
-            Err(e)
-                if cfg!(windows)
-                    && retries < 20
-                    && matches!(e.error.raw_os_error(), Some(5 | 32 | 33)) =>
-            {
-                temp = e.file;
-                retries += 1;
-                std::thread::sleep(std::time::Duration::from_millis(retries * 3));
-            }
-            Err(e) => return Err(e.error),
-        }
+/// Replace the text of a document that still holds `before`. Readers see
+/// either text at any moment, also on Windows.
+fn rewrite(path: &Path, before: &[u8], after: &[u8]) -> io::Result<()> {
+    let (directory, name) = crate::fs::locate(path)?;
+    if crate::fs::replace_expected(&directory, name, after, before)? {
+        Ok(())
+    } else {
+        Err(conflict())
     }
 }
 
 pub fn apply(from: &Path, to: &Path, before: &[u8], after: &[u8]) -> io::Result<()> {
-    check(from, before)?;
-    if from != to
-        && fs::symlink_metadata(to).is_ok_and(|m| m.is_file())
-        && crate::fs::same_entry(from, to)
-    {
+    if from == to {
+        return rewrite(from, before, after);
+    }
+    if fs::symlink_metadata(to).is_ok_and(|m| m.is_file()) && crate::fs::same_entry(from, to) {
         // On a case-insensitive volume the new spelling already names the source.
         fs::rename(from, to)?;
-        if let Err(error) = apply(to, to, before, after) {
-            fs::rename(to, from).map_err(|restore| {
-                io::Error::other(format!(
-                    "{error}; could not restore {}: {restore}",
-                    from.display()
-                ))
-            })?;
-            return Err(error);
-        }
-        return Ok(());
+        return rewrite(to, before, after).map_err(|error| match fs::rename(to, from) {
+            Ok(()) => error,
+            Err(restore) => io::Error::other(format!(
+                "{error}; could not restore {}: {restore}",
+                from.display()
+            )),
+        });
     }
-    if before == after {
-        if from != to {
-            move_entry(from, to)?;
-            if let Err(error) = check(to, before) {
-                move_entry(to, from).map_err(|restore| {
-                    io::Error::other(format!(
-                        "{error}; could not restore {} ({restore}); document preserved at {}",
-                        from.display(),
-                        to.display()
-                    ))
-                })?;
-                return Err(error);
-            }
-        }
-        return Ok(());
-    }
-
-    let destination = parent(to)?;
-    let mut temp = NamedTempFile::new_in(destination)?;
-    temp.write_all(after)?;
-    temp.as_file()
-        .set_permissions(fs::metadata(from)?.permissions())?;
-    temp.as_file().sync_all()?;
-    if from == to {
-        publish_rewrite(temp, to, before)?;
-        crate::fs::sync_dir(destination);
-        return Ok(());
-    }
-    // Publish the rewritten document before removing the old name. Even a
-    // crash during a cross-directory move leaves a complete, visible copy.
-    check(from, before)?;
-    temp.persist_noclobber(to).map_err(|e| e.error)?;
-    crate::fs::sync_dir(destination);
-    if let Err(error) = remove_checked(from, before) {
-        remove_checked(to, after).map_err(|rollback| {
-            io::Error::other(format!(
-                "{error}; could not revert {}: {rollback}",
-                to.display()
-            ))
-        })?;
-        return Err(error);
-    }
-    crate::fs::sync_dir(parent(from)?);
-    Ok(())
+    Edit::between(from, to)?.commit(Some(before), Some(after))
 }
 
 #[cfg(test)]

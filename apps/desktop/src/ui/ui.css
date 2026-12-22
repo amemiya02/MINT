@@ -122,23 +122,16 @@
     white-space: normal;
   }
 
-  /* A square button holding only an icon; its accessible name is on the element. */
-  .mint-btn-icon {
-    width: 28px;
-    padding: 0;
-  }
-  .mint-btn-sm.mint-btn-icon {
-    width: 26px;
-    min-height: 26px;
-  }
-
   /* --- Status bar ---------------------------------------------------- */
+  /* Always one row: as its pane narrows it drops readouts, then shows buttons as icons. */
   .mint-statusbar {
+    container: statusbar / inline-size;
     display: flex;
-    flex-wrap: wrap;
+    flex-shrink: 0;
     align-items: center;
     justify-content: space-between;
-    gap: 2px 12px;
+    gap: 12px;
+    overflow: hidden;
     min-height: 28px;
     padding: 2px 10px;
     border-top: 1px solid var(--mint-line);
@@ -188,7 +181,7 @@
   .mint-statusbar-secondary {
     opacity: 0.72;
   }
-  .mint-statusbar-divider {
+  .mint-divider {
     width: 1px;
     height: 11px;
     margin: 0 4px;
@@ -206,8 +199,26 @@
     box-shadow: 0 0 0 2.5px var(--mint-accent-soft);
     opacity: 1;
   }
-  @media (max-width: 720px) {
+  @container statusbar (max-width: 760px) {
     .mint-statusbar-secondary {
+      display: none;
+    }
+  }
+  @container statusbar (max-width: 540px) {
+    /* Hidden from view only: it still names the button. */
+    .mint-statusbar-label {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    .mint-divider {
+      display: none;
+    }
+  }
+  @container statusbar (max-width: 400px) {
+    .mint-statusbar-mode {
       display: none;
     }
   }
@@ -228,6 +239,9 @@
   }
   .mint-icon-btn:hover:not(:disabled) {
     background: var(--mint-hover);
+    color: var(--mint-fg);
+  }
+  .mint-icon-btn:focus-visible {
     color: var(--mint-fg);
   }
   .mint-icon-btn:active:not(:disabled) {
@@ -767,8 +781,11 @@
   }
   /* The instruction field inside a composer: the box is the frame. */
   .mint-composer-input {
+    display: block;
     width: 100%;
     min-height: 40px;
+    max-height: 14em;
+    field-sizing: content;
     border: 0;
     background: transparent;
     padding: 10px 12px 6px;

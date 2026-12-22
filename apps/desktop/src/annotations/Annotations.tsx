@@ -1,96 +1,25 @@
-import type { Annotation, AnnotationTarget, SharedDocument } from "@mint/editor";
-import { useState, useSyncExternalStore } from "react";
+import type { Annotation, SharedDocument } from "@mint/editor";
+import { Activity, useEffect, useState, useSyncExternalStore } from "react";
+import { useStore } from "../ai/observable.ts";
 import { useT } from "../i18n/index.ts";
-import type { Platform } from "../platform/platform.ts";
 import type { TabStore } from "../tabs/tab-store.ts";
+import { Button, Checkbox } from "../ui/controls.tsx";
 import { Icon } from "../ui/Icon.tsx";
-import { useModalDialog } from "../window/useModalDialog.ts";
-import { AnnotationReview, type AnnotationReviewKind } from "./AnnotationReview.tsx";
+import { Excerpt } from "./AnnotationDialog.tsx";
+import { AnnotationBatchForm, DocumentReviewForm } from "./AnnotationReview.tsx";
+import {
+  AnnotationBatchReview,
+  type AnnotationReviewKind,
+  DocumentReview,
+  ReviewedDocument,
+} from "./annotation-reviews.ts";
+import { ReviewReport } from "./ReviewReport.tsx";
 
-export function AnnotationDialog({
-  target,
-  onClose,
-  onSave,
-}: {
-  readonly target: AnnotationTarget;
-  readonly onClose: () => void;
-  readonly onSave: (note: string) => void;
-}) {
-  const t = useT();
-  const { props, close } = useModalDialog(onClose);
-  const [note, setNote] = useState("");
-  return (
-    <dialog
-      {...props}
-      aria-label={t("command.edit.addAnnotation")}
-      className="mint-dialog mint-scroll m-auto max-h-[85vh] w-[min(30rem,95vw)] overflow-auto p-5 text-[13px]"
-    >
-      <form
-        className="flex flex-col gap-3"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (!note.trim()) return;
-          onSave(note.trim());
-          close();
-        }}
-      >
-        <h2 className="mint-dialog-title">{t("command.edit.addAnnotation")}</h2>
-        <Excerpt target={target} />
-        <label className="mint-label flex flex-col gap-1">
-          {t("annotations.note")}
-          <textarea
-            autoFocus
-            rows={4}
-            className="mint-field"
-            value={note}
-            onChange={(event) => setNote(event.currentTarget.value)}
-          />
-        </label>
-        <div className="flex justify-end gap-2">
-          <button type="button" className="mint-btn mint-btn-ghost" onClick={close}>
-            {t("annotations.cancel")}
-          </button>
-          <button type="submit" disabled={!note.trim()} className="mint-btn mint-btn-primary">
-            {t("annotations.save")}
-          </button>
-        </div>
-      </form>
-    </dialog>
-  );
-}
-
-function Excerpt({ target }: { readonly target: Pick<Annotation, "kind" | "excerpt"> }) {
-  const t = useT();
-  return (
-    <div className="min-w-0 space-y-1">
-      <span className="mint-hint block">{t(`annotations.kind.${target.kind}`)}</span>
-      <blockquote className="mint-scroll max-h-28 overflow-auto border-s-2 border-(--mint-accent) ps-2.5 text-[13px] leading-relaxed wrap-anywhere whitespace-pre-wrap">
-        {target.excerpt || t("annotations.emptyCell")}
-      </blockquote>
-    </div>
-  );
-}
-
-export function AnnotationPanel({
-  annotations,
-  documentId,
-  folder,
-  name,
-  platform,
-  store,
-  visible,
-  settingsOpen,
-  reviewKind,
-  onReview,
-  onSettings,
-  onClose,
-  onReveal,
-}: {
+interface AnnotationPanelProps {
   readonly annotations: SharedDocument["annotations"];
   readonly documentId: number;
   readonly folder: string | null;
   readonly name: string;
-  readonly platform: Platform;
   readonly store: TabStore;
   readonly visible: boolean;
   readonly settingsOpen: boolean;
@@ -99,21 +28,116 @@ export function AnnotationPanel({
   readonly onSettings: () => void;
   readonly onClose: () => void;
   readonly onReveal: (item: Annotation) => void;
+}
+
+/** One document's annotations and their AI reviews. A review goes on while the panel is closed. */
+export function AnnotationPanel(props: AnnotationPanelProps) {
+  const { annotations, documentId, name, store, visible, onReview } = props;
+  const t = useT();
+  const [{ document, whole, batch }] = useState(() => {
+    const document = new ReviewedDocument(store, documentId, annotations);
+    return {
+      document,
+      whole: new DocumentReview(document),
+      batch: new AnnotationBatchReview(document),
+    };
+  });
+  useEffect(
+    () => () => {
+      whole.close();
+      batch.close();
+    },
+    [whole, batch],
+  );
+  const { sent: wholeSent, findings } = useStore(whole, (state) => state);
+  const { sent: batchSent, results } = useStore(batch, (state) => state);
+  const reports = [
+    {
+      kind: "document",
+      run: whole.run,
+      sent: wholeSent,
+      title: t("command.edit.reviewDocument"),
+      material: t("writing.scope.document"),
+      count: findings ?? 0,
+    },
+    {
+      kind: "batch",
+      run: batch.run,
+      sent: batchSent,
+      title: t("annotationReview.start"),
+      material: t("command.view.annotations"),
+      count: results?.filter(({ outcome }) => outcome.kind === "edit").length ?? 0,
+    },
+  ] as const;
+
+  return (
+    <>
+      {reports.map(({ kind, ...report }) => (
+        <ReviewReport
+          key={kind}
+          {...report}
+          document={document}
+          name={name}
+          visible={visible}
+          onReveal={() => {
+            const tab = document.tab();
+            if (tab) store.activate(tab.id);
+            onReview(kind);
+          }}
+        />
+      ))}
+      {/* A hidden panel keeps what was chosen in it, but no longer follows the document. */}
+      <Activity mode={visible ? "visible" : "hidden"}>
+        <Panel {...props} document={document} whole={whole} batch={batch} />
+      </Activity>
+    </>
+  );
+}
+
+const groups = {
+  pending: (item: Annotation) => item.range && !item.resolved,
+  resolved: (item: Annotation) => item.range && item.resolved,
+  lost: (item: Annotation) => !item.range,
+};
+
+function Panel({
+  annotations,
+  document,
+  whole,
+  batch,
+  folder,
+  name,
+  store,
+  settingsOpen,
+  reviewKind,
+  onReview,
+  onSettings,
+  onClose,
+  onReveal,
+}: AnnotationPanelProps & {
+  readonly document: ReviewedDocument;
+  readonly whole: DocumentReview;
+  readonly batch: AnnotationBatchReview;
 }) {
   const t = useT();
   const items = useSyncExternalStore(annotations.subscribe, annotations.getSnapshot);
   const [excluded, setExcluded] = useState<ReadonlySet<string>>(() => new Set());
   const unresolved = items.filter((item) => !item.resolved);
-  const selected = unresolved.filter(({ id }) => !excluded.has(id));
-  const groups = {
-    pending: items.filter((item) => item.range && !item.resolved),
-    resolved: items.filter((item) => item.range && item.resolved),
-    lost: items.filter((item) => !item.range),
-  };
+  // Another view of the document may take over when the shown one closes.
+  useStore(store, () => document.tab()?.id);
+  const editor = document.view()?.editor;
+  const form = { document, folder, settingsOpen, onSettings };
+
+  function include(id: string, included: boolean) {
+    const next = new Set(excluded);
+    if (included) next.delete(id);
+    else next.add(id);
+    setExcluded(next);
+  }
+
   return (
     <aside
       aria-label={t("command.view.annotations")}
-      hidden={!visible}
       className={`mint-scroll max-h-[40vh] min-w-0 overflow-auto border-t border-(--mint-line) p-3 text-[13px] md:max-h-none md:shrink-0 md:border-s md:border-t-0 ${reviewKind ? "md:w-96" : "md:w-72"}`}
     >
       <div className="flex items-center justify-between gap-2">
@@ -125,87 +149,94 @@ export function AnnotationPanel({
       </div>
       <div className="mt-2 flex flex-wrap gap-1.5">
         {items.length > 0 && (
-          <button type="button" className="mint-btn mint-btn-sm" onClick={() => onReview("batch")}>
-            <Icon name="textCursor" size={13} />
+          <Button icon="textCursor" className="mint-btn-sm" onClick={() => onReview("batch")}>
             {t("annotationReview.start")}
-          </button>
+          </Button>
         )}
-        <button type="button" className="mint-btn mint-btn-sm" onClick={() => onReview("document")}>
+        <Button className="mint-btn-sm" onClick={() => onReview("document")}>
           {t("command.edit.reviewDocument")}
-        </button>
+        </Button>
       </div>
-      {reviewKind && (
-        <AnnotationReview
-          kind={reviewKind}
-          name={name}
-          items={selected}
+      {reviewKind === "document" && editor && (
+        <DocumentReviewForm {...form} review={whole} name={name} editor={editor} />
+      )}
+      {reviewKind === "batch" && (
+        <AnnotationBatchForm
+          {...form}
+          review={batch}
+          items={unresolved.filter(({ id }) => !excluded.has(id))}
           unresolved={unresolved}
-          annotations={annotations}
-          documentId={documentId}
-          folder={folder}
-          platform={platform}
-          store={store}
-          settingsOpen={settingsOpen}
-          onSettings={onSettings}
           onResolve={(id) => annotations.setResolved(id, true)}
         />
       )}
       {items.length === 0 && <p className="mint-hint mt-3">{t("annotations.empty")}</p>}
-      {(["pending", "resolved", "lost"] as const).map((status) => (
-        <section key={status} aria-label={t(`annotations.${status}`)} className="mt-4">
-          <h3 className="mint-group-title">{t(`annotations.${status}`)}</h3>
-          <ul className="mt-1.5 space-y-1.5 empty:hidden">
-            {groups[status].map((item) => (
-              <li key={item.id} className="mint-card space-y-2 p-2.5">
-                <Excerpt target={item} />
-                <p className="leading-relaxed wrap-anywhere whitespace-pre-wrap">{item.note}</p>
-                {!item.resolved && (
-                  <label className="mint-hint flex items-center gap-1.5">
-                    <input
-                      type="checkbox"
-                      className="mint-check"
-                      aria-label={t("annotationReview.select", { note: item.note })}
-                      checked={!excluded.has(item.id)}
-                      onChange={(event) => {
-                        const checked = event.currentTarget.checked;
-                        setExcluded((previous) => {
-                          const next = new Set(previous);
-                          if (checked) next.delete(item.id);
-                          else next.add(item.id);
-                          return next;
-                        });
-                      }}
-                    />
-                    {t("annotationReview.include")}
-                  </label>
-                )}
-                <div className="-ms-1.5 flex flex-wrap gap-1 empty:hidden">
-                  {item.range && (
-                    <>
-                      <button
-                        type="button"
-                        className="mint-btn mint-btn-ghost mint-btn-sm"
-                        onClick={() => onReveal(item)}
-                      >
-                        <Icon name="locate" size={13} />
-                        {t("annotations.reveal")}
-                      </button>
-                      <button
-                        type="button"
-                        className="mint-btn mint-btn-ghost mint-btn-sm"
-                        onClick={() => annotations.setResolved(item.id, !item.resolved)}
-                      >
-                        <Icon name={item.resolved ? "undo" : "check"} size={13} />
-                        {t(item.resolved ? "annotations.reopen" : "annotations.resolve")}
-                      </button>
-                    </>
-                  )}
-                </div>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ))}
+      {(["pending", "resolved", "lost"] as const).map((status) => {
+        const group = items.filter(groups[status]);
+        return (
+          group.length > 0 && (
+            <section key={status} aria-label={t(`annotations.${status}`)} className="mt-4">
+              <h3 className="mint-group-title">{t(`annotations.${status}`)}</h3>
+              <ul className="mt-1.5 space-y-1.5">
+                {group.map((item) => (
+                  <AnnotationCard
+                    key={item.id}
+                    item={item}
+                    included={!excluded.has(item.id)}
+                    onInclude={(included) => include(item.id, included)}
+                    onReveal={() => onReveal(item)}
+                    onResolve={(resolved) => annotations.setResolved(item.id, resolved)}
+                  />
+                ))}
+              </ul>
+            </section>
+          )
+        );
+      })}
     </aside>
+  );
+}
+
+function AnnotationCard({
+  item,
+  included,
+  onInclude,
+  onReveal,
+  onResolve,
+}: {
+  readonly item: Annotation;
+  readonly included: boolean;
+  readonly onInclude: (included: boolean) => void;
+  readonly onReveal: () => void;
+  readonly onResolve: (resolved: boolean) => void;
+}) {
+  const t = useT();
+  return (
+    <li className="mint-card space-y-2 p-2.5">
+      <Excerpt target={item} />
+      <p className="leading-relaxed wrap-anywhere whitespace-pre-wrap">{item.note}</p>
+      {!item.resolved && (
+        <Checkbox
+          className="mint-hint"
+          aria-label={t("annotationReview.select", { note: item.note })}
+          checked={included}
+          onChange={onInclude}
+          label={t("annotationReview.include")}
+        />
+      )}
+      {item.range && (
+        <div className="-ms-1.5 flex flex-wrap gap-1">
+          <Button icon="locate" className="mint-btn-ghost mint-btn-sm" onClick={onReveal}>
+            {t("annotations.reveal")}
+          </Button>
+          <Button
+            icon={item.resolved ? "undo" : "check"}
+            className="mint-btn-ghost mint-btn-sm"
+            onClick={() => onResolve(!item.resolved)}
+          >
+            {t(item.resolved ? "annotations.reopen" : "annotations.resolve")}
+          </Button>
+        </div>
+      )}
+    </li>
   );
 }

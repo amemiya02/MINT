@@ -1,26 +1,30 @@
 import { Fragment, useEffect, useId, useRef, useState } from "react";
-import { ExternalAgentSettings } from "../ai/ExternalAgentPanel.tsx";
+import { ExternalAgentSettings } from "../ai/ExternalAgentSettings.tsx";
 import type { ExternalAgent } from "../ai/external-agent.ts";
 import { ModelConnections, useModelConnections } from "../ai/ModelConnections.tsx";
 import type { SavedModelConnection } from "../ai/model.ts";
 import { WritingConnectionControl } from "../ai/WritingConnectionControl.tsx";
-import { type WritingConnectionSetting, writingRecipients } from "../ai/writing-recipients.ts";
+import type { WritingConnectionSetting } from "../ai/writing-connection-choice.ts";
+import { writingRecipients } from "../ai/writing-recipients.ts";
 import { useT } from "../i18n/index.ts";
 import type { Platform } from "../platform/platform.ts";
 import { PluginSettings } from "../plugins/Plugins.tsx";
-import { builtinThemes, findBuiltinTheme } from "../theme/catalog.ts";
-import { ThemeOptions } from "../theme/ThemeOptions.tsx";
-import { useTheme } from "../theme/useTheme.ts";
+import { isComposing } from "../ui/composing.ts";
+import { ErrorNotice } from "../ui/controls.tsx";
 import { Icon } from "../ui/Icon.tsx";
+import { IconButton } from "../ui/IconButton.tsx";
 import { useModalDialog } from "../window/useModalDialog.ts";
+import { SettingsIssues } from "./SettingsIssues.tsx";
 import { ShortcutsSettings } from "./ShortcutsSettings.tsx";
 import {
+  type NumberSetting,
   type SettingDefinition,
   type SettingKey,
   settingsSchema,
   type TextSetting,
 } from "./schema.ts";
 import { type SettingsBlock, type SettingsSection, settingsSections } from "./sections.ts";
+import { ThemePicker } from "./ThemePicker.tsx";
 import { useSettings, useSettingsStore } from "./useSettings.ts";
 
 interface SettingsDialogProps {
@@ -43,7 +47,7 @@ export function SettingsDialog({
 }: SettingsDialogProps) {
   const t = useT();
   const { path } = useSettings();
-  const models = useModelConnections(platform);
+  const models = useModelConnections();
   const [agents, setAgents] = useState<ExternalAgent[] | null>(null);
   const [agentLoadFailed, setAgentLoadFailed] = useState(false);
   useEffect(() => {
@@ -64,13 +68,9 @@ export function SettingsDialog({
       current = false;
     };
   }, [platform]);
-  const available =
+  const recipients = (use?: "readOnly") =>
     models.connections && agents
-      ? writingRecipients(platform, models.connections, agents).available
-      : null;
-  const readOnly =
-    models.connections && agents
-      ? writingRecipients(platform, models.connections, agents, "readOnly").available
+      ? writingRecipients(platform, models.connections, agents, use).available
       : null;
   const { close, props: dialogProps } = useModalDialog(onClose);
   const titleId = useId();
@@ -121,12 +121,12 @@ export function SettingsDialog({
         <WritingConnectionControl
           key={key}
           setting={key as WritingConnectionSetting}
-          platform={platform}
           available={
             key === "inlineCompletionModel" || key === "reviewWritingConnection"
-              ? readOnly
-              : available
+              ? recipients("readOnly")
+              : recipients()
           }
+          none={recipients()?.length === 0}
         />
       );
     return (
@@ -137,22 +137,17 @@ export function SettingsDialog({
   function block(name: SettingsBlock) {
     switch (name) {
       case "modelConnections":
-        return <ModelConnections key={name} platform={platform} models={models} />;
+        return <ModelConnections key={name} models={models} />;
       case "externalAgents":
         return (
           <Fragment key={name}>
             <ExternalAgentSettings
-              platform={platform.externalAgent}
               onConnectionsChanged={(connections) => {
                 setAgentLoadFailed(false);
                 setAgents(connections);
               }}
             />
-            {agentLoadFailed && (
-              <p role="alert" className="mint-notice mint-notice-error">
-                {t("agent.loadFailed")}
-              </p>
-            )}
+            {agentLoadFailed && <ErrorNotice message="agent.loadFailed" />}
           </Fragment>
         );
       case "plugins":
@@ -191,10 +186,9 @@ export function SettingsDialog({
           <h2 id={titleId} className="mint-dialog-title">
             {t("settings.title")}
           </h2>
-          <button type="button" onClick={close} className="mint-icon-btn sm:hidden">
+          <IconButton label={t("settings.close")} onClick={close} className="sm:hidden">
             <Icon name="close" />
-            <span className="sr-only">{t("settings.close")}</span>
-          </button>
+          </IconButton>
         </div>
         <label className="relative block">
           <span className="sr-only">{t("settings.search")}</span>
@@ -248,14 +242,16 @@ export function SettingsDialog({
         </div>
       </div>
       <div className="relative flex min-h-0 min-w-0 flex-col">
-        <button
-          type="button"
+        <IconButton
+          label={t("settings.close")}
           onClick={close}
-          className="mint-icon-btn absolute end-3 top-3 z-10 max-sm:hidden"
+          className="absolute end-3 top-3 z-10 max-sm:hidden"
         >
           <Icon name="close" />
-          <span className="sr-only">{t("settings.close")}</span>
-        </button>
+        </IconButton>
+        <div className="px-7 pt-4 empty:hidden sm:pe-14">
+          <SettingsIssues />
+        </div>
         <div
           ref={page}
           onScroll={followScroll}
@@ -333,54 +329,34 @@ function SettingControl({
         </select>
       );
       break;
+    case "toggle":
     case "folderToggle": {
-      if (!folder) return null;
-      const folders = value as readonly string[];
+      const folders = definition.kind === "folderToggle" ? (value as readonly string[]) : null;
+      if (folders && !folder) return null;
+      const others = folders?.filter((path) => path !== folder);
       control = (
         <input
           id={id}
           type="checkbox"
-          checked={folders.includes(folder)}
-          onChange={(e) =>
-            set(e.target.checked ? [...folders, folder] : folders.filter((path) => path !== folder))
+          checked={folders ? folders.length !== others?.length : value === true}
+          onChange={({ target: { checked } }) =>
+            set(others ? (checked ? [...others, folder] : others) : checked)
           }
           className="mint-switch"
         />
       );
       break;
     }
-    case "toggle":
-      control = (
-        <input
-          id={id}
-          type="checkbox"
-          checked={value === true}
-          onChange={(e) => set(e.target.checked)}
-          className="mint-switch"
-        />
-      );
-      break;
     case "number":
       control = (
-        <input
-          id={id}
-          type="number"
-          value={Number(value)}
-          min={definition.min}
-          max={definition.max}
-          step={definition.step}
-          onChange={(e) => {
-            const next = e.target.valueAsNumber;
-            if (next >= definition.min && next <= definition.max) set(next);
-          }}
-          className="mint-field w-24 tabular-nums"
-        />
+        <NumberField id={id} definition={definition} value={Number(value)} onChange={set} />
       );
       break;
     case "text":
       if (definition.optionsFrom === "themes") {
-        control = <ThemeSelect id={id} value={String(value)} onChange={set} />;
-      } else if (definition.optionsFrom === "models") {
+        return <ThemePicker label={t(definition.label)} value={String(value)} onChange={set} />;
+      }
+      if (definition.optionsFrom === "models") {
         const selected = models?.find((model) => model.id === value);
         control = (
           <select
@@ -433,16 +409,6 @@ function SettingControl({
         </label>
         {control}
       </div>
-      {definition.kind === "text" && definition.optionsFrom === "themes" && (
-        <>
-          <ThemeSwatchGallery
-            value={String(value)}
-            appearance={settings.appearance}
-            onChange={set}
-          />
-          <ThemeFolderHint />
-        </>
-      )}
       {help}
     </div>
   );
@@ -477,118 +443,56 @@ function TextField({
       onChange={(e) => setDraft(e.target.value)}
       onBlur={commit}
       onKeyDown={(e) => {
-        if (e.key === "Enter") commit();
+        if (e.key === "Enter" && !isComposing(e)) commit();
       }}
       className="mint-field w-56 max-w-[55%]"
     />
   );
 }
 
-/** The built-in themes and every user theme in the theme folder. */
-function ThemeSelect({
+/**
+ * A number that applies as soon as it is in range, and may be out of range while it is being
+ * typed ("1" on the way to "18"). Leaving the field or pressing Enter settles on the nearest
+ * allowed number.
+ */
+function NumberField({
   id,
+  definition,
   value,
   onChange,
 }: {
   readonly id: string;
-  readonly value: string;
-  readonly onChange: (value: string) => void;
+  readonly definition: NumberSetting;
+  readonly value: number;
+  readonly onChange: (value: number) => void;
 }) {
-  const t = useT();
-  const { themes } = useTheme();
-  const builtin = findBuiltinTheme(value);
+  const [draft, setDraft] = useState(String(value));
+  // Follow changes made elsewhere, but leave another spelling of the same number ("1.0") alone.
+  useEffect(() => setDraft((typed) => (Number(typed) === value ? typed : String(value))), [value]);
+  const { min, max, step } = definition;
+  const settle = () => {
+    const next = draft === "" ? value : Math.min(max, Math.max(min, Number(draft)));
+    setDraft(String(next));
+    if (next !== value) onChange(next);
+  };
   return (
-    <select
+    <input
       id={id}
-      value={builtin?.id ?? value}
-      onChange={(e) => onChange(e.target.value)}
-      className="mint-field w-56 max-w-[55%]"
-    >
-      <ThemeOptions customThemes={themes} />
-      {!builtin && !themes.includes(value) && (
-        <option value={value}>{t("settings.theme.missing", { name: value })}</option>
-      )}
-    </select>
-  );
-}
-
-function ThemeSwatchGallery({
-  value,
-  appearance,
-  onChange,
-}: {
-  readonly value: string;
-  readonly appearance: "system" | "light" | "dark";
-  readonly onChange: (id: string) => void;
-}) {
-  const activeId = findBuiltinTheme(value)?.id ?? value;
-  const isDark =
-    appearance === "dark" ||
-    (appearance === "system" &&
-      typeof document !== "undefined" &&
-      document.documentElement.dataset.appearance === "dark");
-  return (
-    <div className="mint-scroll mt-1.5 grid max-h-[214px] grid-cols-3 gap-1.5 overflow-y-auto p-1 sm:grid-cols-4">
-      {builtinThemes.map((theme) => {
-        const swatch = isDark ? theme.swatches.dark : theme.swatches.light;
-        const active = activeId === theme.id;
-        return (
-          <button
-            key={theme.id}
-            type="button"
-            aria-pressed={active}
-            title={theme.label}
-            onClick={() => onChange(theme.id)}
-            className={`group flex flex-col gap-1.5 rounded-(--mint-radius-s) border p-1.5 text-left transition-colors duration-100 focus-visible:outline-2 focus-visible:outline-(--mint-accent) ${
-              active
-                ? "border-(--mint-accent) bg-(--mint-accent-soft) ring-1 ring-(--mint-accent)"
-                : "border-(--mint-line) bg-(--mint-bg) hover:border-(--mint-border)"
-            }`}
-          >
-            <span
-              aria-hidden="true"
-              className="flex h-8 w-full overflow-hidden rounded-[4px] border"
-              style={{ backgroundColor: swatch.bg, borderColor: swatch.border }}
-            >
-              <span
-                className="h-full w-1/4 shrink-0 border-r"
-                style={{ backgroundColor: swatch.sidebarBg, borderColor: swatch.border }}
-              />
-              <span className="flex flex-1 flex-col justify-center gap-1 px-1.5">
-                <span
-                  className="h-1 w-3/4 rounded-full"
-                  style={{ backgroundColor: swatch.accent }}
-                />
-                <span
-                  className="h-[3px] w-full rounded-full opacity-60"
-                  style={{ backgroundColor: swatch.fg }}
-                />
-                <span
-                  className="h-[3px] w-2/3 rounded-full opacity-35"
-                  style={{ backgroundColor: swatch.fg }}
-                />
-              </span>
-            </span>
-            <span className="flex items-center justify-between gap-1 px-0.5">
-              <span className="truncate text-[11px] font-medium text-(--mint-fg)">
-                {theme.label}
-              </span>
-              {active && <Icon name="check" size={11} className="shrink-0 text-(--mint-accent)" />}
-            </span>
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-function ThemeFolderHint() {
-  const t = useT();
-  const { folder } = useTheme();
-  if (!folder) return null;
-  return (
-    <p className="mint-hint truncate" title={folder}>
-      {t("settings.theme.folder", { path: folder })}
-    </p>
+      type="number"
+      value={draft}
+      min={min}
+      max={max}
+      step={step}
+      onChange={(e) => {
+        setDraft(e.target.value);
+        const next = e.target.valueAsNumber;
+        if (next >= min && next <= max) onChange(next);
+      }}
+      onBlur={settle}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") settle();
+      }}
+      className="mint-field w-24 tabular-nums"
+    />
   );
 }

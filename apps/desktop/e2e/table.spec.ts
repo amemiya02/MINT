@@ -65,3 +65,36 @@ test("⌘T inserts a table and puts the cursor in its first cell", async ({ page
       "# T\n\n| Name   |     |     |\n| --- | --- | --- |\n|     |     |     |\n|     |     |     |\n",
     );
 });
+
+test("a table's toolbar covers neither the text around the table nor its cells", async ({
+  page,
+}) => {
+  const path = "/notes/toolbar.md";
+  await launch(page, {
+    files: { [path]: "above\n\n| a | b |\n| - | - |\n| c | d |\n\nbelow\n" },
+    openDialogResults: [path],
+    locale: "en-US",
+  });
+  await page.keyboard.press("ControlOrMeta+O");
+  const grid = page.locator(".cm-mint-table table");
+  const before = await grid.boundingBox();
+  const add = page.getByRole("button", { name: "Insert row below" });
+  await expect(add).toBeHidden();
+  await grid.hover();
+  await add.click();
+  await expect(page.locator(".cm-mint-table tr")).toHaveCount(3);
+  // Showing it moves nothing.
+  expect((await grid.boundingBox())?.y).toBe(before?.y);
+
+  // The pointer leaves the table for the blank line above it: that line is what a click reaches.
+  await grid.hover();
+  const above = await page.getByText("above", { exact: true }).boundingBox();
+  if (!above) throw new Error("No line above the table");
+  await page.mouse.move(above.x + 20, above.y + above.height * 1.5, { steps: 8 });
+  await page.mouse.click(above.x + 20, above.y + above.height * 1.5);
+  await page.keyboard.type("between");
+  await page.keyboard.press("ControlOrMeta+S");
+  await expect
+    .poll(() => readFile(page, path))
+    .toBe("above\nbetween\n| a | b |\n| - | - |\n|   |   |\n| c | d |\n\nbelow\n");
+});

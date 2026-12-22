@@ -1,5 +1,12 @@
 import { expect, test } from "@playwright/test";
-import { launch, readFile, runMenuItem, settingsPath } from "./memory-platform.ts";
+import {
+  launch,
+  openWritingSkills,
+  readFile,
+  runMenuItem,
+  settingsPath,
+} from "./memory-platform.ts";
+import { showSendDetails } from "./writing-fixtures.ts";
 
 test("inspect a slash skill and override its working-folder action for one task", async ({
   page,
@@ -73,6 +80,7 @@ test("inspect a slash skill and override its working-folder action for one task"
   await composer.getByRole("button", { name: "/copyedit · Copyedit" }).click();
   await expect(plan).toContainText("Correct spelling, punctuation, and grammar.");
   await expect(plan).toContainText("Preserve the author's meaning, voice, and Markdown structure.");
+  await showSendDetails(composer);
   await expect(composer.getByRole("group", { name: "Task context to send" })).toContainText(
     original,
   );
@@ -112,7 +120,7 @@ test("inspect a slash skill and override its working-folder action for one task"
   await sidebar.getByRole("button", { name: "Close", exact: true }).click();
 
   await editor.press("ControlOrMeta+A");
-  await runMenuItem(page, "edit.writingSkills");
+  await openWritingSkills(page);
   await expect(composer.getByRole("group", { name: "Writing skills" })).toBeVisible();
   await composer.getByRole("button", { name: "/copyedit · Copyedit" }).click();
   await expect(action).toHaveValue("comment");

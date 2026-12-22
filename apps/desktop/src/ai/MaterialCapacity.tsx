@@ -1,33 +1,14 @@
 import { markdownHeadings } from "@mint/markdown";
 import { useMemo, useState } from "react";
-import { useT } from "../i18n/index.ts";
+import { type MessageKey, useT } from "../i18n/index.ts";
+import { rawLines } from "../tabs/line-diff.ts";
+import { ErrorNotice, Select, TextArea, TextField } from "../ui/controls.tsx";
+import { Disclosure } from "./Disclosure.tsx";
 import { MaterialDisclosureList } from "./MaterialDisclosureList.tsx";
 import { materialLabel } from "./material-display.ts";
-import { sourceLines } from "./material-source.ts";
+import { byteLength, materialBytes } from "./material-size.ts";
 import type { MaterialEntry } from "./TaskContext.tsx";
-import {
-  contextMaterials,
-  type NamedMaterial,
-  type TaskContext,
-  type WritingRequest,
-} from "./writing-sender.ts";
-
-const encoder = new TextEncoder();
-
-export function materialBytes({
-  selectedText,
-  taskContext,
-  folderDocuments,
-}: Pick<WritingRequest, "selectedText" | "taskContext" | "folderDocuments">) {
-  return (
-    encoder.encode(selectedText ?? "").length +
-    (folderDocuments?.reduce((total, { text }) => total + encoder.encode(text).length, 0) ?? 0) +
-    contextMaterials(taskContext).reduce(
-      (total, { text, image }) => total + encoder.encode(text).length + (image?.length ?? 0),
-      0,
-    )
-  );
-}
+import { type NamedMaterial, requestMaterials, type TaskContext } from "./writing-sender.ts";
 
 interface LineRange {
   readonly first: string;
@@ -45,10 +26,6 @@ export interface MaterialPlan {
 
 const initialRange: LineRange = { first: "1", last: "" };
 const maxBatches = 100;
-const labelled = "grid min-w-0 gap-1";
-// A per-source group inside the panel: a rule above, never a second box.
-const subBlock = "min-w-0 border-t border-(--mint-line) pt-2";
-const warning = "mint-notice mint-notice-warn";
 
 function passageLabel(
   t: ReturnType<typeof useT>,
@@ -85,9 +62,9 @@ function batchSource(t: ReturnType<typeof useT>, material: NamedMaterial, room: 
     bytes = 0;
   }
 
-  const lines = sourceLines(text);
+  const lines = rawLines(text);
   for (const [index, line] of lines.entries()) {
-    const size = encoder.encode(line).length;
+    const size = byteLength(line);
     if (bytes + size > room) flush(index);
     if (batches.length >= maxBatches) return;
     if (size <= room) {
@@ -118,7 +95,7 @@ function batchSource(t: ReturnType<typeof useT>, material: NamedMaterial, room: 
     };
     for (const match of line.matchAll(/\r\n|[\s\S]/gu)) {
       const character = match[0];
-      const size = encoder.encode(character).length;
+      const size = byteLength(character);
       if (size > room || batches.length >= maxBatches) return;
       if (bytes + size > room) addSegment();
       segment.push(character);
@@ -157,18 +134,25 @@ export function useMaterialCapacity({
   const draftName = draft?.name;
   const draftText = draft?.text;
   const selectionName = t("writing.scope.selection");
+  const currentDraft = useMemo(
+    () =>
+      draftName !== undefined && draftText !== undefined
+        ? { name: draftName, text: draftText }
+        : undefined,
+    [draftName, draftText],
+  );
   const sources = useMemo<readonly MaterialEntry[]>(
     () =>
       [
         ...(!editing && selectedText
           ? [{ id: "selection", material: { name: selectionName, text: selectedText } }]
           : []),
-        ...(!wholeDraftEdit && draftName !== undefined && draftText !== undefined
-          ? [{ id: "currentDraft", material: { name: draftName, text: draftText } }]
+        ...(!wholeDraftEdit && currentDraft
+          ? [{ id: "currentDraft", material: currentDraft }]
           : []),
         ...entries,
       ].filter(({ material }) => material.text.length > 0 || !!material.image),
-    [editing, selectedText, draftName, draftText, entries, selectionName, wholeDraftEdit],
+    [editing, selectedText, currentDraft, entries, selectionName, wholeDraftEdit],
   );
   const textSources = sources.filter(({ material }) => !material.image);
   const canChooseTextHandling = textSources.length > 0;
@@ -184,10 +168,6 @@ export function useMaterialCapacity({
     if (invalidLimit) return;
     const search = folderSearch ? (true as const) : undefined;
     if (method === "full") {
-      const currentDraft =
-        draftName !== undefined && draftText !== undefined
-          ? { name: draftName, text: draftText }
-          : undefined;
       const materials = entries.length ? entries.map(({ material }) => material) : undefined;
       return [
         currentDraft || materials || search
@@ -213,7 +193,7 @@ export function useMaterialCapacity({
         materials.push(material);
         continue;
       }
-      const lines = sourceLines(material.text);
+      const lines = rawLines(material.text);
       if (method === "summary") {
         const summary = summaries.get(revision ?? id);
         if (!summary?.trim()) return;
@@ -253,17 +233,13 @@ export function useMaterialCapacity({
     if (materials.length)
       return [
         {
-          currentDraft:
-            wholeDraftEdit && draftName !== undefined && draftText !== undefined
-              ? { name: draftName, text: draftText }
-              : undefined,
+          currentDraft: wholeDraftEdit ? currentDraft : undefined,
           materials,
           folderSearch: search,
         },
       ];
   }, [
-    draftName,
-    draftText,
+    currentDraft,
     wholeDraftEdit,
     editing,
     entries,
@@ -292,146 +268,98 @@ export function useMaterialCapacity({
   const plan: MaterialPlan | undefined =
     !contexts || tooLarge || needsChoice
       ? undefined
-      : {
-          method,
-          limit,
-          selectedText: outgoingSelection,
-          contexts,
-        };
+      : { method, limit, selectedText: outgoingSelection, contexts };
+  // The author can act on one of these at a time.
+  let problem: MessageKey | undefined;
+  if (invalidLimit) problem = "materials.capacity.invalidLimit";
+  else if ((exceeded || tooLarge) && editing && !sources.length)
+    problem = "materials.capacity.selectionLimit";
+  else if (tooLarge) problem = "materials.capacity.tooLarge";
+  else if (!contexts && method === "excerpt") problem = "materials.capacity.missingExcerpt";
+  else if (!contexts && method === "batch")
+    problem = editing ? "materials.capacity.batchComment" : "materials.capacity.batchLimit";
   const controls = (hasMaterial || folderSearch || exceeded) && (
     <div className="mint-panel space-y-2 text-[12.5px]">
-      {exceeded && (
-        <p role="alert" className="mint-notice mint-notice-error">
-          {t("materials.capacity.rejected")}
-        </p>
-      )}
-      <details
-        className="mint-disclosure space-y-2"
-        open={entries.length > 0 || !!draft || exceeded || undefined}
-      >
-        <summary>{t("materials.capacity.title")}</summary>
+      {exceeded && <ErrorNotice message="materials.capacity.rejected" />}
+      <Disclosure needed={!plan || method !== "full"} summary={t("materials.capacity.title")}>
         <div className="flex flex-wrap items-end gap-2">
-          <label className={labelled}>
-            <span className="mint-label">{t("materials.capacity.limit")}</span>
-            <input
-              type="number"
-              min={1}
-              className="mint-field w-28 tabular-nums"
-              value={limitInput}
-              onChange={(event) => setLimit(event.target.value)}
-            />
-          </label>
-          <label className={`${labelled} flex-1 basis-36`}>
-            <span className="mint-label">{t("materials.capacity.method")}</span>
-            <select
-              className="mint-field w-full"
-              value={method}
-              onChange={(event) => setMethod(event.target.value as MaterialHandling)}
-            >
-              <option value="full">{t("materials.capacity.full")}</option>
-              <option value="excerpt" disabled={!canChooseTextHandling}>
-                {t("materials.capacity.excerpt")}
-              </option>
-              <option value="batch" disabled={!sources.length}>
-                {t("materials.capacity.batch")}
-              </option>
-              <option value="summary" disabled={!canChooseTextHandling}>
-                {t("materials.capacity.summary")}
-              </option>
-            </select>
-          </label>
+          <TextField
+            label={t("materials.capacity.limit")}
+            type="number"
+            min={1}
+            controlClass="w-28 tabular-nums"
+            value={limitInput}
+            onChange={setLimit}
+          />
+          <Select
+            label={t("materials.capacity.method")}
+            className="flex-1 basis-36"
+            value={method}
+            onChange={(value) => setMethod(value as MaterialHandling)}
+          >
+            <option value="full">{t("materials.capacity.full")}</option>
+            <option value="excerpt" disabled={!canChooseTextHandling}>
+              {t("materials.capacity.excerpt")}
+            </option>
+            <option value="batch" disabled={!sources.length}>
+              {t("materials.capacity.batch")}
+            </option>
+            <option value="summary" disabled={!canChooseTextHandling}>
+              {t("materials.capacity.summary")}
+            </option>
+          </Select>
         </div>
         <p className="mint-hint">{t("materials.capacity.limitHelp")}</p>
-        {method === "excerpt" &&
+        {method === "summary" && <p className="mint-hint">{t("materials.capacity.summaryHelp")}</p>}
+        {(method === "excerpt" || method === "summary") &&
           textSources.map(({ id, revision, material }) => {
-            const range = ranges.get(revision ?? id) ?? initialRange;
-            const lineCount = sourceLines(material.text).length;
-            const updateRange = (next: LineRange) =>
-              setRanges((ranges) => new Map(ranges).set(revision ?? id, next));
+            const key = revision ?? id;
+            const range = ranges.get(key) ?? initialRange;
+            const lineCount = rawLines(material.text).length;
             return (
-              <fieldset key={id} className={subBlock}>
+              <fieldset key={id} className="min-w-0 border-t border-(--mint-line) pt-2">
                 <legend className="mint-legend mint-legend-sub">
                   {materialLabel(material, t)} ·{" "}
                   {t("materials.capacity.lineCount", { count: String(lineCount) })}
                 </legend>
-                <div className="flex flex-wrap gap-2">
-                  <label className={labelled}>
-                    <span className="mint-label">{t("materials.capacity.first")}</span>
-                    <input
-                      type="number"
-                      min={1}
-                      max={lineCount}
-                      className="mint-field w-20 tabular-nums"
-                      value={range.first}
-                      onChange={(event) => updateRange({ ...range, first: event.target.value })}
-                    />
-                  </label>
-                  <label className={labelled}>
-                    <span className="mint-label">{t("materials.capacity.last")}</span>
-                    <input
-                      type="number"
-                      min={1}
-                      max={lineCount}
-                      className="mint-field w-20 tabular-nums"
-                      value={range.last}
-                      onChange={(event) => updateRange({ ...range, last: event.target.value })}
-                    />
-                  </label>
-                </div>
+                {method === "summary" ? (
+                  <TextArea
+                    label={t("materials.capacity.summaryInput")}
+                    rows={2}
+                    value={summaries.get(key) ?? ""}
+                    onChange={(value) =>
+                      setSummaries((previous) => new Map(previous).set(key, value))
+                    }
+                  />
+                ) : (
+                  <div className="flex flex-wrap gap-2">
+                    {(["first", "last"] as const).map((end) => (
+                      <TextField
+                        key={end}
+                        label={t(`materials.capacity.${end}`)}
+                        type="number"
+                        min={1}
+                        max={lineCount}
+                        controlClass="w-20 tabular-nums"
+                        value={range[end]}
+                        onChange={(value) =>
+                          setRanges((ranges) =>
+                            new Map(ranges).set(key, { ...range, [end]: value }),
+                          )
+                        }
+                      />
+                    ))}
+                  </div>
+                )}
               </fieldset>
             );
           })}
-        {method === "summary" && (
-          <>
-            <p className="mint-hint">{t("materials.capacity.summaryHelp")}</p>
-            {textSources.map(({ id, revision, material }) => (
-              <fieldset key={id} className={subBlock}>
-                <legend className="mint-legend mint-legend-sub">
-                  {materialLabel(material, t)} ·{" "}
-                  {t("materials.capacity.lineCount", {
-                    count: String(sourceLines(material.text).length),
-                  })}
-                </legend>
-                <label className={labelled}>
-                  <span className="mint-label">{t("materials.capacity.summaryInput")}</span>
-                  <textarea
-                    rows={2}
-                    className="mint-field w-full"
-                    value={summaries.get(revision ?? id) ?? ""}
-                    onChange={(event) => {
-                      const value = event.target.value;
-                      setSummaries((previous) => new Map(previous).set(revision ?? id, value));
-                    }}
-                  />
-                </label>
-              </fieldset>
-            ))}
-          </>
-        )}
-        {(exceeded || tooLarge) && editing && !sources.length && (
-          <p className={warning}>{t("materials.capacity.selectionLimit")}</p>
-        )}
-        {invalidLimit && (
-          <p role="status" className={warning}>
-            {t("materials.capacity.invalidLimit")}
+        {problem && (
+          <p role="status" className="mint-notice mint-notice-warn">
+            {t(problem)}
           </p>
         )}
-        {tooLarge && (
-          <p role="status" className={warning}>
-            {t("materials.capacity.tooLarge")}
-          </p>
-        )}
-        {!contexts && method === "excerpt" && (
-          <p role="status" className={warning}>
-            {t("materials.capacity.missingExcerpt")}
-          </p>
-        )}
-        {method === "batch" && !contexts && (
-          <p role="status" className={warning}>
-            {t(editing ? "materials.capacity.batchComment" : "materials.capacity.batchLimit")}
-          </p>
-        )}
-      </details>
+      </Disclosure>
       {plan && recipient && method !== "full" && (
         <MaterialPlanPreview plan={plan} recipient={recipient} />
       )}
@@ -442,13 +370,15 @@ export function useMaterialCapacity({
     plan,
     method,
     controls,
+    /** The recipient refused this much material: the author has to choose what to send. */
+    exceeded,
     reject(key: string) {
       setRejected((previous) => new Set(previous).add(key));
     },
   };
 }
 
-export function MaterialPlanPreview({
+function MaterialPlanPreview({
   plan,
   recipient,
 }: {
@@ -469,13 +399,13 @@ export function MaterialPlanPreview({
           <summary>
             {t("writing.scope.selection")} ·{" "}
             {t("materials.capacity.lineCount", {
-              count: String(sourceLines(plan.selectedText).length),
+              count: String(rawLines(plan.selectedText).length),
             })}
           </summary>
           <pre className="mint-pre mint-scroll max-h-24">{plan.selectedText}</pre>
         </details>
       )}
-      {plan.contexts.map((context, batch) => (
+      {plan.contexts.map((taskContext, batch) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: These entries are in send order.
         <div key={batch}>
           {plan.method === "batch" && (
@@ -486,7 +416,7 @@ export function MaterialPlanPreview({
               })}
             </p>
           )}
-          <MaterialDisclosureList materials={contextMaterials(context)} />
+          <MaterialDisclosureList materials={requestMaterials({ taskContext })} />
         </div>
       ))}
     </section>

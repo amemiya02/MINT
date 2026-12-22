@@ -1,4 +1,4 @@
-import type { EditorCommand, EditorCommands } from "@mint/editor";
+import type { EditorCommand, EditorCommands, MintEditor } from "@mint/editor";
 import type { MessageKey, Translate } from "./i18n/index.ts";
 import { isMac, sameShortcut } from "./keys.ts";
 import type { MenuItemSpec, MenuSpec } from "./platform/platform.ts";
@@ -22,11 +22,13 @@ export type EditorInvocation = {
 }[EditorCommand];
 
 /** Native menus, in menu bar order. */
-export type MenuId = "app" | "file" | "edit" | "paragraph" | "format" | "view" | "window";
+export type MenuId = "app" | "file" | "edit" | "paragraph" | "format" | "ai" | "view" | "window";
 
 interface CommandSpec {
   readonly id: string;
   readonly title: MessageKey;
+  /** What else the command palette finds it by: names people know it by that the title lacks. */
+  readonly keywords?: string;
   /** Default shortcut in Tauri accelerator syntax; `CmdOrCtrl` is ⌘ on macOS and Ctrl elsewhere. */
   readonly accelerator?: string;
   /** The menu the command appears in. */
@@ -58,9 +60,15 @@ export const commands = [
     menu: "app",
     group: "settings",
   },
+  {
+    id: "app.quit",
+    title: "command.app.quit",
+    accelerator: "CmdOrCtrl+Q",
+    menu: "app",
+    group: "quit",
+  },
 
   { id: "file.new", title: "command.file.new", accelerator: "CmdOrCtrl+N", menu: "file" },
-  { id: "file.draftWithAi", title: "command.file.draftWithAi", menu: "file" },
   { id: "file.open", title: "command.file.open", accelerator: "CmdOrCtrl+O", menu: "file" },
   { id: "file.openFolder", title: "command.file.openFolder", menu: "file" },
   {
@@ -91,9 +99,13 @@ export const commands = [
     group: "save",
   },
   { id: "file.history", title: "command.file.history", menu: "file", group: "save" },
-  { id: "file.export", title: "command.file.export", menu: "file", group: "export" },
-  { id: "file.exportHtml", title: "command.file.exportHtml", menu: "file", group: "export" },
-  { id: "file.exportPdf", title: "command.file.exportPdf", menu: "file", group: "export" },
+  {
+    id: "file.export",
+    title: "command.file.export",
+    keywords: "HTML, PDF, Word, EPUB, LaTeX",
+    menu: "file",
+    group: "export",
+  },
 
   // Typora's shortcut. A plain paste turns rich text from the clipboard into Markdown.
   {
@@ -104,36 +116,6 @@ export const commands = [
     group: "paste",
   },
   { id: "edit.find", title: "command.edit.find", accelerator: "CmdOrCtrl+F", menu: "edit" },
-  // ⌘J as in Notion. With a selection it asks about the selection, otherwise about the document.
-  {
-    id: "edit.askAI",
-    title: "writing.ask",
-    accelerator: "CmdOrCtrl+J",
-    menu: "edit",
-    group: "writing",
-  },
-  {
-    id: "edit.rememberWritingPreference",
-    title: "writing.preference.remember",
-    menu: "edit",
-    group: "writing",
-  },
-  { id: "edit.askFolderAI", title: "writing.askFolder", menu: "edit", group: "writing" },
-  { id: "edit.writingSkills", title: "writing.skill.open", menu: "edit", group: "writing" },
-  { id: "edit.writingTasks", title: "writing.tasks", menu: "edit", group: "writing" },
-  { id: "edit.allWritingTasks", title: "writing.tasks.all", menu: "edit", group: "writing" },
-  {
-    id: "edit.reviewProposedEdits",
-    title: "command.edit.reviewProposedEdits",
-    menu: "edit",
-    group: "writing",
-  },
-  {
-    id: "edit.askExternalAgent",
-    title: "command.edit.askExternalAgent",
-    menu: "edit",
-    group: "writing",
-  },
   // Typora's replace shortcut: ⌘⌥F on macOS, Ctrl+H elsewhere (Ctrl+Alt is AltGr on Windows).
   {
     id: "edit.replace",
@@ -163,29 +145,11 @@ export const commands = [
     group: "spelling",
   },
   {
-    id: "edit.toggleProofreading",
-    title: "command.edit.toggleProofreading",
-    menu: "edit",
-    group: "spelling",
-  },
-  {
     id: "edit.addAnnotation",
     title: "command.edit.addAnnotation",
     accelerator: "CmdOrCtrl+Alt+M",
     menu: "edit",
     group: "annotations",
-  },
-  {
-    id: "edit.reviewDocument",
-    title: "command.edit.reviewDocument",
-    menu: "edit",
-    group: "annotations",
-  },
-  {
-    id: "view.annotations",
-    title: "command.view.annotations",
-    menu: "view",
-    group: "sidebar",
   },
 
   heading(1),
@@ -209,6 +173,39 @@ export const commands = [
     menu: "paragraph",
     group: "blocks",
     editor: ["insertCodeBlock"],
+  },
+  // Typora's shortcuts, which differ between macOS and the other platforms.
+  {
+    id: "paragraph.quote",
+    title: "command.paragraph.quote",
+    accelerator: isMac ? "Cmd+Alt+Q" : "Ctrl+Shift+Q",
+    menu: "paragraph",
+    group: "blocks",
+    editor: ["toggleQuote"],
+  },
+  {
+    id: "paragraph.orderedList",
+    title: "command.paragraph.orderedList",
+    accelerator: isMac ? "Cmd+Alt+O" : "Ctrl+Shift+[",
+    menu: "paragraph",
+    group: "blocks",
+    editor: ["toggleList", "ordered"],
+  },
+  {
+    id: "paragraph.bulletList",
+    title: "command.paragraph.bulletList",
+    accelerator: isMac ? "Cmd+Alt+U" : "Ctrl+Shift+]",
+    menu: "paragraph",
+    group: "blocks",
+    editor: ["toggleList", "bullet"],
+  },
+  {
+    id: "paragraph.taskList",
+    title: "command.paragraph.taskList",
+    accelerator: isMac ? "Cmd+Alt+X" : "Ctrl+Shift+X",
+    menu: "paragraph",
+    group: "blocks",
+    editor: ["toggleList", "task"],
   },
   {
     id: "paragraph.table",
@@ -241,11 +238,67 @@ export const commands = [
     editor: ["toggleItalic"],
   },
   {
+    id: "format.strikethrough",
+    title: "command.format.strikethrough",
+    accelerator: isMac ? "Ctrl+Shift+`" : "Alt+Shift+5",
+    menu: "format",
+    editor: ["toggleStrikethrough"],
+  },
+  {
+    id: "format.code",
+    title: "command.format.code",
+    accelerator: isMac ? "Ctrl+`" : "Ctrl+Shift+`",
+    menu: "format",
+    editor: ["toggleInlineCode"],
+  },
+  {
     id: "format.link",
     title: "command.format.link",
     accelerator: "CmdOrCtrl+K",
     menu: "format",
     editor: ["toggleLink"],
+  },
+
+  // ⌘J as in Notion. With a selection it asks about the selection, otherwise about the document.
+  {
+    id: "edit.askAI",
+    title: "writing.ask",
+    accelerator: "CmdOrCtrl+J",
+    menu: "ai",
+    group: "ask",
+  },
+  { id: "file.draftWithAi", title: "command.file.draftWithAi", menu: "ai", group: "ask" },
+  {
+    id: "edit.reviewDocument",
+    title: "command.edit.reviewDocument",
+    menu: "ai",
+    group: "ask",
+  },
+  { id: "edit.askFolderAI", title: "writing.askFolder", menu: "ai", group: "ask" },
+  {
+    id: "edit.askExternalAgent",
+    title: "command.edit.askExternalAgent",
+    menu: "ai",
+    group: "ask",
+  },
+  {
+    id: "edit.writingTasks",
+    title: "writing.tasks",
+    keywords: "All writing tasks, history",
+    menu: "ai",
+    group: "tasks",
+  },
+  {
+    id: "edit.reviewProposedEdits",
+    title: "command.edit.reviewProposedEdits",
+    menu: "ai",
+    group: "tasks",
+  },
+  {
+    id: "edit.toggleProofreading",
+    title: "command.edit.toggleProofreading",
+    menu: "ai",
+    group: "setup",
   },
 
   {
@@ -262,6 +315,12 @@ export const commands = [
     group: "layout",
   },
   {
+    id: "view.toggleFormattingToolbar",
+    title: "command.view.toggleFormattingToolbar",
+    menu: "view",
+    group: "layout",
+  },
+  {
     id: "view.previewLink",
     title: "command.view.previewLink",
     accelerator: "CmdOrCtrl+Alt+Enter",
@@ -269,9 +328,6 @@ export const commands = [
     group: "layout",
     editor: ["previewLink"],
   },
-  { id: "view.toolbarTop", title: "command.view.toolbarTop", menu: "view", group: "toolbar" },
-  { id: "view.toolbarSide", title: "command.view.toolbarSide", menu: "view", group: "toolbar" },
-  { id: "view.toolbarHide", title: "command.view.toolbarHide", menu: "view", group: "toolbar" },
   {
     id: "view.openInOtherPane",
     title: "command.view.openInOtherPane",
@@ -287,6 +343,12 @@ export const commands = [
   {
     id: "view.closeReferencePane",
     title: "command.view.closeReferencePane",
+    menu: "view",
+    group: "layout",
+  },
+  {
+    id: "view.annotations",
+    title: "command.view.annotations",
     menu: "view",
     group: "layout",
   },
@@ -347,6 +409,18 @@ export const commands = [
 
 type Registered = (typeof commands)[number];
 export type CommandId = Registered["id"];
+
+/** Commands of earlier versions, each with the one that took its place, if any. */
+export const retiredCommands: Readonly<Record<string, CommandId | null>> = {
+  "file.exportHtml": "file.export",
+  "file.exportPdf": "file.export",
+  "edit.allWritingTasks": "edit.writingTasks",
+  "edit.writingSkills": "edit.askAI",
+  "edit.rememberWritingPreference": null,
+  "view.toolbarTop": null,
+  "view.toolbarSide": null,
+  "view.toolbarHide": null,
+};
 /** Commands that run an editor core command on the active document. */
 export type EditorCommandId = Extract<Registered, { editor: EditorInvocation }>["id"];
 /** Commands the shell window handles itself. */
@@ -357,6 +431,13 @@ export function findCommand(id: CommandId): Command {
   const command = (commands as readonly Command[]).find((c) => c.id === id);
   if (!command) throw new Error(`Unknown command: ${id}`);
   return command;
+}
+
+/** Run an editor command on `editor` and return the focus to its text. */
+export function runInEditor(editor: MintEditor, invocation: EditorInvocation): void {
+  // `execute` is generic per command; an invocation pairs a command with its own arguments.
+  (editor.execute as unknown as (...call: EditorInvocation) => boolean)(...invocation);
+  editor.focus();
 }
 
 export function isCommandId(id: string): id is CommandId {
@@ -371,6 +452,19 @@ export function shortcutOf(command: Command, overrides: ShortcutOverrides): stri
   const override = Object.hasOwn(overrides, command.id) ? overrides[command.id] : undefined;
   if (override === null) return undefined;
   return override ?? command.accelerator;
+}
+
+/**
+ * The shortcut that runs a command: the one it has, unless that is only its default and the user
+ * gave the same keys to another command.
+ */
+export function activeShortcut(command: Command, overrides: ShortcutOverrides): string | undefined {
+  const shortcut = shortcutOf(command, overrides);
+  if (!shortcut || Object.hasOwn(overrides, command.id)) return shortcut;
+  const chosen = Object.entries(overrides).some(
+    ([id, other]) => other && isCommandId(id) && sameShortcut(other, shortcut),
+  );
+  return chosen ? undefined : shortcut;
 }
 
 /** The commands other than `except` whose shortcut is `accelerator`, in registry order. */
@@ -390,9 +484,8 @@ const menus: readonly {
   readonly id: MenuId;
   readonly label: MessageKey;
   readonly before?: readonly NativeItem[];
-  readonly after?: readonly NativeItem[];
 }[] = [
-  { id: "app", label: "menu.app", after: ["separator", "quit"] },
+  { id: "app", label: "menu.app" },
   { id: "file", label: "menu.file" },
   {
     id: "edit",
@@ -401,11 +494,12 @@ const menus: readonly {
   },
   { id: "paragraph", label: "menu.paragraph" },
   { id: "format", label: "menu.format" },
+  { id: "ai", label: "menu.ai" },
   { id: "view", label: "menu.view" },
   { id: "window", label: "menu.window" },
 ];
 
-type NativeItem = "separator" | "cut" | "copy" | "paste" | "selectAll" | "quit";
+type NativeItem = "separator" | "cut" | "copy" | "paste" | "selectAll";
 
 /**
  * The menu bar. Item accelerators are the active shortcuts: the defaults with the
@@ -430,7 +524,7 @@ export function buildMenu(
       .forEach((command, index) => {
         if (index > 0 && command.group !== group) items.push({ kind: "separator" });
         group = command.group;
-        const accelerator = shortcutsActive ? shortcutOf(command, overrides) : undefined;
+        const accelerator = shortcutsActive ? activeShortcut(command, overrides) : undefined;
         items.push({
           kind: "command",
           id: command.id,
@@ -439,7 +533,6 @@ export function buildMenu(
           run: () => run(command.id),
         });
       });
-    items.push(...(menu.after ?? []).map(native));
     return { label: t(menu.label), items };
   });
 }

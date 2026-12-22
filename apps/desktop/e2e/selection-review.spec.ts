@@ -222,6 +222,7 @@ test("requesting a rewrite sends only that change and keeps explanations in the 
   const opening = review.getByRole("group", { name: "Proposed edit 1 of 2" });
   const ending = review.getByRole("group", { name: "Proposed edit 2 of 2" });
   await ending.getByRole("button", { name: "Rewrite this edit" }).click();
+  await expect(ending.getByText(/previous proposal, your earlier instruction/)).toBeVisible();
   await ending.getByRole("textbox", { name: "Rewrite instruction" }).fill("Be more specific.");
   await ending.getByRole("button", { name: "Send rewrite" }).click();
   await expect(review.getByText("The ending needs a specific result first.")).toBeVisible();

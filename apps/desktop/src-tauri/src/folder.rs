@@ -31,18 +31,23 @@ pub enum EntryKind {
 }
 
 /// List the direct children of `dir`, in no particular order. Symbolic links
-/// are reported as what they point to; a broken link is reported as a file.
+/// are reported as what they point to; a broken link is reported as a file. An
+/// entry whose name is not Unicode text is left out: the page cannot name it.
 pub fn list_dir(dir: &Path) -> io::Result<Vec<Entry>> {
     let mut entries = Vec::new();
     for item in fs::read_dir(dir)? {
         let item = item?;
         let path = item.path();
+        let Ok(name) = item.file_name().into_string() else {
+            eprintln!("MINT: not listing {path:?}: its name is not Unicode text");
+            continue;
+        };
         let is_dir = match item.file_type() {
             Ok(ft) if !ft.is_symlink() => ft.is_dir(),
             _ => fs::metadata(&path).map(|m| m.is_dir()).unwrap_or(false),
         };
         entries.push(Entry {
-            name: item.file_name().to_string_lossy().into_owned(),
+            name,
             path,
             kind: if is_dir {
                 EntryKind::Directory
@@ -56,11 +61,7 @@ pub fn list_dir(dir: &Path) -> io::Result<Vec<Entry>> {
 
 /// Create an empty file. Fails if anything already exists at `path`.
 pub fn create_file(path: &Path) -> io::Result<()> {
-    fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .map(|_| ())
+    fs::File::create_new(path).map(drop)
 }
 
 /// Create a directory. Fails if anything already exists at `path` or the parent is missing.
@@ -85,7 +86,7 @@ pub fn move_to_trash(path: &Path) -> io::Result<()> {
     trash::delete(path).map_err(io::Error::other)
 }
 
-/// Whether a changed path is MINT's own transient file (see `fs::write_atomic`).
+/// Whether a changed path is MINT's own transient file (see `fs::Staged`).
 fn is_own_temp_file(path: &Path) -> bool {
     path.file_name()
         .and_then(|n| n.to_str())
@@ -103,44 +104,65 @@ impl FolderWatcher {
     /// batch, always under `dir` as given. Changes inside `.git` and to entries
     /// the folder's ignore files exclude (see [`walk::IgnoredPaths`]) are not
     /// reported: build output and git's own churn would otherwise flood it.
-    pub fn new(
-        dir: &Path,
-        on_change: impl Fn(Vec<PathBuf>) + Send + 'static,
-    ) -> notify_debouncer_full::notify::Result<Self> {
+    pub fn new(dir: &Path, on_change: impl Fn(Vec<PathBuf>) + Send + 'static) -> io::Result<Self> {
         let mut ignored = walk::IgnoredPaths::new(dir);
-        Self::start(dir, RecursiveMode::Recursive, move |paths| {
-            let paths: Vec<PathBuf> = paths.into_iter().filter(|p| !ignored.contains(p)).collect();
-            if !paths.is_empty() {
-                on_change(paths);
-            }
-        })
+        let watched = dir.to_path_buf();
+        // The platform reports resolved paths (e.g. /private/var for /var on
+        // macOS); report them under the folder as the caller named it.
+        let resolved = fs::canonicalize(dir).ok().filter(|r| r != dir);
+        Self::start(
+            &[dir.to_path_buf()],
+            RecursiveMode::Recursive,
+            move |changed| {
+                let Some(paths) = changed else {
+                    on_change(vec![watched.clone()]);
+                    return;
+                };
+                let paths: Vec<PathBuf> = paths
+                    .into_iter()
+                    .map(|p| match resolved.as_deref().map(|r| p.strip_prefix(r)) {
+                        Some(Ok(rest)) => watched.join(rest),
+                        _ => p,
+                    })
+                    .filter(|p| !ignored.contains(p))
+                    .collect();
+                if !paths.is_empty() {
+                    on_change(paths);
+                }
+            },
+        )
     }
 
     /// Watch one document: `on_change` is called when it is written, replaced
     /// (as editors do by renaming a new file over it), renamed away, created or
     /// deleted. The parent directory is watched rather than the file itself,
-    /// since a watch on the file would die when it is replaced.
-    pub fn document(
-        path: &Path,
-        on_change: impl Fn() + Send + 'static,
-    ) -> notify_debouncer_full::notify::Result<Self> {
-        let dir = path.parent().unwrap_or(Path::new("/"));
-        let name = path.file_name().map(|n| n.to_os_string());
-        Self::start(dir, RecursiveMode::NonRecursive, move |paths| {
-            if paths
-                .iter()
-                .any(|p| p.file_name().map(|n| n.to_os_string()) == name)
-            {
+    /// since a watch on the file would die when it is replaced. Changes are
+    /// reported under the stored name, which `path` may spell differently or
+    /// reach through a link; the link can be replaced as well.
+    pub fn document(path: &Path, on_change: impl Fn() + Send + 'static) -> io::Result<Self> {
+        let parent = |path: &Path| path.parent().unwrap_or(Path::new("/")).to_path_buf();
+        let named = fs::canonicalize(parent(path))?.join(path.file_name().unwrap_or_default());
+        let mut stored = fs::canonicalize(path).unwrap_or_else(|_| named.clone());
+        let mut dirs = vec![parent(&stored)];
+        if named.is_symlink() && parent(&named) != dirs[0] {
+            dirs.push(parent(&named));
+        }
+        Self::start(&dirs, RecursiveMode::NonRecursive, move |changed| {
+            if changed.is_none_or(|paths| paths.contains(&stored) || paths.contains(&named)) {
                 on_change();
+                // The document can have a new spelling now, or the link another target.
+                stored = fs::canonicalize(&named).unwrap_or_else(|_| named.clone());
             }
         })
     }
 
+    /// `on_change` gets the changed paths of each batch, or `None` when the
+    /// platform lost track and anything may have changed.
     fn start(
-        dir: &Path,
+        dirs: &[PathBuf],
         mode: RecursiveMode,
-        mut on_change: impl FnMut(Vec<PathBuf>) + Send + 'static,
-    ) -> notify_debouncer_full::notify::Result<Self> {
+        mut on_change: impl FnMut(Option<Vec<PathBuf>>) + Send + 'static,
+    ) -> io::Result<Self> {
         let (tx, rx) = mpsc::channel::<DebounceEventResult>();
         // No file-id cache: building one walks the whole folder before the
         // first event, which takes seconds on a large repository. Without it
@@ -151,38 +173,39 @@ impl FolderWatcher {
             tx,
             NoCache,
             notify_debouncer_full::notify::Config::default(),
-        )?;
-        debouncer.watch(dir, mode)?;
-        let watched = dir.to_path_buf();
-        // The platform reports resolved paths (e.g. /private/var for /var on
-        // macOS); report them under the folder as the caller named it.
-        let resolved = fs::canonicalize(dir).ok().filter(|r| r != dir);
+        )
+        .map_err(io::Error::other)?;
+        for dir in dirs {
+            debouncer.watch(dir, mode).map_err(io::Error::other)?;
+        }
+        let watched = dirs.to_vec();
         std::thread::spawn(move || {
             // Ends when the debouncer (and with it the sender) is dropped.
             for result in rx {
                 let events = match result {
                     Ok(events) => events,
                     Err(errors) => {
-                        // Changes may have been missed; say so instead of failing silently.
                         for e in errors {
-                            eprintln!("MINT: watching {} failed: {e}", watched.display());
+                            eprintln!("MINT: watching {watched:?} failed: {e}");
                         }
+                        on_change(None);
                         continue;
                     }
                 };
+                if events.iter().any(|event| event.need_rescan()) {
+                    on_change(None);
+                    continue;
+                }
                 let mut paths: Vec<PathBuf> = events
                     .into_iter()
                     .flat_map(|e| e.event.paths)
-                    .filter(|p| !is_own_temp_file(p))
-                    .map(|p| match resolved.as_deref().map(|r| p.strip_prefix(r)) {
-                        Some(Ok(rest)) => watched.join(rest),
-                        _ => p,
-                    })
+                    // The page cannot name a path that is not Unicode text.
+                    .filter(|p| p.to_str().is_some() && !is_own_temp_file(p))
                     .collect();
                 paths.sort();
                 paths.dedup();
                 if !paths.is_empty() {
-                    on_change(paths);
+                    on_change(Some(paths));
                 }
             }
         });
@@ -584,5 +607,56 @@ mod tests {
         fs::write(dir.join(".mint-abc.tmp"), "x").unwrap();
 
         assert!(!reported(&rx));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn document_watcher_follows_a_link_to_the_document() {
+        let dir = tempfile::tempdir().unwrap();
+        let links = tempfile::tempdir().unwrap();
+        let path = dir.path().join("doc.md");
+        let link = links.path().join("link.md");
+        fs::write(&path, "one").unwrap();
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        let (_watcher, rx) = watch_document(&link);
+
+        fs::write(&path, "two").unwrap();
+        assert!(reported(&rx), "a change to the linked document");
+    }
+
+    #[test]
+    fn document_watcher_keeps_up_when_the_link_leads_to_another_document() {
+        let dir = tempfile::tempdir().unwrap();
+        let (one, two) = (dir.path().join("one.md"), dir.path().join("two.md"));
+        let link = dir.path().join("link.md");
+        fs::write(&one, "one").unwrap();
+        fs::write(&two, "two").unwrap();
+        std::os::unix::fs::symlink(&one, &link).unwrap();
+        let (_watcher, rx) = watch_document(&link);
+
+        fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(&two, &link).unwrap();
+        assert!(reported(&rx), "the link leads elsewhere");
+        fs::write(&two, "changed").unwrap();
+        assert!(reported(&rx), "a change to the document it leads to now");
+    }
+
+    #[test]
+    fn document_watcher_ignores_how_the_name_was_spelled() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("report.md"), "one").unwrap();
+        let spelled = dir.path().join("Report.md");
+        if !spelled.exists() {
+            return; // A case-sensitive volume: another document.
+        }
+        let (_watcher, rx) = watch_document(&spelled);
+
+        fs::write(dir.path().join("report.md"), "two").unwrap();
+        assert!(reported(&rx));
+
+        fs::rename(dir.path().join("report.md"), dir.path().join("REPORT.md")).unwrap();
+        assert!(reported(&rx), "a new spelling of the name");
+        fs::write(dir.path().join("REPORT.md"), "three").unwrap();
+        assert!(reported(&rx), "a change under the new spelling");
     }
 }

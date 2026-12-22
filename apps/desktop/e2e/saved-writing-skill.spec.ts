@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
-import { launch, pickFile, readFile, runMenuItem } from "./memory-platform.ts";
+import { launch, openWritingSkills, pickFile, readFile, runMenuItem } from "./memory-platform.ts";
+import { showSendDetails } from "./writing-fixtures.ts";
 
 async function connect(page: Page, name: string, endpoint: string) {
   await page.keyboard.press("ControlOrMeta+,");
@@ -82,6 +83,7 @@ test("trial and share a successful writing skill using each author’s chosen ma
     await composer.getByRole("button", { name: "Add pasted text" }).click();
   }
   await addMaterial(oldMaterial);
+  await showSendDetails(composer);
   await composer.getByText("MCP tools", { exact: true }).click();
   await composer.getByLabel("MCP endpoint").fill(oldTool);
   await composer.getByRole("button", { name: "Find tools" }).click();
@@ -123,7 +125,7 @@ test("trial and share a successful writing skill using each author’s chosen ma
   await sidebar.getByRole("button", { name: "Close", exact: true }).click();
 
   await editor.press("ControlOrMeta+A");
-  await runMenuItem(page, "edit.writingSkills");
+  await openWritingSkills(page);
   await composer.getByRole("button", { name: "/agreement · Agreement" }).click();
   const plan = composer.getByRole("group", { name: "Writing skill plan" });
   await expect(plan).toContainText(steps);
@@ -186,7 +188,7 @@ test("trial and share a successful writing skill using each author’s chosen ma
     });
     await connect(receiver, "Recipient fixture", ownEndpoint);
     await receiver.locator(".cm-content:visible").press("ControlOrMeta+A");
-    await runMenuItem(receiver, "edit.writingSkills");
+    await openWritingSkills(receiver);
     const ask = receiver.getByRole("region", { name: "Ask AI" });
     await pickFile(receiver, ask.getByRole("button", { name: "Import skill" }), {
       name: "agreement.mint-skill.json",
@@ -201,6 +203,7 @@ test("trial and share a successful writing skill using each author’s chosen ma
     expect(received).toEqual([]);
     await review.getByRole("button", { name: "Save skill" }).click();
     await ask.getByRole("button", { name: "/agreement · Agreement" }).click();
+    await showSendDetails(ask);
     await ask.getByText("MCP tools", { exact: true }).click();
     await expect(ask.getByLabel("MCP endpoint")).toHaveValue("");
     await ask.getByLabel("MCP endpoint").fill(ownTool);
@@ -252,7 +255,7 @@ test("a shared draft skill runs from Draft with AI", async ({ page }) => {
   });
   await launch(page, { locale: "en-US" });
   await connect(page, "Draft fixture", endpoint);
-  await runMenuItem(page, "edit.writingSkills");
+  await openWritingSkills(page);
   const ask = page.getByRole("region", { name: "Ask AI" });
   await pickFile(page, ask.getByRole("button", { name: "Import skill" }), {
     name: "meeting-summary.mint-skill.json",

@@ -1,4 +1,3 @@
-import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import {
   type ChangeSpec,
   EditorSelection,
@@ -8,6 +7,13 @@ import {
 } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import type { SyntaxNode, Tree } from "@lezer/common";
+import {
+  fullTree,
+  type ListKind,
+  selectedLines,
+  toggleList,
+  toggleQuote,
+} from "./block-formatting.ts";
 
 /**
  * Formatting commands: the paragraph and inline formats behind Typora's default
@@ -28,6 +34,10 @@ export interface FormattingCommands {
   toggleBold: [];
   /** Wrap the selection in `*`, or remove the emphasis around it. */
   toggleItalic: [];
+  /** Wrap the selection in `~~`, or remove the strikethrough around it. */
+  toggleStrikethrough: [];
+  /** Make the selection inline code, or plain text again. */
+  toggleInlineCode: [];
   /**
    * Make the selection the text of a link and put the cursor where the URL goes;
    * inside a link, remove the link and keep its text.
@@ -35,6 +45,10 @@ export interface FormattingCommands {
   toggleLink: [];
   /** Put the lines of the selection (or an empty line) in a fenced code block. */
   insertCodeBlock: [];
+  /** Make the lines of the selection items of a list, or paragraphs again if they all are. */
+  toggleList: [kind: ListKind];
+  /** Put the lines of the selection in a block quote, or take them out of it. */
+  toggleQuote: [];
 }
 
 /** Nodes whose content is literal: no formatting applies inside them. */
@@ -46,10 +60,6 @@ const literalBlocks = new Set([
   "FrontMatter",
   "BlockMath",
 ]);
-
-function tree(state: EditorState): Tree {
-  return ensureSyntaxTree(state, state.doc.length, 200) ?? syntaxTree(state);
-}
 
 interface LineInfo {
   readonly line: Line;
@@ -76,20 +86,6 @@ function lineInfo(state: EditorState, syntax: Tree, line: Line): LineInfo {
   const rest = state.sliceDoc(markEnd, line.to);
   const contentFrom = markEnd + (rest.length - rest.trimStart().length);
   return { line, contentFrom, literal };
-}
-
-/** The distinct lines touched by the selection, in document order. */
-function selectedLines(state: EditorState): Line[] {
-  const lines = new Map<number, Line>();
-  for (const range of state.selection.ranges) {
-    const first = state.doc.lineAt(range.from).number;
-    // A selection ending at the start of a line does not include that line.
-    const endLine = state.doc.lineAt(range.to);
-    const last =
-      range.to > range.from && endLine.from === range.to ? endLine.number - 1 : endLine.number;
-    for (let n = first; n <= Math.max(first, last); n++) lines.set(n, state.doc.line(n));
-  }
-  return [...lines.values()].sort((a, b) => a.number - b.number);
 }
 
 const atxMarker = /^(#{1,6})(?=[ \t]|$)[ \t]*/;
@@ -152,7 +148,7 @@ function headingAt(state: EditorState, syntax: Tree, info: LineInfo): HeadingAt 
 
 function headingCommand(view: EditorView, level: HeadingLevel | null): boolean {
   const { state } = view;
-  const syntax = tree(state);
+  const syntax = fullTree(state);
   const targets = selectedLines(state)
     .map((line) => lineInfo(state, syntax, line))
     // The underline of a setext heading belongs to the heading's text line.
@@ -207,52 +203,102 @@ function enclosing(syntax: Tree, range: SelectionRange, name: string): SyntaxNod
   return null;
 }
 
-function toggleInline(view: EditorView, nodeName: string, mark: string): boolean {
-  const { state } = view;
-  const syntax = tree(state);
+/** What a command does at one of the selected ranges. */
+type RangeEdit = ReturnType<Parameters<EditorState["changeByRange"]>[0]>;
+
+/** Take the marks off a node and keep the selection on its text. */
+function unwrap(
+  state: EditorState,
+  range: SelectionRange,
+  open: { from: number; to: number },
+  close: { from: number; to: number },
+): RangeEdit {
+  const changes = [open, close].map(({ from, to }) => ({ from, to }));
+  const set = state.changes(changes);
+  return {
+    changes,
+    range: EditorSelection.range(set.mapPos(range.anchor, 1), set.mapPos(range.head, -1)),
+  };
+}
+
+function wrap(range: SelectionRange, open: string, close: string): RangeEdit {
+  return {
+    changes: [
+      { from: range.from, insert: open },
+      { from: range.to, insert: close },
+    ],
+    range: EditorSelection.range(range.anchor + open.length, range.head + open.length),
+  };
+}
+
+function toggleMark(
+  state: EditorState,
+  node: SyntaxNode | null,
+  range: SelectionRange,
+  mark: string,
+): RangeEdit {
   const size = mark.length;
+  if (node) {
+    const { from, to } = node;
+    return unwrap(state, range, { from, to: from + size }, { from: to - size, to });
+  }
+  // An empty pair left by a previous toggle (`**|**`) is removed again.
+  if (
+    range.empty &&
+    state.sliceDoc(range.from - size, range.from) === mark &&
+    state.sliceDoc(range.from, range.from + size) === mark
+  ) {
+    return {
+      changes: { from: range.from - size, to: range.from + size },
+      range: EditorSelection.cursor(range.from - size),
+    };
+  }
+  return wrap(range, mark, mark);
+}
+
+/** Inline code is fenced by more backticks than the text itself has in a row. */
+function toggleCode(state: EditorState, code: SyntaxNode | null, range: SelectionRange): RangeEdit {
+  const [open, close] = code?.getChildren("CodeMark") ?? [];
+  if (open && close) {
+    // The spaces that only keep a backtick apart from the fence go with it.
+    const pad = /^ .*[^ ].* $/s.test(state.sliceDoc(open.to, close.from)) ? 1 : 0;
+    return unwrap(
+      state,
+      range,
+      { from: open.from, to: open.to + pad },
+      { from: close.from - pad, to: close.to },
+    );
+  }
+  const text = state.sliceDoc(range.from, range.to);
+  const runs = text.match(/`+/g);
+  if (!runs) return toggleMark(state, null, range, "`");
+  const fence = "`".repeat(Math.max(...runs.map((run) => run.length)) + 1);
+  const pad = /^`|`$/.test(text) ? " " : "";
+  return wrap(range, fence + pad, pad + fence);
+}
+
+/** Toggle an inline format at every selected range; `toggle` gets the `nodeName` node around it. */
+function toggleInline(
+  view: EditorView,
+  nodeName: string,
+  toggle: (state: EditorState, node: SyntaxNode | null, range: SelectionRange) => RangeEdit,
+): boolean {
+  const { state } = view;
+  const syntax = fullTree(state);
   view.dispatch(
-    state.changeByRange((range) => {
-      const node = enclosing(syntax, range, nodeName);
-      if (node) {
-        // Remove the emphasis marks at both ends of the node.
-        const changes = [
-          { from: node.from, to: node.from + size },
-          { from: node.to - size, to: node.to },
-        ];
-        const set = state.changes(changes);
-        return {
-          changes,
-          range: EditorSelection.range(set.mapPos(range.anchor, 1), set.mapPos(range.head, -1)),
-        };
-      }
-      // An empty pair left by a previous toggle (`**|**`) is removed again.
-      if (
-        range.empty &&
-        state.sliceDoc(range.from - size, range.from) === mark &&
-        state.sliceDoc(range.from, range.from + size) === mark
-      ) {
-        return {
-          changes: { from: range.from - size, to: range.from + size },
-          range: EditorSelection.cursor(range.from - size),
-        };
-      }
-      return {
-        changes: [
-          { from: range.from, insert: mark },
-          { from: range.to, insert: mark },
-        ],
-        range: EditorSelection.range(range.anchor + size, range.head + size),
-      };
-    }),
+    state.changeByRange((range) => toggle(state, enclosing(syntax, range, nodeName), range)),
     { userEvent: "input.format", scrollIntoView: true },
   );
   return true;
 }
 
+const withMark =
+  (mark: string) => (state: EditorState, node: SyntaxNode | null, range: SelectionRange) =>
+    toggleMark(state, node, range, mark);
+
 function toggleLink(view: EditorView): boolean {
   const { state } = view;
-  const syntax = tree(state);
+  const syntax = fullTree(state);
   view.dispatch(
     state.changeByRange((range) => {
       const link = enclosing(syntax, range, "Link");
@@ -286,7 +332,7 @@ function toggleLink(view: EditorView): boolean {
 
 function insertCodeBlock(view: EditorView): boolean {
   const { state } = view;
-  const syntax = tree(state);
+  const syntax = fullTree(state);
   const range = state.selection.main;
   const first = lineInfo(state, syntax, state.doc.lineAt(range.from));
   const lines = selectedLines(state).filter((l) => l.number >= first.line.number);
@@ -325,9 +371,13 @@ export function formattingCommands(view: EditorView): {
   return {
     setHeading: (level) => headingCommand(view, level),
     setParagraph: () => headingCommand(view, null),
-    toggleBold: () => toggleInline(view, "StrongEmphasis", "**"),
-    toggleItalic: () => toggleInline(view, "Emphasis", "*"),
+    toggleBold: () => toggleInline(view, "StrongEmphasis", withMark("**")),
+    toggleItalic: () => toggleInline(view, "Emphasis", withMark("*")),
+    toggleStrikethrough: () => toggleInline(view, "Strikethrough", withMark("~~")),
+    toggleInlineCode: () => toggleInline(view, "InlineCode", toggleCode),
     toggleLink: () => toggleLink(view),
     insertCodeBlock: () => insertCodeBlock(view),
+    toggleList: (kind) => toggleList(view, kind),
+    toggleQuote: () => toggleQuote(view),
   };
 }

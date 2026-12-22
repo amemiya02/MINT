@@ -6,6 +6,7 @@ import {
   launch,
   questionsAsked,
   readFile,
+  unreportedWrite,
 } from "./memory-platform.ts";
 
 const path = "/notes/draft.md";
@@ -99,6 +100,31 @@ test.describe("a document with local changes", () => {
     await compare.getByRole("button", { name: "Load from Disk" }).click();
     await expect(compare).toHaveCount(0);
     await expect(page.getByRole("textbox")).toContainText("theirs");
+  });
+
+  test("is not saved over the other program's text while the user has not decided", async ({
+    page,
+  }) => {
+    await conflict(page);
+
+    await page.keyboard.press("ControlOrMeta+S");
+    // Longer than the autosave delay.
+    await page.waitForTimeout(1500);
+
+    expect(await readFile(page, path)).toBe("# Draft\ntheirs\n");
+    await expect(page.getByRole("alert")).toContainText("draft.md was changed by another program");
+    await expect(page.getByRole("textbox")).toContainText("mine");
+  });
+
+  test("is not autosaved over a change the watcher has yet to report", async ({ page }) => {
+    await openDraft(page, "# Draft\n");
+    await page.keyboard.press("ControlOrMeta+End");
+    await page.keyboard.type("mine");
+    await unreportedWrite(page, path, "# Draft\ntheirs\n");
+
+    await expect(page.getByRole("alert")).toContainText("draft.md was changed by another program");
+    expect(await readFile(page, path)).toBe("# Draft\ntheirs\n");
+    await expect(page.getByRole("textbox")).toContainText("mine");
   });
 
   test("is left alone when the disk already has the same text", async ({ page }) => {

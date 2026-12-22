@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { launch } from "./memory-platform.ts";
+import { failCalls, launch } from "./memory-platform.ts";
 
 const folder = "/notes";
 const files = {
@@ -212,3 +212,31 @@ function selectionAround(page: Page) {
     return { selected: selection.toString(), before: before.toString().slice(-4) };
   });
 }
+
+test("a folder that cannot be searched is not blamed on the pattern", async ({ page }) => {
+  await openFolder(page);
+  await failCalls(page, "searchFolder", "Permission denied");
+  await page.keyboard.press(searchShortcut);
+  await field(page).fill("cat");
+  await expect(panel(page)).toContainText("Could not search the folder: Permission denied");
+  await expect(field(page)).toHaveAttribute("aria-invalid", "false");
+});
+
+test("thousands of matches appear as the user scrolls to them", async ({ page }) => {
+  const lines = Array.from({ length: 1500 }, (_, i) => `cat ${i}`).join("\n");
+  await launch(page, {
+    files: { "/notes/one.md": lines, "/notes/two.md": lines },
+    openFolderDialogResults: [folder],
+    locale: "en-US",
+  });
+  await page.getByRole("button", { name: "Open Folder…" }).click();
+  await page.keyboard.press(searchShortcut);
+  await field(page).fill("cat");
+  await expect(panel(page).getByText("3000 results in 2 documents")).toBeVisible();
+  await expect(results(page).first()).toBeVisible();
+  expect(await results(page).count()).toBeLessThan(700);
+  await expect(async () => {
+    await results(page).last().scrollIntoViewIfNeeded();
+    expect(await results(page).count()).toBe(3000);
+  }).toPass();
+});

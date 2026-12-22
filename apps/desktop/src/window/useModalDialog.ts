@@ -1,4 +1,4 @@
-import { type SyntheticEvent, useCallback, useEffect, useRef } from "react";
+import { type SyntheticEvent, useCallback, useLayoutEffect, useRef } from "react";
 
 /**
  * A modal `<dialog>`, shown once mounted, that reports its closing at once.
@@ -17,7 +17,7 @@ export function useModalDialog(onClose: () => void) {
   const latest = useRef(onClose);
   latest.current = onClose;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     ref.current?.showModal();
   }, []);
 

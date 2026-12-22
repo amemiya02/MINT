@@ -1,11 +1,16 @@
-import type { MintEditor, OutlineHeading } from "@mint/editor";
+import type { MintEditor, OutlineView } from "@mint/editor";
 import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { IconButton, Toggle } from "../find/FindBar.tsx";
+import { reasonOf } from "../errors.ts";
 import { type Translate, useT } from "../i18n/index.ts";
-import { documentExtensions, lastSeparator } from "../paths.ts";
+import { documentExtensions, lastSeparator, relativePath } from "../paths.ts";
 import type { FileMatches, FolderSearchQuery, LineMatch, Platform } from "../platform/platform.ts";
 import type { LineRange } from "../tabs/tab-store.ts";
+import { isComposing } from "../ui/composing.ts";
 import { Icon } from "../ui/Icon.tsx";
+import { IconButton } from "../ui/IconButton.tsx";
+import { MatchOptions, plainMatching } from "../ui/MatchOptions.tsx";
+import { Pane } from "../ui/Pane.tsx";
+import { useBatches } from "../ui/useBatches.tsx";
 
 export interface FolderSearchProps {
   readonly platform: Platform;
@@ -22,19 +27,28 @@ type Status =
   | { readonly kind: "idle" }
   | { readonly kind: "searching" }
   | { readonly kind: "done"; readonly truncated: boolean }
-  | { readonly kind: "invalid" };
+  /** The regular expression is invalid. */
+  | { readonly kind: "invalid" }
+  | { readonly kind: "failed"; readonly reason: string };
 
 /** Typing pauses this long before a new search starts. */
 const debounceMs = 120;
 /** The backend's cap on matching lines (`search::MAX_LINES`), quoted in the truncation notice. */
 const maxLines = 10_000;
 
+interface HeadingMatch {
+  /** The heading's place in the outline. */
+  readonly index: number;
+  readonly level: number;
+  readonly text: string;
+}
+
 function useHeadingMatches(
   editor: MintEditor | null,
   platform: Platform,
   query: FolderSearchQuery,
 ) {
-  const [matches, setMatches] = useState<readonly OutlineHeading[]>([]);
+  const [matches, setMatches] = useState<readonly HeadingMatch[]>([]);
   const [status, setStatus] = useState<Status["kind"]>("idle");
   useEffect(() => {
     setMatches([]);
@@ -44,34 +58,38 @@ function useHeadingMatches(
     }
     let generation = 0;
     let timer: ReturnType<typeof setTimeout>;
-    const update = () => {
+    let searched: OutlineView["headings"] | null = null;
+    const stop = editor.watchOutline(({ headings }) => {
+      // Moving to another section reports the same headings again.
+      if (searched === headings) return;
+      searched = headings;
       const current = ++generation;
       clearTimeout(timer);
       setMatches([]);
       setStatus("searching");
       timer = setTimeout(async () => {
-        const outline = editor.getOutline();
         try {
           const indices = await platform.matchSearchLabels(
             query,
-            outline.map((h) => h.text),
+            headings.map((h) => h.text),
           );
           if (current !== generation) return;
-          setMatches(indices.flatMap((index) => outline[index] ?? []));
+          setMatches(
+            indices.flatMap((index) => {
+              const heading = headings[index];
+              return heading ? [{ index, level: heading.level, text: heading.text }] : [];
+            }),
+          );
           setStatus("done");
         } catch {
           if (current === generation) setStatus("invalid");
         }
       }, debounceMs);
-    };
-    update();
-    const unsubscribe = editor.subscribe((event) => {
-      if (event.type === "outline") update();
     });
     return () => {
       generation++;
       clearTimeout(timer);
-      unsubscribe();
+      stop();
     };
   }, [editor, platform, query]);
   return { matches, status };
@@ -84,16 +102,11 @@ export function FolderSearch(props: FolderSearchProps) {
   const field = useRef<HTMLInputElement>(null);
   const results = useRef<HTMLDivElement>(null);
   const [pattern, setPattern] = useState("");
-  const [caseSensitive, setCaseSensitive] = useState(false);
-  const [wholeWord, setWholeWord] = useState(false);
-  const [regexp, setRegexp] = useState(false);
+  const [options, setOptions] = useState(plainMatching);
   const [files, setFiles] = useState<readonly FileMatches[]>([]);
   const [status, setStatus] = useState<Status>({ kind: "idle" });
 
-  const query = useMemo(
-    () => ({ pattern, caseSensitive, wholeWord, regexp }),
-    [pattern, caseSensitive, wholeWord, regexp],
-  );
+  const query = useMemo(() => ({ pattern, ...options }), [pattern, options]);
   const headings = useHeadingMatches(editor, platform, query);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs once per invocation.
@@ -118,7 +131,9 @@ export function FolderSearch(props: FolderSearchProps) {
       frame = 0;
       const arrived = buffer;
       buffer = [];
-      setFiles((shown) => [...shown, ...arrived]);
+      setFiles((shown) =>
+        [...shown, ...arrived].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)),
+      );
     };
     const timer = setTimeout(() => {
       platform
@@ -140,7 +155,17 @@ export function FolderSearch(props: FolderSearchProps) {
             if (live) cancel = stop;
             else stop();
           },
-          () => live && setStatus({ kind: "invalid" }),
+          async (error: unknown) => {
+            // Matching nothing at all still fails if it is the pattern that is wrong.
+            const validPattern = await platform.matchSearchLabels(query, []).then(
+              () => true,
+              () => false,
+            );
+            if (!live) return;
+            setStatus(
+              validPattern ? { kind: "failed", reason: reasonOf(error) } : { kind: "invalid" },
+            );
+          },
         );
     }, debounceMs);
     return () => {
@@ -153,17 +178,21 @@ export function FolderSearch(props: FolderSearchProps) {
 
   const names = files.filter((file) => file.nameMatches);
   const bodies = files.filter((file) => file.lines.length > 0);
+  const lineCount = bodies.reduce((sum, { lines }) => sum + lines.length, 0);
+  const headingCount = editor ? headings.matches.length : 0;
+  const { limit, more } = useBatches(names.length + headingCount + lineCount, { list: query });
 
   const invalid = status.kind === "invalid" || headings.status === "invalid";
   const searching = status.kind === "searching" || headings.status === "searching";
   let notice = "";
   if (invalid) notice = t("find.invalid");
+  else if (status.kind === "failed") notice = t("search.failed", { reason: status.reason });
   else if (searching) notice = t("search.searching");
   else if (folder === null) notice = t("search.noFolder");
   else if (pattern && !files.length && !headings.matches.length) notice = t("find.noResults");
 
   function onKeyDown(event: KeyboardEvent<HTMLElement>) {
-    if (event.nativeEvent.isComposing) return;
+    if (isComposing(event)) return;
     if (event.key === "Escape") {
       event.preventDefault();
       onClose();
@@ -180,18 +209,18 @@ export function FolderSearch(props: FolderSearchProps) {
   }
 
   return (
-    <search
-      aria-label={t("search.label")}
+    <Pane
+      element="search"
+      title={t("search.label")}
+      width="w-72"
       onKeyDown={onKeyDown}
-      className="flex h-full w-72 shrink-0 flex-col border-r border-(--mint-line) bg-(--mint-sidebar-bg) text-[13px]"
+      actions={
+        <IconButton label={t("search.close")} className="size-6" onClick={onClose}>
+          <Icon name="close" size={14} />
+        </IconButton>
+      }
     >
-      <header className="flex flex-col gap-1.5 border-b border-(--mint-line) px-2 pt-1 pb-2">
-        <div className="flex h-6 items-center gap-1 pl-1">
-          <span className="mint-pane-title flex-1 truncate">{t("search.label")}</span>
-          <IconButton label={t("search.close")} onClick={onClose}>
-            <Icon name="close" size={14} />
-          </IconButton>
-        </div>
+      <div className="flex flex-col gap-1.5 border-b border-(--mint-line) p-2">
         <input
           ref={field}
           type="text"
@@ -204,32 +233,20 @@ export function FolderSearch(props: FolderSearchProps) {
           autoComplete="off"
           className="mint-field w-full aria-invalid:border-(--mint-error-fg)"
         />
-        <div className="flex items-center gap-1">
-          <Toggle
-            pressed={caseSensitive}
-            onChange={setCaseSensitive}
-            label={t("find.caseSensitive")}
-          >
-            Aa
-          </Toggle>
-          <Toggle pressed={wholeWord} onChange={setWholeWord} label={t("find.wholeWord")}>
-            <span className="underline decoration-dotted underline-offset-2">ab</span>
-          </Toggle>
-          <Toggle pressed={regexp} onChange={setRegexp} label={t("find.regexp")}>
-            .*
-          </Toggle>
-        </div>
+        <MatchOptions value={options} onChange={setOptions} />
         <output
           aria-live="polite"
-          className={`mint-hint px-1 ${invalid ? "text-(--mint-error-fg)" : ""}`}
+          className={`mint-hint px-1 ${
+            invalid || status.kind === "failed" ? "text-(--mint-error-fg)" : ""
+          }`}
         >
           {notice}
         </output>
-      </header>
+      </div>
       <div ref={results} className="mint-scroll min-h-0 flex-1 overflow-auto py-1.5">
         {names.length > 0 && (
           <ResultGroup label={t("search.names")}>
-            {names.map(({ path }) => (
+            {names.slice(0, limit).map(({ path }) => (
               <li key={path}>
                 <button
                   type="button"
@@ -237,24 +254,21 @@ export function FolderSearch(props: FolderSearchProps) {
                   className={resultClass}
                   onClick={() => onOpenDocument(path)}
                 >
-                  {relativeTo(folder ?? "", path)}
+                  {relativePath(folder ?? "", path)}
                 </button>
               </li>
             ))}
           </ResultGroup>
         )}
-        {editor && headings.matches.length > 0 && (
+        {editor && headingCount > 0 && limit > names.length && (
           <ResultGroup label={t("search.headings")} detail={documentName}>
-            {headings.matches.map((heading) => (
-              <li key={heading.from}>
+            {headings.matches.slice(0, limit - names.length).map((heading) => (
+              <li key={heading.index}>
                 <button
                   type="button"
                   className={resultClass}
                   title={heading.text}
-                  onClick={() => {
-                    editor.setSelection({ anchor: heading.from, scrollIntoView: "start" });
-                    editor.focus();
-                  }}
+                  onClick={() => editor.goToHeading(heading.index)}
                 >
                   <span className="mr-2 text-xs text-(--mint-muted)">H{heading.level}</span>
                   {heading.text}
@@ -263,28 +277,47 @@ export function FolderSearch(props: FolderSearchProps) {
             ))}
           </ResultGroup>
         )}
-        {bodies.length > 0 && (
+        {bodies.length > 0 && limit > names.length + headingCount && (
           <ResultGroup label={t("search.body")} detail={bodySummary(t, bodies)}>
-            {bodies.map((file) => (
+            {firstLines(bodies, limit - names.length - headingCount).map((file) => (
               <FileResults
                 key={file.path}
                 file={file}
-                label={relativeTo(folder ?? "", file.path)}
+                label={relativePath(folder ?? "", file.path)}
                 onChoose={(line, [from, to]) =>
-                  onOpenDocument(file.path, { line: line.line, text: line.text, from, to })
+                  onOpenDocument(file.path, {
+                    line: line.line,
+                    text: line.text,
+                    offset: line.offset,
+                    from,
+                    to,
+                  })
                 }
               />
             ))}
           </ResultGroup>
         )}
+        {more}
       </div>
       {status.kind === "done" && status.truncated && (
         <p className="mint-hint border-t border-(--mint-line) px-3 py-1.5">
           {t("search.truncated", { count: maxLines.toLocaleString() })}
         </p>
       )}
-    </search>
+    </Pane>
   );
+}
+
+/** The first `count` matching lines, in the files they were found in. */
+function firstLines(files: readonly FileMatches[], count: number): readonly FileMatches[] {
+  const shown: FileMatches[] = [];
+  let left = count;
+  for (const file of files) {
+    if (left <= 0) break;
+    shown.push(file.lines.length > left ? { ...file, lines: file.lines.slice(0, left) } : file);
+    left -= file.lines.length;
+  }
+  return shown;
 }
 
 function bodySummary(t: Translate, files: readonly FileMatches[]): string {
@@ -383,8 +416,4 @@ function Snippet({ line }: { readonly line: LineMatch }) {
   }
   parts.push(text.slice(at));
   return <>{parts}</>;
-}
-
-function relativeTo(folder: string, path: string): string {
-  return path.startsWith(folder) ? path.slice(folder.length).replace(/^[\\/]+/, "") : path;
 }

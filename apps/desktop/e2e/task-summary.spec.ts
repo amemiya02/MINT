@@ -1,5 +1,12 @@
 import { expect, type Page, test } from "@playwright/test";
-import { externalWrite, launch, pickFile, readFile, runMenuItem } from "./memory-platform.ts";
+import {
+  externalWrite,
+  launch,
+  paneRows,
+  pickFile,
+  readFile,
+  runMenuItem,
+} from "./memory-platform.ts";
 
 const name = "Task summary";
 const report = "/notes/research/report.markdown";
@@ -34,7 +41,7 @@ test("installed task summary shows Markdown tasks, their status and their exact 
   page,
 }) => {
   const view = await openSummary(page);
-  const tasks = view.getByRole("button");
+  const tasks = paneRows(view);
   await expect(tasks).toHaveCount(3);
   await expect(tasks.filter({ hasText: "draft.md:3" })).toContainText("To do");
   const completed = tasks.filter({ hasText: "research/report.markdown:4" });
@@ -53,15 +60,15 @@ test("the open summary follows saved edits, new files, and external task changes
   page,
 }) => {
   const view = await openSummary(page);
-  const original = view.getByRole("button").filter({ hasText: "draft.md:3" });
+  const original = paneRows(view).filter({ hasText: "draft.md:3" });
   await original.click();
   await page.keyboard.insertText("Ask the editor");
   await page.keyboard.press("ControlOrMeta+s");
   await expect(original).toContainText("Ask the editor");
   const updated = "\uFEFF# Updated\r\n\r\n\r\n- [x] Ask **again**  \r\n";
   await externalWrite(page, report, updated);
-  await expect(view.getByRole("button")).toHaveCount(2);
-  const moved = view.getByRole("button").filter({ hasText: "report.markdown:4" });
+  await expect(paneRows(view)).toHaveCount(2);
+  const moved = paneRows(view).filter({ hasText: "report.markdown:4" });
   await expect(moved).toContainText("Ask again");
   await moved.click();
   await expect
@@ -112,23 +119,23 @@ test("an imported task sidebar follows its folder, read grant, and installation"
   const plugin = settings.getByRole("group", { name: packageName });
   await entry.click();
   await expect(view.getByRole("alert")).toContainText("denied");
-  await expect(view.getByRole("button")).toHaveCount(0);
+  await expect(paneRows(view)).toHaveCount(0);
   async function changeSetting(action: string) {
     await page.keyboard.press("ControlOrMeta+,");
     await plugin.getByRole("button", { name: action, exact: true }).click();
     await close.click();
   }
   await changeSetting("Allow access");
-  await expect(view.getByRole("button")).toHaveCount(3);
+  await expect(paneRows(view)).toHaveCount(3);
   await changeSetting("Revoke access");
   await expect(view.getByRole("alert")).toContainText("denied");
-  await expect(view.getByRole("button")).toHaveCount(0);
+  await expect(paneRows(view)).toHaveCount(0);
   await changeSetting("Allow access");
   await runMenuItem(page, "file.openFolder");
   await page.getByRole("treeitem", { name: "empty.md" }).waitFor();
   await entry.click();
   await expect(view).toContainText("No tasks in this folder.");
-  await expect(view.getByRole("button")).toHaveCount(0);
+  await expect(paneRows(view)).toHaveCount(0);
   await changeSetting("Disable");
   await expect(entry).toHaveCount(0);
   await expect(view).toHaveCount(0);

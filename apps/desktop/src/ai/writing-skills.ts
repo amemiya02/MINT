@@ -7,6 +7,11 @@ export type WritingSkillId = (typeof skillIds)[number];
 export const writingActions = ["comment", "preview", "direct"] as const;
 export type WritingAction = (typeof writingActions)[number];
 
+/** Whether an instruction ends by asking to skip the preview, after a comma or as its own sentence. */
+export function asksToApply(instruction: string) {
+  return /(?:^|[\n,，.。;；!！]\s*)(?:apply directly|直接改)[.!。！]?\s*$/i.test(instruction);
+}
+
 export function readWritingSkill(
   instruction: string,
   saved: readonly SavedWritingSkill[] = [],

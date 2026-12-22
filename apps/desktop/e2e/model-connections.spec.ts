@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { files, launch, readFile, settingsPath } from "./memory-platform.ts";
+import { files, launch, readFile, restart, settingsPath } from "./memory-platform.ts";
 
 async function openConnections(page: Page) {
   const settings = page.getByRole("dialog", { name: "Settings" });
@@ -45,7 +45,7 @@ test("a model can be used for this launch when the credential store is unavailab
   expect(JSON.stringify(await files(page))).not.toContain(key);
   expect(await files(page)).toMatchObject({ "/draft.md": "Private manuscript" });
 
-  await page.reload();
+  await restart(page);
   await openConnections(page);
   await expect(settings.getByRole("region", { name: "Lab model" })).toHaveCount(0);
 });

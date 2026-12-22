@@ -1,5 +1,6 @@
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useState } from "react";
 import { useModalDialog } from "../window/useModalDialog.ts";
+import { isComposing } from "./composing.ts";
 import { Icon } from "./Icon.tsx";
 
 export interface FuzzyPickerOptionAttrs {
@@ -85,7 +86,7 @@ export function FuzzyPickerDialog<T>({
     };
     if (event.key === "ArrowDown") move(1);
     else if (event.key === "ArrowUp") move(-1);
-    else if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+    else if (event.key === "Enter" && !isComposing(event)) {
       event.preventDefault();
       choose(results[current]);
     }

@@ -1,7 +1,7 @@
-import { isCommandId } from "../commands.ts";
+import { isCommandId, retiredCommands } from "../commands.ts";
 import type { Translate } from "../i18n/index.ts";
 import { isAccelerator } from "../keys.ts";
-import type { SettingDefinition } from "./schema.ts";
+import type { SettingDefinition, ShortcutOverrides } from "./schema.ts";
 
 type Kind = SettingDefinition["kind"];
 type DefinitionOf<K extends Kind> = Extract<SettingDefinition, { readonly kind: K }>;
@@ -50,19 +50,45 @@ const kinds: { readonly [K in Kind]: KindRules<K> } = {
       typeof value === "string" && value.length <= definition.maxLength,
     expected: (definition, t) => t("settings.expected.text", { max: String(definition.maxLength) }),
   },
+  // Its entries are checked one by one (`checkShortcuts`).
   shortcuts: {
     isValid: (_definition, value) =>
-      typeof value === "object" &&
-      value !== null &&
-      !Array.isArray(value) &&
-      Object.entries(value).every(
-        ([id, accelerator]) =>
-          isCommandId(id) &&
-          (accelerator === null || (typeof accelerator === "string" && isAccelerator(accelerator))),
-      ),
+      typeof value === "object" && value !== null && !Array.isArray(value),
     expected: (_definition, t) => t("settings.expected.shortcuts"),
   },
 };
+
+/**
+ * Sort out the entries of the `shortcuts` setting, so that one bad entry does not cost the user
+ * the others. Entries for unknown commands, e.g. from a newer version of MINT, are kept as they
+ * are; an invalid one gives way to its last valid value.
+ */
+export function checkShortcuts(value: object, previous: ShortcutOverrides) {
+  const shortcuts: Record<string, string | null> = {};
+  const invalid: string[] = [];
+  const unknown: string[] = [];
+  for (const [written, accelerator] of Object.entries(value)) {
+    // A shortcut of a command that is gone goes to the one that took its place.
+    const successor = Object.hasOwn(retiredCommands, written) ? retiredCommands[written] : written;
+    if (!successor || (successor !== written && (accelerator === null || successor in value)))
+      continue;
+    const id = successor;
+    const known = isCommandId(id);
+    if (!known) unknown.push(id);
+    if (
+      !known ||
+      accelerator === null ||
+      (typeof accelerator === "string" && isAccelerator(accelerator))
+    ) {
+      shortcuts[id] = accelerator;
+      continue;
+    }
+    invalid.push(id);
+    const last = previous[id];
+    if (last !== undefined) shortcuts[id] = last;
+  }
+  return { shortcuts, invalid, unknown };
+}
 
 /** The rules of a setting's kind. */
 export function rulesOf(definition: SettingDefinition): KindRules<Kind> {

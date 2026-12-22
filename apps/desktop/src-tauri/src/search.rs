@@ -4,12 +4,14 @@
 //! shell can show them while the search is still running.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Mutex;
 
 use grep_matcher::{LineTerminator, Matcher};
 use grep_regex::{RegexMatcher, RegexMatcherBuilder};
 use grep_searcher::sinks::UTF8;
 use grep_searcher::{BinaryDetection, Searcher, SearcherBuilder};
+use ignore::WalkState;
 use serde::{Deserialize, Serialize};
 
 use crate::walk;
@@ -44,8 +46,13 @@ pub struct FileMatches {
 pub struct LineMatch {
     /// 1-based line number.
     pub line: u64,
-    /// The line without its line ending (a leading byte order mark on line 1 is kept).
+    /// The line without its line ending (a leading byte order mark on line 1 is kept),
+    /// or the part around the first match if the line is very long, such as one with
+    /// an embedded image.
     pub text: String,
+    /// Where such a part starts in the line, as a UTF-16 offset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub offset: Option<u32>,
     /// Where the matches are in `text`, as `[start, end)` UTF-16 offsets (what the editor uses).
     pub ranges: Vec<[u32; 2]>,
 }
@@ -61,7 +68,14 @@ pub struct SearchSummary {
 /// A search stops after this many matching lines; refining the query finds the rest.
 pub const MAX_LINES: usize = 10_000;
 
+/// Lines of more bytes than this, which no paragraph reaches, are cut to
+/// [`BEFORE`] bytes before the first match and [`AFTER`] bytes from its start.
+const LONG_LINE: usize = 12_000;
+const BEFORE: usize = 200;
+const AFTER: usize = 800;
+
 /// A compiled query, ready to run over folders.
+#[derive(Clone)]
 pub struct Search {
     matcher: RegexMatcher,
 }
@@ -79,56 +93,77 @@ impl Search {
         Ok(Self { matcher })
     }
 
-    /// Search every file under `root` (see [`walk::walker`]) with one of
-    /// `extensions` (any file when empty), in path order. `on_file` receives
-    /// each file that has matches as soon as it is searched. Setting
-    /// `cancelled` stops the search early. Unreadable files and files that are
-    /// not UTF-8 text are skipped.
+    /// Search every file under `root` (see [`walk::builder`]) with one of
+    /// `extensions` (any file when empty), several at a time. `on_file` receives
+    /// each file that has matches as soon as it is searched, in no particular
+    /// order. Setting `cancelled` stops the search, and nothing is reported after
+    /// that. Unreadable files and files that are not UTF-8 text are skipped.
     pub fn run(
         &self,
         root: &Path,
         extensions: &[String],
         cancelled: &AtomicBool,
-        mut on_file: impl FnMut(FileMatches),
+        on_file: impl FnMut(FileMatches) + Send,
     ) -> SearchSummary {
-        let mut searcher = SearcherBuilder::new()
-            .line_number(true)
-            .line_terminator(LineTerminator::crlf())
-            // Keep a BOM in line 1 so offsets agree with the editor's text.
-            .bom_sniffing(false)
-            .binary_detection(BinaryDetection::quit(b'\0'))
-            .build();
-        let mut found = 0;
-        let mut truncated = false;
-        for path in walk::list_files(root, extensions) {
-            if cancelled.load(Ordering::Relaxed) {
-                break;
-            }
-            let name_matches = path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| self.matches_label(name));
-            // Keep finding file names even after reaching the matching-line limit.
-            let lines = if !truncated {
-                let (file_lines, more) =
-                    self.search_file(&mut searcher, &path, MAX_LINES - found, cancelled);
-                if more {
-                    truncated = true;
+        let on_file = Mutex::new(on_file);
+        let left = AtomicUsize::new(MAX_LINES);
+        let truncated = AtomicBool::new(false);
+        walk::builder(root).build_parallel().run(|| {
+            // Threads that share a matcher wait for each other.
+            let search = self.clone();
+            let mut searcher = SearcherBuilder::new()
+                .line_number(true)
+                .line_terminator(LineTerminator::crlf())
+                // Keep a BOM in line 1 so offsets agree with the editor's text.
+                .bom_sniffing(false)
+                .binary_detection(BinaryDetection::quit(b'\0'))
+                .build();
+            let (on_file, left, truncated) = (&on_file, &left, &truncated);
+            Box::new(move |entry| {
+                if cancelled.load(Ordering::Relaxed) {
+                    return WalkState::Quit;
                 }
-                file_lines
-            } else {
-                Vec::new()
-            };
-            found += lines.len();
-            if name_matches || !lines.is_empty() {
-                on_file(FileMatches {
-                    path,
-                    name_matches,
-                    lines,
-                });
-            }
+                let Some(path) = walk::file(entry, extensions) else {
+                    return WalkState::Continue;
+                };
+                let name_matches = path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| search.matches_label(name));
+                // Keep finding file names even after reaching the matching-line limit.
+                let mut lines = Vec::new();
+                if !truncated.load(Ordering::Relaxed) {
+                    let limit = left.load(Ordering::Relaxed);
+                    let more;
+                    (lines, more) = search.search_file(&mut searcher, &path, limit, cancelled);
+                    // Other threads may have found some meanwhile.
+                    let limit = left
+                        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
+                            Some(left.saturating_sub(lines.len()))
+                        })
+                        .unwrap_or_default();
+                    if more || lines.len() > limit {
+                        truncated.store(true, Ordering::Relaxed);
+                        lines.truncate(limit);
+                    }
+                }
+                if name_matches || !lines.is_empty() {
+                    let mut on_file = crate::lock(on_file);
+                    if cancelled.load(Ordering::Relaxed) {
+                        return WalkState::Quit;
+                    }
+                    on_file(FileMatches {
+                        path,
+                        name_matches,
+                        lines,
+                    });
+                }
+                WalkState::Continue
+            })
+        });
+        SearchSummary {
+            truncated: truncated.into_inner(),
         }
-        SearchSummary { truncated }
     }
 
     fn search_file(
@@ -141,18 +176,12 @@ impl Search {
         let mut lines = Vec::new();
         let mut more = false;
         let sink = UTF8(|line, text| {
-            let text = text.trim_end_matches(['\n', '\r']);
-            let ranges = self.ranges(text);
-            if !ranges.is_empty() {
+            if let Some(found) = self.line_match(line, text.trim_end_matches(['\n', '\r'])) {
                 if lines.len() >= limit {
                     more = true;
                     return Ok(false);
                 }
-                lines.push(LineMatch {
-                    line,
-                    text: text.to_string(),
-                    ranges,
-                });
+                lines.push(found);
             }
             Ok(!cancelled.load(Ordering::Relaxed))
         });
@@ -173,38 +202,56 @@ impl Search {
         found
     }
 
-    /// Non-empty matches in `text`, as UTF-16 offsets.
-    fn ranges(&self, text: &str) -> Vec<[u32; 2]> {
-        let mut ranges = Vec::new();
-        if text.is_ascii() {
-            let _ = self.matcher.find_iter(text.as_bytes(), |m| {
-                if !m.is_empty() {
-                    ranges.push([m.start() as u32, m.end() as u32]);
-                }
-                true
-            });
-            return ranges;
-        }
-        let mut byte_pos = 0usize;
-        let mut utf16_pos = 0u32;
+    /// What to report of a line, or `None` if every match in it is empty.
+    fn line_match(&self, line: u64, text: &str) -> Option<LineMatch> {
+        let mut matches = Vec::new();
         let _ = self.matcher.find_iter(text.as_bytes(), |m| {
             if !m.is_empty() {
-                if m.start() > byte_pos {
-                    utf16_pos += utf16_len(&text[byte_pos..m.start()]);
-                }
-                let start = utf16_pos;
-                utf16_pos += utf16_len(&text[m.start()..m.end()]);
-                byte_pos = m.end();
-                ranges.push([start, utf16_pos]);
+                matches.push(m);
             }
             true
         });
-        ranges
+        let first = matches.first()?.start();
+        let (from, to) = if text.len() > LONG_LINE {
+            (
+                char_boundary(text, first.saturating_sub(BEFORE)),
+                char_boundary(text, first + AFTER),
+            )
+        } else {
+            (0, text.len())
+        };
+        let mut ranges = Vec::new();
+        let (mut byte, mut utf16) = (from, 0);
+        for found in matches.iter().take_while(|found| found.start() < to) {
+            let end = found.end().min(to);
+            let start = utf16 + utf16_len(&text[byte..found.start()]);
+            utf16 = start + utf16_len(&text[found.start()..end]);
+            byte = end;
+            ranges.push([start, utf16]);
+        }
+        Some(LineMatch {
+            line,
+            text: text[from..to].to_owned(),
+            offset: (to - from < text.len()).then(|| utf16_len(&text[..from])),
+            ranges,
+        })
     }
 }
 
+/// The start of the character at `index`, or the end of `text`.
+fn char_boundary(text: &str, index: usize) -> usize {
+    (0..=index.min(text.len()))
+        .rev()
+        .find(|index| text.is_char_boundary(*index))
+        .unwrap_or_default()
+}
+
 fn utf16_len(text: &str) -> u32 {
-    text.encode_utf16().count() as u32
+    if text.is_ascii() {
+        text.len() as u32
+    } else {
+        text.encode_utf16().count() as u32
+    }
 }
 
 #[cfg(test)]
@@ -244,6 +291,7 @@ mod tests {
                     out.push((name.clone(), l.line, l.ranges));
                 }
             });
+        out.sort();
         out
     }
 
@@ -336,12 +384,14 @@ mod tests {
                 LineMatch {
                     line: 1,
                     text: "\u{feff}😀 中文 x".to_string(),
+                    offset: None,
                     // BOM (1) + emoji (2) + space + 2 CJK + space = 7
                     ranges: vec![[7, 8]],
                 },
                 LineMatch {
                     line: 2,
                     text: "x".to_string(),
+                    offset: None,
                     ranges: vec![[0, 1]],
                 },
             ]
@@ -362,6 +412,18 @@ mod tests {
                 cancelled.store(true, Ordering::Relaxed);
             });
         assert_eq!(files, 1);
+    }
+
+    #[test]
+    fn a_cancelled_search_does_not_look_at_any_file() {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "x.md", "x\n");
+
+        Search::new(&query("x"))
+            .unwrap()
+            .run(dir.path(), &[], &AtomicBool::new(true), |file| {
+                panic!("{file:?}")
+            });
     }
 
     #[test]
@@ -407,5 +469,34 @@ mod tests {
         };
         let hits = search(dir.path(), &regexp);
         assert_eq!(hits, vec![("a.md".to_string(), 1, vec![[0, 5]])]);
+    }
+
+    #[test]
+    fn a_huge_line_is_reported_as_the_text_around_its_match() {
+        let dir = tempfile::tempdir().unwrap();
+        let image = "中".repeat(100_000);
+        write(dir.path(), "a.md", &format!("{image} needle {image}\n"));
+
+        let mut lines = Vec::new();
+        Search::new(&query("needle"))
+            .unwrap()
+            .run(dir.path(), &[], &AtomicBool::new(false), |f| {
+                lines.extend(f.lines)
+            });
+
+        let [line] = &lines[..] else {
+            panic!("{}", lines.len())
+        };
+        let [[start, end]] = line.ranges[..] else {
+            panic!("{:?}", line.ranges)
+        };
+        let text: Vec<u16> = line.text.encode_utf16().collect();
+        assert!(text.len() < 1_000, "{} characters sent", text.len());
+        assert_eq!(
+            String::from_utf16(&text[start as usize..end as usize]).unwrap(),
+            "needle"
+        );
+        // The image, a space, then the match.
+        assert_eq!(line.offset.unwrap() + start, 100_001);
     }
 }

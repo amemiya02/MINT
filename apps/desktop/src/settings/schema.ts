@@ -60,6 +60,8 @@ export const settingsSchema = {
   focusMode: toggle({ label: "settings.focusMode", default: false }),
   /** Typewriter mode: the line with the cursor stays at the vertical middle of the window. */
   typewriterMode: toggle({ label: "settings.typewriterMode", default: false }),
+  /** A row of formatting buttons above the text of each pane. */
+  formattingToolbar: toggle({ label: "settings.formattingToolbar", default: false }),
   /** Vim key bindings in the editor. */
   vimMode: toggle({ label: "settings.vimMode", default: false }),
   /** The system spellchecker underlines misspelled words (not in code, math or URLs). */

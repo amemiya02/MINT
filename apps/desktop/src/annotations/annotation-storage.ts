@@ -2,6 +2,13 @@ import type { Annotation } from "@mint/editor";
 import type { Platform } from "../platform/platform.ts";
 import type { Tab, TabStore } from "../tabs/tab-store.ts";
 
+/** How long a typing pause lasts before annotations that moved with the text are saved. */
+const quietPeriodMs = 1_000;
+
+function onlyMoved(item: Annotation, previous: Annotation | undefined) {
+  return previous?.note === item.note && previous.resolved === item.resolved;
+}
+
 /** Connect each open manuscript, including its second pane, to private app data. */
 export function createAnnotationStorage(
   platform: Platform,
@@ -32,6 +39,9 @@ export function createAnnotationStorage(
     });
   }
 
+  /** Saves held back until the author pauses, one for each open manuscript that needs it. */
+  const waiting = new Set<() => void>();
+
   function start() {
     const tracked = new Map<number, ReturnType<typeof track>>();
 
@@ -40,11 +50,30 @@ export function createAnnotationStorage(
       let path = tab.path;
       let restoring = false;
       let previous = new Map(annotations.getSnapshot().map((item) => [item.id, item]));
+      const moved = new Set<string>();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+
+      function flush() {
+        clearTimeout(timer);
+        waiting.delete(flush);
+        const items = annotations.getSnapshot().filter(({ id }) => moved.has(id));
+        moved.clear();
+        if (path) save(path, items);
+      }
+
       const unsubscribe = annotations.subscribe(() => {
         const items = annotations.getSnapshot();
         const changes = items.filter((item) => previous.get(item.id) !== item);
+        const decided = changes.some((item) => !onlyMoved(item, previous.get(item.id)));
         previous = new Map(items.map((item) => [item.id, item]));
-        if (path && !restoring) save(path, changes);
+        if (!path || restoring || !changes.length) return;
+        for (const { id } of changes) moved.add(id);
+        clearTimeout(timer);
+        if (decided) flush();
+        else {
+          waiting.add(flush);
+          timer = setTimeout(flush, quietPeriodMs);
+        }
       });
 
       function load(location: string) {
@@ -63,9 +92,13 @@ export function createAnnotationStorage(
       }
 
       const binding = {
-        unsubscribe,
+        stop() {
+          flush();
+          unsubscribe();
+        },
         move(next: string | null) {
           if (next === path) return;
+          flush();
           path = next;
           if (!path) return;
           // A first save or Save As carries only the open manuscript's live annotations.
@@ -80,7 +113,7 @@ export function createAnnotationStorage(
       const open = new Map(store.getState().tabs.map((tab) => [tab.documentId, tab]));
       for (const [id, binding] of tracked) {
         if (open.has(id)) continue;
-        binding.unsubscribe();
+        binding.stop();
         tracked.delete(id);
       }
       for (const [id, tab] of open) {
@@ -94,12 +127,13 @@ export function createAnnotationStorage(
     sync();
     return () => {
       unsubscribe();
-      for (const binding of tracked.values()) binding.unsubscribe();
+      for (const binding of tracked.values()) binding.stop();
       tracked.clear();
     };
   }
 
   async function settled() {
+    for (const flush of [...waiting]) flush();
     await Promise.all(pending.values());
     for (const [path, changes] of unsaved) save(path, Object.values(changes));
     await Promise.all(pending.values());

@@ -1,6 +1,7 @@
 import { type DocumentLink, documentFragment, renderLinkPreview } from "@mint/editor";
 import { useEffect, useRef, useState } from "react";
 import { documentImageUrl } from "../assets/image-host.ts";
+import type { FolderIndex } from "../folder/folder-index.ts";
 import { resolveDocumentLink } from "../folder/wikilinks.ts";
 import { useT } from "../i18n/index.ts";
 import { isAbsolutePath } from "../paths.ts";
@@ -9,17 +10,18 @@ import { useDialect } from "../settings/useDialect.ts";
 import { useTabStore } from "../tabs/context.ts";
 import { tabName } from "../tabs/tab-name.ts";
 import type { Tab } from "../tabs/tab-store.ts";
+import { Button } from "../ui/controls.tsx";
 import { useModalDialog } from "./useModalDialog.ts";
 
 export function LinkPreview({
   source,
-  wikilinkFolder,
+  wikilinkIndex,
   link,
   platform,
   onClose,
 }: {
   readonly source: Tab;
-  readonly wikilinkFolder: string | null;
+  readonly wikilinkIndex: FolderIndex | null;
   readonly link: DocumentLink;
   readonly platform: Platform;
   readonly onClose: () => void;
@@ -39,7 +41,7 @@ export function LinkPreview({
     setStatus(null);
     let displayPath = label;
     async function load() {
-      const target = await resolveDocumentLink(platform, wikilinkFolder, source.path, link, t);
+      const target = await resolveDocumentLink(wikilinkIndex, source.path, link, t);
       if (!current) return;
       if ("error" in target) {
         setStatus(target);
@@ -76,7 +78,7 @@ export function LinkPreview({
     return () => {
       current = false;
     };
-  }, [dialect, link, label, platform, source, store, t, wikilinkFolder]);
+  }, [dialect, link, label, platform, source, store, t, wikilinkIndex]);
 
   return (
     <dialog
@@ -90,13 +92,12 @@ export function LinkPreview({
           {link.fragment && `#${link.fragment}`}
         </span>
         <div className="flex shrink-0 gap-1">
-          <button type="button" className="mint-btn mint-btn-ghost mint-btn-sm" onClick={close}>
+          <Button className="mint-btn-ghost mint-btn-sm" onClick={close}>
             {t("preview.close")}
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
             disabled={!ready}
-            className="mint-btn mint-btn-sm"
+            className="mint-btn-sm"
             onClick={() => {
               if (!ready) return;
               close();
@@ -104,7 +105,7 @@ export function LinkPreview({
             }}
           >
             {t("command.view.openInOtherPane")}
-          </button>
+          </Button>
         </div>
       </header>
       <section

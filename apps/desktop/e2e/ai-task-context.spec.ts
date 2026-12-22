@@ -1,5 +1,6 @@
 import { expect, type Locator, test } from "@playwright/test";
 import { launch, readFile, settingsPath } from "./memory-platform.ts";
+import { connectModel, showSendDetails } from "./writing-fixtures.ts";
 
 const address = "https://materials.example.test/v1";
 const endpoint = `${address}/chat/completions`;
@@ -27,19 +28,19 @@ test("drop and paste two materials, check the send list, and edit the resulting 
     }),
   );
   await launch(page, { locale: "en-US" });
+  await connectModel(page, "Trail model", address);
   await page.getByRole("button", { name: "Draft with AI" }).click();
 
   const composer = page.getByRole("form", { name: "Draft with AI" });
-  await composer.getByLabel("API address").fill(address);
-  await composer.getByLabel("Model name").fill("fixture");
   await composer.getByLabel("Drafting instruction").fill("Draft a trail update.");
+  await showSendDetails(composer);
   const context = composer.getByRole("group", { name: "Task context to send" });
   await dropInterview(context);
-  await context.getByText("Add files or paste text").click();
-  await context.getByLabel("Pasted material").fill("Weather log: clear skies.");
-  await context.getByRole("button", { name: "Add pasted text" }).click();
+  await composer.getByText("Add files or paste text").click();
+  await composer.getByLabel("Pasted material").fill("Weather log: clear skies.");
+  await composer.getByRole("button", { name: "Add pasted text" }).click();
 
-  await expect(context.getByText(endpoint, { exact: true })).toBeVisible();
+  await expect(context.getByText(`Trail model · ${endpoint}`, { exact: true })).toBeVisible();
   await expect(context.getByText("No selection")).toBeVisible();
   await expect(context.getByText("Empty untitled draft")).toBeVisible();
   await context.getByText("interview.txt", { exact: true }).click();
@@ -133,6 +134,7 @@ for (const decision of ["allow", "skip"] as const) {
     await page.getByRole("button", { name: "Ask AI", exact: true }).click();
 
     const composer = page.getByRole("region", { name: "Ask AI" });
+    await showSendDetails(composer);
     const context = composer.getByRole("group", { name: "Task context to send" });
     await expect(context.getByText(selection, { exact: true })).toBeVisible();
     await expect(context.getByText(`Trail model · ${endpoint}`, { exact: true })).toBeVisible();

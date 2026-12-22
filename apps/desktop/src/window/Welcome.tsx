@@ -1,6 +1,7 @@
 import type { RecentList } from "../folder/recent.ts";
 import { useT } from "../i18n/index.ts";
 import { baseName } from "../paths.ts";
+import { Button } from "../ui/controls.tsx";
 import { Icon } from "../ui/Icon.tsx";
 
 /** What a window without documents shows: open buttons and the recently opened list. */
@@ -54,10 +55,9 @@ export function Welcome(props: {
         </header>
 
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-          <button
-            type="button"
+          <Button
             onClick={props.onNewDocument}
-            className="mint-btn mint-btn-primary h-auto min-h-12 justify-start gap-3 rounded-(--mint-radius-m) px-4 py-3 text-[13.5px]"
+            className="mint-btn-primary h-auto min-h-12 justify-start gap-3 rounded-(--mint-radius-m) px-4 py-3 text-[13.5px]"
           >
             <span
               aria-hidden="true"
@@ -66,11 +66,10 @@ export function Welcome(props: {
               <Icon name="pen" size={15} />
             </span>
             <span className="truncate font-medium">{t("welcome.write")}</span>
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
             onClick={props.onDraft}
-            className="mint-btn h-auto min-h-12 justify-start gap-3 rounded-(--mint-radius-m) bg-(--mint-surface) px-4 py-3 text-[13.5px]"
+            className="h-auto min-h-12 justify-start gap-3 rounded-(--mint-radius-m) bg-(--mint-surface) px-4 py-3 text-[13.5px]"
           >
             <span
               aria-hidden="true"
@@ -79,11 +78,10 @@ export function Welcome(props: {
               <Icon name="textCursor" size={15} />
             </span>
             <span className="truncate font-medium">{t("command.file.draftWithAi")}</span>
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
             onClick={props.onPickDocument}
-            className="mint-btn h-auto min-h-12 justify-start gap-3 rounded-(--mint-radius-m) bg-(--mint-surface) px-4 py-3 text-[13.5px]"
+            className="h-auto min-h-12 justify-start gap-3 rounded-(--mint-radius-m) bg-(--mint-surface) px-4 py-3 text-[13.5px]"
           >
             <span
               aria-hidden="true"
@@ -92,11 +90,10 @@ export function Welcome(props: {
               <Icon name="file" size={15} />
             </span>
             <span className="truncate font-medium">{t("welcome.open")}</span>
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
             onClick={props.onPickFolder}
-            className="mint-btn h-auto min-h-12 justify-start gap-3 rounded-(--mint-radius-m) bg-(--mint-surface) px-4 py-3 text-[13.5px]"
+            className="h-auto min-h-12 justify-start gap-3 rounded-(--mint-radius-m) bg-(--mint-surface) px-4 py-3 text-[13.5px]"
           >
             <span
               aria-hidden="true"
@@ -105,7 +102,7 @@ export function Welcome(props: {
               <Icon name="folder" size={15} />
             </span>
             <span className="truncate font-medium">{t("welcome.openFolder")}</span>
-          </button>
+          </Button>
         </div>
 
         {entries.length > 0 && (

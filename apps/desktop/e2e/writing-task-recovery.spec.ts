@@ -1,7 +1,14 @@
 import { expect, test } from "@playwright/test";
 import type { SavedWritingTask } from "../src/ai/writing-tasks.ts";
 import type { MemoryPlatform } from "../src/platform/memory.ts";
-import { launch, readFile, runMenuItem, settingsPath, writeFile } from "./memory-platform.ts";
+import {
+  chooseConnection,
+  launch,
+  readFile,
+  runMenuItem,
+  settingsPath,
+  writeFile,
+} from "./memory-platform.ts";
 
 const path = "/notes/review.md";
 const endpoint = "https://review.example.test/v1/chat/completions";
@@ -74,10 +81,9 @@ test("a resumed suggestion remains applicable after edits on both sides of it", 
   await page.waitForTimeout(1000);
   expect(passages).toEqual([initialParagraph]);
   const recipient = assistant.getByRole("combobox", { name: "Recipient" });
-  const replacementModel = `Replacement model · ${endpoint}`;
-  await expect(recipient.locator("option", { hasText: replacementModel })).toHaveCount(1);
+  await expect(recipient.locator("option", { hasText: "Replacement model" })).toHaveCount(1);
   await expect(recipient).toHaveValue("");
-  await recipient.selectOption({ label: replacementModel });
+  await chooseConnection(recipient, "Replacement model");
   await expect(
     assistant.getByLabel("Send earlier instructions and replies with this message"),
   ).not.toBeChecked();
@@ -184,7 +190,7 @@ test("a writing task resumes decisions, materials and reading position after a r
   await review.getByRole("textbox", { name: "Instruction" }).press("Enter");
   await expect(review.getByRole("button", { name: "Continue in sidebar" })).toBeVisible();
   await review.getByRole("button", { name: "Close", exact: true }).click();
-  await page.getByRole("button", { name: "Writing tasks", exact: true }).click();
+  await runMenuItem(page, "edit.writingTasks");
   await expect(page.getByRole("button", { name: instruction, exact: true })).toBeVisible();
 
   const renamedPath = "/notes/renamed-review.md";
@@ -232,6 +238,7 @@ test("a writing task resumes decisions, materials and reading position after a r
     await expect
       .poll(() => resumed.locator(".cm-scroller").evaluate((view) => view.scrollTop))
       .toBeGreaterThan(0);
+    await assistant.getByText(instruction, { exact: true }).click();
     await assistant.getByText("Pasted text", { exact: true }).click();
     await expect(assistant.getByText("Field notes from Tuesday.", { exact: true })).toBeVisible();
     await assistant.getByRole("button", { name: "Close", exact: true }).click();
@@ -240,7 +247,7 @@ test("a writing task resumes decisions, materials and reading position after a r
     );
     expect(calls).toBe(2);
 
-    await resumed.getByRole("button", { name: "Writing tasks", exact: true }).click();
+    await runMenuItem(resumed, "edit.writingTasks");
     const dialog = resumed.getByRole("dialog", { name: "Writing tasks" });
     const remove = dialog.getByRole("button", { name: `Delete ${instruction}`, exact: true });
     await expect(remove).toBeVisible({ timeout: 4000 });

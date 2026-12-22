@@ -1,6 +1,15 @@
 import { expect, test } from "@playwright/test";
 import type { MemoryPlatform } from "../src/platform/memory.ts";
-import { externalWrite, launch, readFile, runMenuItem } from "./memory-platform.ts";
+import {
+  chooseConnection,
+  externalWrite,
+  launch,
+  openAllWritingTasks,
+  openExport,
+  readFile,
+  runMenuItem,
+} from "./memory-platform.ts";
+import { connectModel, showSendDetails } from "./writing-fixtures.ts";
 
 test("a material-based draft keeps its original excerpts when a source is revised after restart", async ({
   page,
@@ -37,11 +46,11 @@ test("a material-based draft keeps its original excerpts when a source is revise
     directories: ["/notes"],
     saveDialogResults: [draftPath, exportPath],
   });
+  await connectModel(page, "Draft model", address);
   await page.getByRole("button", { name: "Draft with AI" }).click();
   const composer = page.getByRole("form", { name: "Draft with AI" });
-  await composer.getByLabel("API address").fill(address);
-  await composer.getByLabel("Model name").fill("fixture-model");
   await composer.getByLabel("Drafting instruction").fill(instruction);
+  await showSendDetails(composer);
   await composer.getByRole("group", { name: "Task context to send" }).evaluate(
     (target, files) => {
       const dataTransfer = new DataTransfer();
@@ -83,11 +92,7 @@ test("a material-based draft keeps its original excerpts when a source is revise
 
   await runMenuItem(page, "file.save");
   await expect.poll(() => readFile(page, draftPath)).toBe(generated);
-  await runMenuItem(page, "file.exportHtml");
-  await page
-    .getByRole("dialog", { name: "Export as HTML" })
-    .getByRole("button", { name: "Export" })
-    .click();
+  await (await openExport(page, "html")).getByRole("button", { name: "Export" }).click();
   await expect.poll(() => readFile(page, exportPath)).toContain(`<p>${generated}</p>`);
   const html = await readFile(page, exportPath);
   expect(html).not.toMatch(/Needs verification|source-passages|Crews reopened/);
@@ -140,7 +145,7 @@ test("a material-based draft keeps its original excerpts when a source is revise
         lifetime: "session",
       });
     }, address);
-    await runMenuItem(reopened, "edit.allWritingTasks");
+    await openAllWritingTasks(reopened);
     await reopened
       .getByRole("dialog", { name: "All writing tasks" })
       .getByRole("button", { name: instruction, exact: true })
@@ -161,9 +166,7 @@ test("a material-based draft keeps its original excerpts when a source is revise
     expect(await readFile(reopened, draftPath)).toBe(generated);
     const verification = restored.getByRole("region", { name: "Affected statements" });
     await expect(verification).toBeVisible();
-    await verification.getByLabel("Verification recipient").selectOption({
-      label: `Verification model · ${endpoint}`,
-    });
+    await chooseConnection(verification.getByLabel("Verification recipient"), "Verification model");
     await verification.getByRole("button", { name: "Verify affected statements" }).click();
     await expect(verification).toContainText("The revised log contradicts the reopening date.");
     await expect(verification).toContainText("The revised log no longer supports north access.");
@@ -222,11 +225,11 @@ test("a working-folder source can be reread locally without sending another requ
     openedPaths: [{ path: "/notes", kind: "directory" }],
     files: { [source]: `Private notes.\n${original}\n` },
   });
+  await connectModel(page, "Draft model", address);
   await runMenuItem(page, "file.draftWithAi");
   const composer = page.getByRole("form", { name: "Draft with AI" });
-  await composer.getByLabel("API address").fill(address);
-  await composer.getByLabel("Model name").fill("fixture-model");
   await composer.getByLabel("Drafting instruction").fill("Draft one statement about the ridge.");
+  await showSendDetails(composer);
   await composer.getByLabel("Allow searching the current working folder").check();
   await composer.getByRole("button", { name: "Generate draft" }).click();
   const approval = composer.getByRole("group", { name: "Additional material requested" });
@@ -275,10 +278,9 @@ test("draft source review skips YAML front matter", async ({ page }) => {
     }),
   );
   await launch(page, { locale: "en-US" });
+  await connectModel(page, "Draft model", endpoint);
   await page.getByRole("button", { name: "Draft with AI" }).click();
   const draft = page.getByRole("form", { name: "Draft with AI" });
-  await draft.getByLabel("API address").fill(endpoint);
-  await draft.getByLabel("Model name").fill("fixture");
   await draft.getByLabel("Drafting instruction").fill("Draft the bridge report.");
   await draft.getByText("Add files or paste text", { exact: true }).click();
   await draft.getByRole("textbox", { name: "Pasted material" }).fill(claim);
