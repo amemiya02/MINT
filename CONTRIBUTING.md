@@ -124,14 +124,23 @@ and settings.json via `files: { [settingsPath]: "…" }`, change files from outs
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs on every pull request (and on pushes to `main`
-and `feat/**`): Biome, type check, rustfmt and the packaging templates once on Linux, then unit tests,
-Playwright E2E tests, clippy and `cargo test` on Linux, macOS and Windows.
-A smoke job builds the real app on Linux and drives it over WebDriver with
-`tauri-driver` (`apps/desktop/smoke/`). It exercises command-line activation,
-native menus and dialogs, file operations, and the OS credential store. The
-Linux smoke job in `.github/workflows/ci.yml` provisions the private X display,
-D-Bus session, and Secret Service that the suite uses. There are no performance gates.
+`.github/workflows/ci.yml` runs on every pull request and on pushes to `main`.
+Its jobs run at the same time and do not wait for each other:
+
+| Job | Runs on |
+| --- | --- |
+| Biome, type check, packaging templates and unit tests | Linux |
+| Playwright E2E tests against the production build | Linux |
+| rustfmt, clippy and `cargo test` | Linux, macOS and Windows |
+| PDF export through WebView2 | Windows |
+| The real app driven over WebDriver with `tauri-driver` | Linux |
+
+The interface is the same code on every system, so CI tests it once. Its
+shortcuts differ on macOS: run `pnpm test:e2e` on a Mac after changing them.
+
+The last job exercises command-line activation, native menus and dialogs, file
+operations, and the OS credential store. `apps/desktop/smoke/run.sh` gives it a
+private X display, D-Bus session, and Secret Service. There are no performance gates.
 
 ## Releases and automatic updates
 

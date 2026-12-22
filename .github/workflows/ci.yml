@@ -1,11 +1,11 @@
-# Checks and tests on every pull request (and on pushes to the main branches),
-# on macOS, Windows and Linux. No performance gates.
+# Checks and tests on every pull request and on pushes to main. No performance gates.
+# Each job does one thing, so a failure in one never hides the result of another.
 name: CI
 
 on:
   pull_request:
   push:
-    branches: [main, "feat/**"]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -19,32 +19,39 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # Platform-independent checks: run once.
-  lint:
-    name: Lint and type check
+  # The interface is the same code on every system, so these two run once.
+  check:
+    name: Lint, types and unit tests
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v5
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          cache: pnpm
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt
-      - run: pnpm install --frozen-lockfile
-      - name: Biome
-        run: pnpm exec biome ci .
-      - name: Type check
-        run: pnpm typecheck
-      - name: Package manager manifests (Homebrew cask, winget)
-        run: pnpm test:packaging
-      - name: rustfmt
-        run: cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml --check
+      - uses: ./.github/actions/setup
+      - run: pnpm exec biome ci .
+      - run: pnpm typecheck
+      - run: pnpm test:packaging
+      - run: pnpm test
 
-  test:
-    name: Test (${{ matrix.os }})
+  e2e:
+    name: Browser tests
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/setup
+      - run: pnpm --filter @mint/desktop build:web
+      - run: pnpm --filter @mint/desktop exec playwright install --with-deps chromium
+      - run: pnpm test:e2e
+        env:
+          MINT_E2E_PREVIEW: "1"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: apps/desktop/test-results/
+          if-no-files-found: ignore
+
+  # The backend has code of its own for each system.
+  rust:
+    name: Rust (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
@@ -52,68 +59,24 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v5
+      - uses: ./.github/actions/setup
         with:
-          node-version: 24
-          cache: pnpm
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: apps/desktop/src-tauri -> target
-      - name: Install Tauri system dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
-      - run: pnpm install --frozen-lockfile
-
-      - name: Unit tests
-        run: pnpm test
-
-      # Use the same frontend for Playwright and tauri::generate_context! below.
-      - name: Build frontend
-        run: pnpm --filter @mint/desktop build:web
-      - name: Install Playwright browser
-        run: pnpm --filter @mint/desktop exec playwright install --with-deps chromium
-      - name: E2E tests
-        run: pnpm test:e2e
-        env:
-          MINT_E2E_PREVIEW: "1"
-      - name: Upload Playwright report
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: playwright-report-${{ matrix.os }}
-          path: |
-            apps/desktop/playwright-report/
-            apps/desktop/test-results/
-          if-no-files-found: ignore
-
-      - name: Clippy
-        run: cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
-      - name: Rust tests
-        run: pnpm test:rust
+          rust: "true"
+      # Tauri reads the built interface while it compiles.
+      - run: pnpm --filter @mint/desktop build:web
+      - run: pnpm lint:rust
+      - run: pnpm test:rust
+        if: "!cancelled()"
 
   windows-pdf:
     name: Native PDF export (Windows, WebView2)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v5
+      - uses: ./.github/actions/setup
         with:
-          node-version: 24
-          cache: pnpm
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: apps/desktop/src-tauri -> target
-      - run: pnpm install --frozen-lockfile
-      - name: Build frontend
-        run: pnpm --filter @mint/desktop build:web
+          rust: "true"
+      - run: pnpm --filter @mint/desktop build:web
       - name: Add preview observer to the acceptance build
         working-directory: apps/desktop
         shell: pwsh
@@ -128,21 +91,6 @@ jobs:
       - name: Build MINT for WebView2 PDF verification
         working-directory: apps/desktop/src-tauri
         run: cargo build --locked --features tauri/custom-protocol --bin mint
-      - name: Ensure Evergreen WebView2 Runtime is installed
-        shell: pwsh
-        run: |
-          $runtime = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
-          $keys = @("HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\$runtime", "HKCU:\Software\Microsoft\EdgeUpdate\Clients\$runtime")
-          function Get-RuntimeVersion {
-            Get-ItemPropertyValue -Path $keys -Name pv -ErrorAction SilentlyContinue | Where-Object { [version]$_ -gt [version]'0.0.0.0' }
-          }
-          if (!(Get-RuntimeVersion)) {
-            $setup = Join-Path $env:RUNNER_TEMP MicrosoftEdgeWebview2Setup.exe
-            Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $setup
-            $install = Start-Process $setup -ArgumentList '/silent', '/install' -Wait -PassThru
-            if (!(Get-RuntimeVersion)) { throw "WebView2 Runtime installation failed (exit $($install.ExitCode))" }
-          }
-          Write-Host "WebView2 Runtime $(Get-RuntimeVersion)"
       - name: Verify native WebView2 PDF output
         working-directory: apps/desktop
         timeout-minutes: 5
@@ -159,30 +107,19 @@ jobs:
             ${{ runner.temp }}/mint-webview2-proof/preview.json
           if-no-files-found: ignore
 
-  # The real app (Tauri, WebKitGTK, Rust backend) driven over WebDriver by tauri-driver:
-  # open a document from the command line, edit it, save it. Linux only, since
+  # The real app (Tauri, WebKitGTK, Rust backend) driven over WebDriver. Linux only, since
   # tauri-driver has no macOS support and WebKitWebDriver is the Linux driver.
   smoke:
     name: Desktop smoke test (Linux, tauri-driver)
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v5
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v5
+      - uses: ./.github/actions/setup
         with:
-          node-version: 24
-          cache: pnpm
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: apps/desktop/src-tauri -> target
-      - name: Install Tauri system dependencies, WebKitWebDriver and Xvfb
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf webkit2gtk-driver xvfb xauth xdotool python3-pyatspi at-spi2-core dbus-x11 gnome-keyring libsecret-tools
-      - name: Install tauri-driver
-        run: cargo install tauri-driver --locked
-      - run: pnpm install --frozen-lockfile
+          rust: "true"
+      - name: Install WebKitWebDriver, Xvfb and the desktop services
+        run: sudo apt-get install -y webkit2gtk-driver xvfb xauth xdotool python3-pyatspi at-spi2-core dbus-x11 gnome-keyring libsecret-tools
+      - run: cargo install tauri-driver --locked
       - name: Build the app (debug, no installers)
         run: pnpm --filter @mint/desktop tauri build --debug --no-bundle
       - name: Install Codex CLI for the task copy sandbox smoke test
@@ -195,56 +132,7 @@ jobs:
           echo "$vendor/codex-resources" >> "$GITHUB_PATH"
           echo "MINT_SMOKE_CODEX=$vendor/bin/codex" >> "$GITHUB_ENV"
       - name: Smoke test
-        working-directory: apps/desktop
+        run: apps/desktop/smoke/run.sh
         env:
           MINT_APP: ${{ github.workspace }}/apps/desktop/src-tauri/target/debug/mint
           MINT_SMOKE_CODEX_BASE_URL: http://127.0.0.1:8476/v1
-        run: |
-          fixture=$(mktemp -d)
-          trap 'rm -rf "$fixture"' EXIT
-          # The app, driver, keyring and D-Bus-activated services share this fixture.
-          export HOME="$fixture/home" LC_ALL=C.UTF-8 NO_AT_BRIDGE=0
-          export XDG_DATA_HOME="$fixture/data" XDG_CONFIG_HOME="$fixture/config"
-          export XDG_RUNTIME_DIR="$fixture/runtime" XDG_CACHE_HOME="$fixture/cache"
-          unset GNOME_KEYRING_CONTROL GNOME_KEYRING_PID AT_SPI_BUS_ADDRESS
-          export CODEX_HOME="$HOME/.codex"
-          mkdir -m 700 "$HOME" "$CODEX_HOME" "$XDG_RUNTIME_DIR"
-          # Codex exec loads system settings even with --ignore-user-config. The
-          # loopback fixture uses the direct exec_command tool schema of gpt-5.2.
-          cat > "$fixture/codex-config.toml" <<EOF
-          openai_base_url = "$MINT_SMOKE_CODEX_BASE_URL"
-          chatgpt_base_url = "$MINT_SMOKE_CODEX_BASE_URL"
-          model = "gpt-5.2"
-          EOF
-          sudo test ! -e /etc/codex/config.toml
-          sudo install -D -m 644 "$fixture/codex-config.toml" /etc/codex/config.toml
-          trap 'sudo rm -f /etc/codex/config.toml; rm -rf "$fixture"' EXIT
-          export MINT_SMOKE_CREDENTIAL_POLICY="$fixture/credentials.conf"
-          echo '<busconfig/>' > "$MINT_SMOKE_CREDENTIAL_POLICY"
-          cat > "$fixture/session.conf" <<EOF
-          <busconfig>
-            <include>/usr/share/dbus-1/session.conf</include>
-            <include>$MINT_SMOKE_CREDENTIAL_POLICY</include>
-          </busconfig>
-          EOF
-          xvfb-run -a -s '-screen 0 1280x1024x24' \
-            dbus-run-session --config-file="$fixture/session.conf" -- bash -euo pipefail -c '
-            printf %s mint-smoke-fixture | timeout 15s gnome-keyring-daemon --unlock --components=secrets
-            printf %s ready | timeout 15s secret-tool store --label="Smoke setup" mint-smoke setup
-            test "$(timeout 15s secret-tool lookup mint-smoke setup)" = ready
-            timeout 15s secret-tool clear mint-smoke setup
-            gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus --method org.a11y.Bus.GetAddress
-            gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus --method org.freedesktop.DBus.Properties.Set org.a11y.Status IsEnabled "<true>"
-            # Block Codex startup discovery outside the loopback smoke endpoints.
-            export HTTP_PROXY=http://127.0.0.1:1 HTTPS_PROXY=http://127.0.0.1:1
-            export ALL_PROXY=http://127.0.0.1:1 NO_PROXY=127.0.0.1,localhost,::1
-            export OPENAI_API_KEY=mint-smoke-fixture
-            tauri-driver &
-            driver_pid=$!
-            cleanup() {
-              kill "$driver_pid" 2>/dev/null || true
-              wait "$driver_pid" 2>/dev/null || true
-            }
-            trap cleanup EXIT
-            node --test --test-reporter=tap smoke/open-edit-save.smoke.ts
-          '
