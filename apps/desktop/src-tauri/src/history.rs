@@ -233,10 +233,12 @@ mod tests {
         let data = temp.path().join("app-data");
         let (from, to) = (temp.path().join("notes"), temp.path().join("archive"));
         std::fs::create_dir_all(from.join("part")).unwrap();
-        for file in ["part/draft.md", "new.md"] {
+        // Joined piece by piece: a history is kept under the exact path, separators included.
+        let draft = Path::new("part").join("draft.md");
+        for file in [draft.as_path(), Path::new("new.md")] {
             std::fs::write(from.join(file), "current").unwrap();
         }
-        let old = directory(&data, &from.join("part/draft.md"));
+        let old = directory(&data, &from.join(&draft));
         record(&old, "draft").unwrap();
         // Somebody else's: a deleted document that had the name of one that arrives.
         let stranger = directory(&data, &to.join("new.md"));
@@ -244,7 +246,7 @@ mod tests {
 
         relocate(&data, &from, &to, || std::fs::rename(&from, &to)).unwrap();
 
-        let moved = directory(&data, &to.join("part/draft.md"));
+        let moved = directory(&data, &to.join(&draft));
         assert_eq!(versions(&moved).unwrap().len(), 1);
         assert!(versions(&old).unwrap().is_empty());
         assert!(versions(&stranger).unwrap().is_empty());
