@@ -4826,10 +4826,19 @@ console.log(JSON.stringify({ type: "turn.completed" }));
   await clickPath("//label[normalize-space(.)='Codex executable']/input");
   await keyActions(typing(executable));
   await clickSettingsButton("Inspect Agent");
+  // A closed panel stays in the page, hidden, until the next one takes its place.
+  const agentLoads = (message: string, panel: string) =>
+    waitForView(
+      message,
+      `return [...document.querySelectorAll('${panel} select')].some(select =>
+        select.getClientRects().length &&
+        [...select.options].some(({ value }) => value === ${JSON.stringify(`agent:${executable}`)}));`,
+    );
   const select = (label: string, value: string) =>
     command("POST", `/session/${session}/execute/sync`, {
       script: `const select = [...document.querySelectorAll('label')].find(
-        label => label.firstChild?.textContent?.trim() === arguments[0])?.querySelector('select');
+        label => label.getClientRects().length &&
+          label.firstChild?.textContent?.trim() === arguments[0])?.querySelector('select');
         const option = [...(select?.options ?? [])].find(option => !option.disabled &&
           (option.value === arguments[1] || option.textContent === arguments[1]));
         if (!option)
@@ -4854,11 +4863,7 @@ console.log(JSON.stringify({ type: "turn.completed" }));
   );
   async function send(action: "preview" | "direct") {
     await runPaletteCommand("Ask AI");
-    await waitForView(
-      "the task copy recipient to load",
-      `return [...document.querySelectorAll('section[aria-label="Ask AI"] select option')]
-        .some(option => option.value === ${JSON.stringify(`agent:${executable}`)});`,
-    );
+    await agentLoads("the task copy recipient to load", 'section[aria-label="Ask AI"]');
     await select("Recipient", `agent:${executable}`);
     await select("Scope", "document");
     await select("Action", action);
@@ -5019,10 +5024,9 @@ console.log(JSON.stringify({ type: "turn.completed" }));
   await keyActions([...typing(keys.end), ...typing(" New note.")]);
   await runPaletteCommand("Ask AI about working folder");
   const assistant = "//aside[@aria-label='Writing Assistant']";
-  await waitForView(
+  await agentLoads(
     "the working-folder Codex recipient to load",
-    `return [...document.querySelectorAll('aside[aria-label="Writing Assistant"] option')]
-      .some(option => option.value === ${JSON.stringify(`agent:${executable}`)});`,
+    'aside[aria-label="Writing Assistant"]',
   );
   await select("Recipient", `agent:${executable}`);
   await waitForView(
@@ -5109,10 +5113,9 @@ console.log(JSON.stringify({ type: "turn.completed" }));
   ];
   await clickPath(`${assistant}//button[normalize-space(.)='Close']`);
   await runPaletteCommand("Ask AI about working folder");
-  await waitForView(
+  await agentLoads(
     "the folder Agent to load for the authorized batch",
-    `return [...document.querySelectorAll('aside[aria-label="Writing Assistant"] option')]
-      .some(option => option.value === ${JSON.stringify(`agent:${executable}`)});`,
+    'aside[aria-label="Writing Assistant"]',
   );
   await select("Recipient", `agent:${executable}`);
   await select("Action", "direct");

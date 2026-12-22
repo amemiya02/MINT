@@ -78,8 +78,9 @@ test("keyboard decisions advance through the manuscript and Escape restores the 
   await expect
     .poll(() => page.evaluate(() => getSelection()?.focusNode?.textContent))
     .toBe("Reading anchor.");
-  const top = await page.locator(".cm-scroller").evaluate((element) => element.scrollTop);
-  expect(top).toBeGreaterThan(0);
+  const scrollTop = () => page.locator(".cm-scroller").evaluate((element) => element.scrollTop);
+  await expect.poll(scrollTop).toBeGreaterThan(0);
+  const top = await scrollTop();
   await tabTo(page, assistant.getByRole("button", { name: "Review proposed edits" }));
   await page.keyboard.press("Enter");
 
@@ -383,8 +384,8 @@ test("saved proposals can be opened by file and closing returns to the original 
   const readingLine = () => page.evaluate(() => getSelection()?.focusNode?.textContent);
   await expect.poll(readingLine).toBe("Original reading position.");
   const scrollTop = () => page.locator(".cm-scroller:visible").evaluate((node) => node.scrollTop);
+  await expect.poll(scrollTop).toBeGreaterThan(0);
   const top = await scrollTop();
-  expect(top).toBeGreaterThan(0);
   await tabTo(page, assistant.getByRole("button", { name: "Review proposed edits" }));
   await page.keyboard.press("Enter");
 
