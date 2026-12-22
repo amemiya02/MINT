@@ -624,6 +624,7 @@ mod tests {
         assert!(reported(&rx), "a change to the linked document");
     }
 
+    #[cfg(unix)]
     #[test]
     fn document_watcher_keeps_up_when_the_link_leads_to_another_document() {
         let dir = tempfile::tempdir().unwrap();
