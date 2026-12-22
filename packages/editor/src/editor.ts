@@ -435,6 +435,9 @@ export function createEditor(options: EditorOptions): MintEditor {
             emit({ type: "scroll" });
           },
           compositionend: () => emit({ type: "compositionEnd" }),
+          // Focus can come back without us, as when a dialog closes. Show the browser where the
+          // selection is now, before it reports the one from before as the author's.
+          focus: (_, view) => view.focus(),
         }),
         EditorView.updateListener.of((update) => {
           if (update.docChanged) for (const track of rangeTrackers) track(update.changes);

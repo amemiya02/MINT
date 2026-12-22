@@ -39,6 +39,19 @@ describe("editor core", () => {
     expect(document.getSelection()?.toString()).toBe("selected");
   });
 
+  it("keeps a selection made while a dialog had the focus when the dialog gives it back", () => {
+    const editor = open("selected text");
+    editor.focus();
+    const content = document.activeElement as HTMLElement;
+    content.blur();
+    editor.setSelection({ anchor: 0, head: 8 });
+    // A closing dialog focuses the content itself, where the browser still has the old cursor.
+    content.focus();
+    document.dispatchEvent(new Event("selectionchange"));
+    expect(editor.getSelection()).toEqual({ anchor: 0, head: 8 });
+    expect(document.getSelection()?.toString()).toBe("selected");
+  });
+
   it("notifies subscribers when the text changes", () => {
     const editor = open("a");
     const events: string[] = [];
