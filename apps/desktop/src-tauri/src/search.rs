@@ -4,7 +4,7 @@
 //! shell can show them while the search is still running.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::Mutex;
 
 use grep_matcher::{LineTerminator, Matcher};
@@ -106,7 +106,8 @@ impl Search {
         on_file: impl FnMut(FileMatches) + Send,
     ) -> SearchSummary {
         let on_file = Mutex::new(on_file);
-        let left = AtomicUsize::new(MAX_LINES);
+        // Below zero once the threads together found more than fits.
+        let left = AtomicIsize::new(MAX_LINES as isize);
         let truncated = AtomicBool::new(false);
         walk::builder(root).build_parallel().run(|| {
             // Threads that share a matcher wait for each other.
@@ -133,15 +134,12 @@ impl Search {
                 // Keep finding file names even after reaching the matching-line limit.
                 let mut lines = Vec::new();
                 if !truncated.load(Ordering::Relaxed) {
-                    let limit = left.load(Ordering::Relaxed);
+                    let limit = left.load(Ordering::Relaxed).max(0) as usize;
                     let more;
                     (lines, more) = search.search_file(&mut searcher, &path, limit, cancelled);
                     // Other threads may have found some meanwhile.
-                    let limit = left
-                        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
-                            Some(left.saturating_sub(lines.len()))
-                        })
-                        .unwrap_or_default();
+                    let found = lines.len() as isize;
+                    let limit = left.fetch_sub(found, Ordering::Relaxed).max(0) as usize;
                     if more || lines.len() > limit {
                         truncated.store(true, Ordering::Relaxed);
                         lines.truncate(limit);
