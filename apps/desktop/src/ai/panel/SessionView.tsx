@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 import { useT } from "../../i18n/index.ts";
 import { usePlatform } from "../../platform/context.ts";
 import { useTabStore } from "../../tabs/context.ts";
@@ -179,7 +180,12 @@ export function SessionView(props: SessionViewProps) {
     );
     if (!task) return false;
     const result = await props.onOpenReview(task, reviewing?.returnToTab ?? tabId);
-    if (result === true) closeReview(false);
+    if (result === true) {
+      // The dialog goes first. React updates what is in a hidden panel only when it has time, and
+      // while this dialog is there, leaving the other review cannot return the focus to the text.
+      flushSync(() => setReviewing(null));
+      closeReview(false);
+    }
     return result;
   }
 
