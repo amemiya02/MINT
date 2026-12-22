@@ -20,7 +20,8 @@ def shown(node):
 def chooser():
     for app in atspi.Registry.getDesktop(0):
         for window in app:
-            if window.name == title and shown(window):
+            # A window that closes while the list is read has no accessible object.
+            if window is not None and window.name == title and shown(window):
                 return window
     return None
 
@@ -45,7 +46,7 @@ def find_control(predicate):
 def snapshot():
     window = chooser()
     if window is None:
-        return [(w.getRoleName(), w.name) for app in atspi.Registry.getDesktop(0) for w in app]
+        return [(w.getRoleName(), w.name) for app in atspi.Registry.getDesktop(0) for w in app if w is not None]
     return [
         (node.getRoleName(), node.name,
          node.queryText().getText(0, -1) if "EditableText" in node.get_interfaces() else "")

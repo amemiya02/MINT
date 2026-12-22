@@ -604,7 +604,7 @@ const click = (label: string, by: "text" | "aria-label" = "text") =>
   );
 const clickSettingsButton = (label: string, group?: string) =>
   clickPath(
-    `//dialog[@open][.//h2[normalize-space(.)='Settings']]${group ? `//fieldset[legend[normalize-space(.)='${group}']]` : ""}//button[normalize-space(.)='${label}']`,
+    `//dialog[@open][.//h2[normalize-space(.)='Settings']]${group ? `//fieldset[legend[normalize-space(.)='${group}']]` : ""}//button[normalize-space(.)='${label}' or @aria-label='${label}']`,
   );
 const clickPluginReview = (name: string, action: string) =>
   clickPath(
@@ -1035,7 +1035,26 @@ const chooseDraftConnection = (name: string) =>
 
 /** Open the line of a composer that says what goes to whom. */
 const showSendDetails = () =>
-  clickPath("//form//summary[starts-with(normalize-space(.),'Sends ')]");
+  waitForView(
+    "the details of what is sent to open",
+    `const summary = [...document.querySelectorAll('form summary')]
+      .find(item => item.textContent.startsWith('Sends ') && item.getClientRects().length);
+     if (!summary) return false;
+     if (!summary.parentElement.open) summary.click();
+     return summary.parentElement.open;`,
+  );
+
+/** Open the saved writing tasks of every document. An open document shows its own first. */
+async function openAllWritingTasks() {
+  await runPaletteCommand("Writing tasks", "All writing tasks");
+  await clickPath(
+    "//dialog[@open][@aria-label='Writing tasks']//button[normalize-space(.)='All writing tasks']",
+  );
+}
+
+/** A field by its label, which is the text in front of it or a caption above it. */
+const labelled = (label: string) =>
+  `label[normalize-space(text()[1])='${label}' or normalize-space(span[1])='${label}']`;
 
 test("the task summary reads only granted folder documents and preserves their bytes", async () => {
   const folder = await mkdtemp(join(dir, "tasks-"));
@@ -1064,14 +1083,14 @@ test("the task summary reads only granted folder documents and preserves their b
   const view = `document.querySelector('aside[aria-label="Task summary"]')`;
   await waitForView(
     "the denied task view",
-    `return ${view}?.querySelector('[role=alert]')?.textContent.includes('denied') && !${view}.querySelector('button')`,
+    `return ${view}?.querySelector('[role=alert]')?.textContent.includes('denied') && !${view}.querySelector('header ~ * button')`,
   );
   await openSettings();
   await clickPath(`${plugin}//button[normalize-space(.)='Allow access']`);
   await click("Close");
   await waitForView(
     "only the two in-folder Markdown tasks",
-    `const tasks = ${view}; return tasks?.querySelectorAll('button').length === 2 &&
+    `const tasks = ${view}; return tasks?.querySelectorAll('header ~ * button').length === 2 &&
       tasks.textContent.includes('Review evidence') && tasks.textContent.includes('Finish notes')`,
   );
   assert.deepEqual(await readFile(other), finished);
@@ -1125,7 +1144,7 @@ test("the installed relationship graph respects folder access and preserves the 
   await waitForView(
     "the denied graph to hide its files",
     `const graph = document.querySelector('aside[aria-label="Relationship graph"]');
-    return graph?.querySelector('[role=alert]')?.textContent.includes('denied') && !graph.querySelector('button');`,
+    return graph?.querySelector('[role=alert]')?.textContent.includes('denied') && !graph.querySelector('header ~ * button');`,
   );
   await openSettings();
   await clickPath(`${plugin}//button[normalize-space(.)='Allow access']`);
@@ -2184,9 +2203,12 @@ test("a saved writing review resumes after a native restart without contacting i
         [4, 5, 6].every(index => button(index, 'Apply proposed edit'));
     `,
     );
-    await clickPath(
-      "//aside[@aria-label='Writing Assistant']//summary[normalize-space(.)='Pasted text']",
-    );
+    // What a message carried opens with the message.
+    for (const summary of [instruction, "Pasted text"]) {
+      await clickPath(
+        `//aside[@aria-label='Writing Assistant']//summary[normalize-space(.)='${summary}']`,
+      );
+    }
     await showsIn('aside[aria-label="Writing Assistant"]', excerpt);
     await clickPath(
       "//aside[@aria-label='Writing Assistant']//button[normalize-space(.)='Review proposed edits']",
@@ -2204,7 +2226,7 @@ test("a saved writing review resumes after a native restart without contacting i
     );
     await nativeShortcut("ctrl+w");
     await nativeShortcut("ctrl+n");
-    await runPaletteCommand("All writing tasks");
+    await openAllWritingTasks();
     await waitForView(
       "the closed document's task and outstanding decisions in All writing tasks",
       `const dialog = document.querySelector('dialog[aria-label="All writing tasks"]');
@@ -2933,14 +2955,7 @@ test("a native model reply stays editable and untitled until the author chooses 
         lifetime: "session",
       },
     });
-    await nativeShortcut("ctrl+shift+p");
-    await waitForView(
-      "the Command Palette to receive focus",
-      `return document.activeElement?.matches('dialog[aria-label="Command Palette"] input');`,
-    );
-    await keyActions(typing("All writing tasks"));
-    await shows("All writing tasks");
-    await keyActions(typing(keys.enter));
+    await openAllWritingTasks();
     await clickPath(
       `//dialog[@aria-label='All writing tasks']//button[normalize-space(.)='${instruction}']`,
     );
@@ -3208,9 +3223,7 @@ test("a shared writing skill uses fresh materials and the recipient's native con
   await writeFile(recipientDraft, theirText);
   const composer = "section[aria-label='Ask AI']";
   const fill = async (label: string, element: "textarea" | "input", value: string) => {
-    await clickPath(
-      `//section[@aria-label='Ask AI']//label[normalize-space(text()[1])='${label}']/${element}`,
-    );
+    await clickPath(`//section[@aria-label='Ask AI']//${labelled(label)}/${element}`);
     await keyActions([...chord(keys.control, "a"), ...typing(value)]);
   };
   async function start(path: string, name: string, route: string, secret: string) {
@@ -3231,7 +3244,11 @@ test("a shared writing skill uses fresh materials and the recipient's native con
     await keyActions(chord(keys.control, "a"));
     return `Comment only · Current selection · ${name} · ${base}/chat/completions`;
   }
-  const skillsMenu = () => nativeMenuItem("AI", "Writing Skills…");
+  const listSkills = async () => {
+    await click("Ask AI");
+    await clickPath("//section[@aria-label='Ask AI']//textarea[@aria-label='Instruction']");
+    await keyActions(typing("/"));
+  };
   const chooseRecipient = (name: string) =>
     waitForView(
       `the ${name} connection to be available`,
@@ -3255,7 +3272,8 @@ test("a shared writing skill uses fresh materials and the recipient's native con
   try {
     const authorSend = await start(authorDraft, "Author skill fixture", "author", authorKey);
     await click("Ask AI");
-    await fill("Instruction", "input", "/copyedit");
+    await clickPath("//section[@aria-label='Ask AI']//textarea[@aria-label='Instruction']");
+    await keyActions(typing("/copyedit"));
     await chooseRecipient("Author skill fixture");
     await showsIn(composer, "Correct spelling, punctuation, and grammar.");
     await waitForView(
@@ -3301,7 +3319,7 @@ test("a shared writing skill uses fresh materials and the recipient's native con
     await clickPath("//section[@aria-label='Ask AI']//button[normalize-space(.)='Close']");
     await focusManuscript();
     await keyActions(chord(keys.control, "a"));
-    await skillsMenu();
+    await listSkills();
     await click("/agreement-review · Agreement review");
     await chooseNativePath("Export skill", "Export skill", exported, "Save");
     const bytes = await until("the writing skill to be written", () =>
@@ -3319,7 +3337,7 @@ test("a shared writing skill uses fresh materials and the recipient's native con
       "recipient",
       recipientKey,
     );
-    await skillsMenu();
+    await listSkills();
     await chooseWebViewFile("Import skill", exported, "body");
     await showsIn(composer, "Review imported skill");
     await showsIn(composer, "Material scope · Current selection");
@@ -3457,7 +3475,7 @@ test("a native first model receives the selected PDF page and image crop as inli
   });
 
   async function fillMaterial(label: string, value: string) {
-    await clickPath(`//form//label[normalize-space(text()[1])='${label}']/input`);
+    await clickPath(`//form//${labelled(label)}/input`);
     await keyActions([...chord(keys.control, "a"), ...typing(value)]);
   }
 
@@ -3756,7 +3774,7 @@ test("native MCP calls modify only the explicitly authorized target", async () =
         assert.equal(await readFile(target, "utf8"), "Original public entry.");
         assert.equal(modelCalls.filter((name) => name === "Approve").length, 1);
         await click("Allow one more call");
-        await paused(2, `${base}/v1/chat/completions`);
+        await paused(2, `MCP model fixture · ${base}/v1/chat/completions`);
         assert.deepEqual(calls, [{ name: tool.name, arguments: { entry: "trail" } }]);
         assert.equal(await readFile(target, "utf8"), changed);
         assert.equal(modelCalls.filter((name) => name === "Approve").length, 1);
@@ -4197,6 +4215,7 @@ if (prompt.instruction === ${JSON.stringify(cancelInstruction)}) {
   await clickPath(
     "//section[@aria-label='Ask AI']//button[not(@disabled) and normalize-space(.)='Use selected material']",
   );
+  await showSendDetails();
   await waitForView(
     "the selected PDF page and text format before the CLI send",
     `return document.querySelector('section[aria-label="Ask AI"]')?.innerText.includes('field-notes.pdf · Page 2 of 2 · Extracted text');`,
@@ -4209,6 +4228,7 @@ if (prompt.instruction === ${JSON.stringify(cancelInstruction)}) {
       !document.querySelector('aside[aria-label="Writing Assistant"]');`,
   );
   await click("Continue in sidebar");
+  await showSendDetails();
   await clickPath(
     "//aside[@aria-label='Writing Assistant']//button[normalize-space(.)='Remove field-notes.pdf']",
   );
@@ -4220,11 +4240,8 @@ if (prompt.instruction === ${JSON.stringify(cancelInstruction)}) {
     args: [],
   });
   const historyLabel = "Send earlier instructions and replies with this message";
-  await clickPath(
-    `//aside[@aria-label='Writing Assistant']//label[normalize-space(.)='${historyLabel}']/input[@type='checkbox']`,
-  );
   await waitForView(
-    "earlier instructions and replies to be approved for the follow-up",
+    "earlier instructions and replies to go with the follow-up",
     `return [...document.querySelectorAll('aside[aria-label="Writing Assistant"] label')]
       .find(label => label.textContent.trim() === ${JSON.stringify(historyLabel)})?.control.checked === true;`,
   );
@@ -4881,6 +4898,9 @@ console.log(JSON.stringify({ type: "turn.completed" }));
     assert.ok(address && typeof address !== "string");
     const modelAddress = `http://127.0.0.1:${address.port}/v1/chat/completions`;
     const modelLabel = `Comparison fixture · ${modelAddress}`;
+    // The list names the host; the button that sends spells out the whole address.
+    const modelChoice = `Comparison fixture · 127.0.0.1:${address.port}`;
+    const askAnother = "Try another connection";
     modelId = (
       await invokeNative<{ id: string }>("save_model_connection", {
         connection: {
@@ -4894,22 +4914,22 @@ console.log(JSON.stringify({ type: "turn.completed" }));
     ).id;
     await openSettings();
     await clickSettingsButton("Close");
-    await clickPath("//button[not(@disabled) and normalize-space(.)='Retry same baseline']");
+    await clickPath(`//button[not(@disabled) and normalize-space(.)='${askAnother}']`);
     await waitForView(
       "the comparison model to appear in the retry recipient selector",
       `return [...document.querySelectorAll('aside fieldset select option')]
-        .some(option => option.textContent === ${JSON.stringify(modelLabel)});`,
+        .some(option => option.textContent === ${JSON.stringify(modelChoice)});`,
     );
-    await select("Retry connection", modelLabel);
+    await select("Retry connection", modelChoice);
     await waitForView(
       "the saved task-copy material and model recipient before approval",
       `const approval = [...document.querySelectorAll('aside fieldset')].find(
-        fieldset => fieldset.querySelector('legend')?.textContent === 'Retry same baseline');
+        fieldset => fieldset.querySelector('legend')?.textContent === ${JSON.stringify(askAnother)});
        return approval?.innerText.includes('Pasted text') &&
          approval.innerText.includes(${JSON.stringify(modelLabel)});`,
     );
     assert.equal(modelRequests.length, 0);
-    await click(`Send same baseline to ${modelLabel}`);
+    await click(`Send the same request to ${modelLabel}`);
 
     const comparison = "//dialog[@open and @aria-label='Compare writing alternatives']";
     await waitForView(
@@ -5151,7 +5171,7 @@ console.log(JSON.stringify({ type: "turn.completed" }));
   assert.equal((await readFile(batchReceived, "utf8")).trim().split("\n").length, 1);
   await clickPath(`${assistant}//button[normalize-space(.)='Close']`);
   await restart([fixture, draft]);
-  await runPaletteCommand("All writing tasks");
+  await openAllWritingTasks();
   await clickPath(
     `//dialog[@aria-label='All writing tasks']//button[normalize-space(.)='${instruction}']`,
   );
