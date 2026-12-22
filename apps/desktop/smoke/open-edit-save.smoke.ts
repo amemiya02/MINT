@@ -1047,6 +1047,12 @@ const showSendDetails = () =>
 /** Open the saved writing tasks of every document. An open document shows its own first. */
 async function openAllWritingTasks() {
   await runPaletteCommand("Writing tasks", "All writing tasks");
+  // The dialog is centred, so its buttons move when the list takes the place of "Loading…".
+  await waitForView(
+    "the document's writing tasks to load",
+    `const dialog = document.querySelector('dialog[open][aria-label="Writing tasks"]');
+     return !!dialog && !dialog.querySelector('.mint-working');`,
+  );
   await clickPath(
     "//dialog[@open][@aria-label='Writing tasks']//button[normalize-space(.)='All writing tasks']",
   );
@@ -1419,7 +1425,7 @@ test("native citation verification reads Zotero only after approval and edits on
       `const context = [...document.querySelectorAll('section[aria-label="Ask AI"] form fieldset')]
           .find((group) => group.querySelector(':scope > legend')?.textContent === 'Task context to send');
         return context?.innerText.includes(${JSON.stringify(recipient)}) &&
-          context.innerText.includes('Zotero (read only)') &&
+          context.closest('form').innerText.includes('Zotero (read only)') &&
           [...context.querySelectorAll('pre')].some((card) => card.textContent === ${JSON.stringify(material)});`,
     );
     assert.deepEqual(modelRequests, []);
