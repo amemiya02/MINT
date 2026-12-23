@@ -23,13 +23,13 @@
 
   /* Interface */
   --mint-bg: #fdfdfc;
-  --mint-fg: #1f2328;
-  --mint-muted: #6b717a;
-  --mint-border: #e3e5e8;
-  --mint-hover: #f1f2f4;
-  --mint-selected: #e3efec;
-  --mint-sidebar-bg: #f7f7f6;
-  --mint-accent: #2f7d6d;
+  --mint-fg: #24123a;
+  --mint-muted: #6c6378;
+  --mint-border: #e6e3ea;
+  --mint-hover: #f3f1f6;
+  --mint-selected: #ece6fb;
+  --mint-sidebar-bg: #f7f6f8;
+  --mint-accent: #5b36c2;
   --mint-error-bg: #fdecea;
   --mint-error-fg: #a1260d;
   --mint-notice-bg: #fdf6e3;
@@ -59,8 +59,8 @@
 
   /* Document */
   --mint-caret: var(--mint-fg);
-  --mint-selection: #cfe5df;
-  --mint-heading-fg: #14171a;
+  --mint-selection: #ddd3f8;
+  --mint-heading-fg: #1b0c2e;
   --mint-heading-weight: 650;
   --mint-heading-1-size: 1.75em;
   --mint-heading-2-size: 1.5em;
@@ -70,10 +70,10 @@
   --mint-heading-6-size: 0.95em;
   --mint-strong-fg: inherit;
   --mint-emphasis-fg: inherit;
-  --mint-link: #2f7d6d;
-  --mint-code-fg: #3b4048;
-  --mint-code-bg: #eff1f3;
-  --mint-quote-fg: #5b616a;
+  --mint-link: #5b36c2;
+  --mint-code-fg: #43364f;
+  --mint-code-bg: #f2f0f5;
+  --mint-quote-fg: #5f566b;
   --mint-highlight-bg: #fff0a6;
   --mint-marker: var(--mint-muted);
   --mint-find-match: #ffe58a99;
@@ -84,14 +84,14 @@
 :where(:root[data-appearance="dark"]) {
   color-scheme: dark;
 
-  --mint-bg: #1c1e21;
-  --mint-fg: #e4e6e9;
-  --mint-muted: #9aa0a8;
-  --mint-border: #33373c;
-  --mint-hover: #2a2d31;
-  --mint-selected: #24423c;
-  --mint-sidebar-bg: #191b1e;
-  --mint-accent: #5fc2ac;
+  --mint-bg: #1c1624;
+  --mint-fg: #ece7f2;
+  --mint-muted: #aaa0b8;
+  --mint-border: #3a3147;
+  --mint-hover: #2a2235;
+  --mint-selected: #3b2f5c;
+  --mint-sidebar-bg: #181220;
+  --mint-accent: #b9a3ff;
   --mint-error-bg: #3b1f1c;
   --mint-error-fg: #f2b8ad;
   --mint-notice-bg: #352e1a;
@@ -107,12 +107,12 @@
     0 0 0 1px rgb(255 255 255 / 10%), inset 0 1px 0 rgb(255 255 255 / 5%),
     0 12px 32px rgb(0 0 0 / 42%), 0 28px 56px rgb(0 0 0 / 38%);
 
-  --mint-selection: #2c4a44;
-  --mint-heading-fg: #f1f3f5;
-  --mint-link: #5fc2ac;
-  --mint-code-fg: #d5d9de;
-  --mint-code-bg: #2a2d31;
-  --mint-quote-fg: #a3a9b1;
+  --mint-selection: #463873;
+  --mint-heading-fg: #f7f3fb;
+  --mint-link: #b9a3ff;
+  --mint-code-fg: #dcd4e6;
+  --mint-code-bg: #2a2235;
+  --mint-quote-fg: #b3a9c0;
   --mint-highlight-bg: #5c4f1a;
   --mint-find-match: #8a6d0066;
   --mint-find-current: #b8741a;

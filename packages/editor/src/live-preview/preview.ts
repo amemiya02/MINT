@@ -467,9 +467,9 @@ const previewTheme = EditorView.baseTheme({
     boxShadow: "inset 0 0 0 1px var(--mint-line, rgba(127, 127, 127, 0.14))",
   },
   ".cm-mint-link": {
-    color: "var(--mint-link, #2f7d6d)",
+    color: "var(--mint-link, #5b36c2)",
     textDecoration: "underline",
-    textDecorationColor: "color-mix(in srgb, var(--mint-link, #2f7d6d) 45%, transparent)",
+    textDecorationColor: "color-mix(in srgb, var(--mint-link, #5b36c2) 45%, transparent)",
     textDecorationThickness: "1px",
     textUnderlineOffset: "3px",
   },

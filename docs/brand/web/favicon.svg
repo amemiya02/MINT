@@ -1,8 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="title">
-  <title id="title">MINT favicon (small-size cut on pine tile)</title>
-  <path id="tile" fill="#1A433B" d="M76 0 H180 C236 0 256 20 256 76 V180 C256 236 236 256 180 256 H76 C20 256 0 236 0 180 V76 C0 20 20 0 76 0 Z"/>
-  <g id="symbol" transform="translate(26,27) scale(0.797)">
-    <path id="leaves" fill="#5ECFB1" d="M22 36 A95 95 0 0 1 117 131 A95 95 0 0 1 22 36 Z M234 36 A95 95 0 0 0 139 131 A95 95 0 0 0 234 36 Z"/>
-    <path id="stems" fill="#F4FAF8" d="M22 104.3 V220 H68 V142.2 A117 117 0 0 1 22 104.3 Z M234 104.3 V220 H188 V142.2 A117 117 0 0 0 234 104.3 Z"/>
-  </g>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="MINT"><path d="M56 0H200A56 56 0 0 1 256 56V200A56 56 0 0 1 200 256H56A56 56 0 0 1 0 200V56A56 56 0 0 1 56 0Z" fill="#FFD54A"/><path d="M80 192V80H200A40 40 0 0 1 240 120V192H208V120A8 8 0 0 0 200 112H176V192H144V112H112V192Z" fill="#24123A"/><circle cx="38" cy="170" r="24" fill="#DE3315"/></svg>

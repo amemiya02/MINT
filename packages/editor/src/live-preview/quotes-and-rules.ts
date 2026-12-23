@@ -54,7 +54,7 @@ const renderer: PreviewRenderer = {
 const theme = EditorView.baseTheme({
   ".cm-mint-blockquote": {
     borderLeft:
-      "2.5px solid color-mix(in srgb, var(--mint-accent, #2f7d6d) 55%, var(--mint-border, #d0d7de))",
+      "2.5px solid color-mix(in srgb, var(--mint-accent, #5b36c2) 55%, var(--mint-border, #d0d7de))",
     paddingLeft: "1em",
     color: "var(--mint-quote-fg, inherit)",
   },

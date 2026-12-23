@@ -18,17 +18,17 @@ export const codeTokens: readonly CodeToken[] = [
   {
     tag: [tags.keyword, tags.modifier, tags.operatorKeyword],
     className: "cm-mint-code-keyword",
-    style: { color: "var(--mint-accent, #2f7d6d)", fontWeight: "600" },
+    style: { color: "var(--mint-accent, #5b36c2)", fontWeight: "600" },
   },
   {
     tag: [tags.string, tags.regexp, tags.special(tags.string)],
     className: "cm-mint-code-string",
-    style: { color: "var(--mint-link, #2f7d6d)" },
+    style: { color: "var(--mint-link, #5b36c2)" },
   },
   {
     tag: [tags.number, tags.bool, tags.null, tags.atom],
     className: "cm-mint-code-number",
-    style: { color: "var(--mint-accent, #2f7d6d)" },
+    style: { color: "var(--mint-accent, #5b36c2)" },
   },
   {
     tag: [tags.comment, tags.docComment],

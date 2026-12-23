@@ -1,6 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="title">
-  <title id="title">MINT logo symbol (black)</title>
-  <g id="symbol">
-    <path fill="#111111" d="M28 42 A91 91 0 0 1 119 133 A91 91 0 0 1 28 42 Z M228 42 A91 91 0 0 0 137 133 A91 91 0 0 0 228 42 Z M28 102 V214 H72 V140.3 A109 109 0 0 1 28 102 Z M228 102 V214 H184 V140.3 A109 109 0 0 0 228 102 Z"/>
-  </g>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 66 238 124" role="img" aria-label="MINT"><g transform="translate(0 -10) scale(1)"><circle cx="28" cy="172" r="28" fill="#000000"/><g transform="translate(74 0) scale(1)"><path d="M0 200V76H50A50 50 0 0 1 82 87.6A50 50 0 0 1 164 126V200H128V126A14 14 0 0 0 100 126V200H64V126A14 14 0 0 0 36 126V200Z" fill="#000000"/></g></g></svg>

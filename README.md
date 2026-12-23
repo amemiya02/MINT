@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="apps/desktop/src-tauri/icons/128x128@2x.png" alt="MINT’s twin-leaf logo" width="112" height="112">
+  <img src="apps/desktop/src-tauri/icons/128x128@2x.png" alt="MINT’s logo: a lowercase m after a round red dot" width="112" height="112">
 </p>
 
 <h1 align="center">MINT</h1>
@@ -9,9 +9,9 @@
 <p align="center">An open-source desktop Markdown editor with live preview.</p>
 
 <p align="center">
-  <a href="https://github.com/amemiya02/MINT/releases/latest"><img src="https://img.shields.io/github/v/release/amemiya02/MINT?display_name=tag&amp;color=2f7d6d" alt="Latest release"></a>
+  <a href="https://github.com/amemiya02/MINT/releases/latest"><img src="https://img.shields.io/github/v/release/amemiya02/MINT?display_name=tag&amp;color=5b36c2" alt="Latest release"></a>
   <a href="https://github.com/amemiya02/MINT/actions/workflows/ci.yml"><img src="https://github.com/amemiya02/MINT/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status on main"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/amemiya02/MINT?color=2f7d6d" alt="MIT license"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/amemiya02/MINT?color=5b36c2" alt="MIT license"></a>
 </p>
 
 <p align="center">

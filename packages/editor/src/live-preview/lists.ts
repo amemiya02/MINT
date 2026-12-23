@@ -105,7 +105,7 @@ const theme = EditorView.baseTheme({
   ".cm-mint-task": {
     width: "14px",
     height: "14px",
-    accentColor: "var(--mint-accent, #2f7d6d)",
+    accentColor: "var(--mint-accent, #5b36c2)",
     margin: "0 0.4em 0 0",
     verticalAlign: "middle",
     cursor: "pointer",

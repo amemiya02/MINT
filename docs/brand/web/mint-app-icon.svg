@@ -1,8 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256"><title>MINT logo</title><rect width="256" height="256" rx="57.6" fill="#1A433B"/><g transform="translate(35.84 35.84) scale(0.72)">
-  <title id="title">MINT favicon (small-size cut on pine tile)</title>
-  <path id="tile" fill="#1A433B" d="M76 0 H180 C236 0 256 20 256 76 V180 C256 236 236 256 180 256 H76 C20 256 0 236 0 180 V76 C0 20 20 0 76 0 Z"/>
-  <g id="symbol" transform="translate(26,27) scale(0.797)">
-    <path id="leaves" fill="#5ECFB1" d="M22 36 A95 95 0 0 1 117 131 A95 95 0 0 1 22 36 Z M234 36 A95 95 0 0 0 139 131 A95 95 0 0 0 234 36 Z"/>
-    <path id="stems" fill="#F4FAF8" d="M22 104.3 V220 H68 V142.2 A117 117 0 0 1 22 104.3 Z M234 104.3 V220 H188 V142.2 A117 117 0 0 0 234 104.3 Z"/>
-  </g>
-</g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="84 84 856 856" role="img" aria-label="MINT"><path d="M338 84H686C873 84 940 151 940 338V686C940 873 873 940 686 940H338C151 940 84 873 84 686V338C84 151 151 84 338 84Z" fill="#FFD54A"/><g transform="translate(232.35 211.2) scale(2.35)"><g transform="translate(0 -10) scale(1)"><circle cx="28" cy="172" r="28" fill="#DE3315"/><g transform="translate(74 0) scale(1)"><path d="M0 200V76H50A50 50 0 0 1 82 87.6A50 50 0 0 1 164 126V200H128V126A14 14 0 0 0 100 126V200H64V126A14 14 0 0 0 36 126V200Z" fill="#24123A"/></g></g></g></svg>

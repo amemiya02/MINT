@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="apps/desktop/src-tauri/icons/128x128@2x.png" alt="MINT 的双叶 Logo" width="112" height="112">
+  <img src="apps/desktop/src-tauri/icons/128x128@2x.png" alt="MINT 的 Logo：红色圆点与小写字母 m" width="112" height="112">
 </p>
 
 <h1 align="center">MINT</h1>
@@ -9,9 +9,9 @@
 <p align="center">支持实时预览的开源桌面 Markdown 编辑器。</p>
 
 <p align="center">
-  <a href="https://github.com/amemiya02/MINT/releases/latest"><img src="https://img.shields.io/github/v/release/amemiya02/MINT?display_name=tag&amp;color=2f7d6d" alt="最新版本"></a>
+  <a href="https://github.com/amemiya02/MINT/releases/latest"><img src="https://img.shields.io/github/v/release/amemiya02/MINT?display_name=tag&amp;color=5b36c2" alt="最新版本"></a>
   <a href="https://github.com/amemiya02/MINT/actions/workflows/ci.yml"><img src="https://github.com/amemiya02/MINT/actions/workflows/ci.yml/badge.svg?branch=main" alt="main 分支的 CI 状态"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/amemiya02/MINT?color=2f7d6d" alt="MIT 许可证"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/amemiya02/MINT?color=5b36c2" alt="MIT 许可证"></a>
 </p>
 
 <p align="center">

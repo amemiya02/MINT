@@ -81,7 +81,7 @@ const theme = EditorView.baseTheme({
     borderLeft: "3px solid var(--mint-border, #d0d7de)",
   },
   [`.${tocClass}-entry`]: {
-    color: "var(--mint-link, #2f7d6d)",
+    color: "var(--mint-link, #5b36c2)",
     cursor: "pointer",
     textDecoration: "none",
   },

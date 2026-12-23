@@ -39,9 +39,9 @@ const theme = EditorView.baseTheme({
   ".cm-mint-footnote-ref": {
     verticalAlign: "super",
     fontSize: "0.75em",
-    color: "var(--mint-link, #2f7d6d)",
+    color: "var(--mint-link, #5b36c2)",
   },
-  ".cm-mint-footnote-label": { color: "var(--mint-link, #2f7d6d)", fontWeight: "600" },
+  ".cm-mint-footnote-label": { color: "var(--mint-link, #5b36c2)", fontWeight: "600" },
 });
 
 /** GFM footnote references and definitions (parsed by footnote-syntax.ts when GFM is on). */

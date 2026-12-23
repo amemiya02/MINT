@@ -682,7 +682,7 @@ export const tableTheme = EditorView.baseTheme({
     whiteSpace: "pre-wrap",
   },
   ".cm-mint-table-cell:focus": {
-    boxShadow: "inset 0 0 0 2px var(--mint-accent, #2f7d6d)",
+    boxShadow: "inset 0 0 0 2px var(--mint-accent, #5b36c2)",
   },
   ".cm-mint-table-toolbar": {
     display: "flex",

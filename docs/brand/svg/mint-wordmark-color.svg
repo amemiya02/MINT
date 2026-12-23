@@ -1,9 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 460 180" width="460" height="180" role="img" aria-labelledby="title">
-  <title id="title">MINT wordmark</title>
-  <g id="wordmark" fill="#173B34">
-    <path d="M32 150 V30 H54 L88 89 L122 30 H144 V150 H124 V64 L96 112.5 H80 L52 64 V150 Z"/>
-    <path d="M176 30 H196 V150 H176 Z"/>
-    <path d="M228 150 V30 H248 L296 113 V30 H316 V150 H296 L248 67 V150 Z"/>
-    <path d="M338 30 H428 V48 H393 V150 H373 V48 H338 Z"/>
-  </g>
-</svg>

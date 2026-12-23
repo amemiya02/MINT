@@ -84,13 +84,13 @@ MINT 会在 `<html>` 上设置 `data-appearance="light"` 或 `data-appearance="d
 | 变量 | 作用 | 基础值 |
 | --- | --- | --- |
 | `--mint-bg` | 窗口和文档的背景色 | `#fdfdfc` |
-| `--mint-fg` | 主要文字颜色 | `#1f2328` |
-| `--mint-muted` | 次要文字颜色（提示、路径、状态） | `#6b717a` |
-| `--mint-border` | 分隔线和边框 | `#e3e5e8` |
-| `--mint-hover` | 鼠标悬停时的背景 | `#f1f2f4` |
-| `--mint-selected` | 选中项（当前标签页、文件树中的当前文档）的背景 | `#e3efec` |
-| `--mint-sidebar-bg` | 侧边栏背景 | `#f7f7f6` |
-| `--mint-accent` | 强调色：焦点框、复选框等 | `#2f7d6d` |
+| `--mint-fg` | 主要文字颜色 | `#24123a` |
+| `--mint-muted` | 次要文字颜色（提示、路径、状态） | `#6c6378` |
+| `--mint-border` | 分隔线和边框 | `#e6e3ea` |
+| `--mint-hover` | 鼠标悬停时的背景 | `#f3f1f6` |
+| `--mint-selected` | 选中项（当前标签页、文件树中的当前文档）的背景 | `#ece6fb` |
+| `--mint-sidebar-bg` | 侧边栏背景 | `#f7f6f8` |
+| `--mint-accent` | 强调色：焦点框、复选框等 | `#5b36c2` |
 | `--mint-error-bg` | 错误和警告提示条的背景 | `#fdecea` |
 | `--mint-error-fg` | 错误和警告提示条的文字 | `#a1260d` |
 | `--mint-notice-bg` | 提示条（如更新、外部修改提示）的背景 | `#fdf6e3` |
@@ -112,17 +112,17 @@ MINT 会在 `<html>` 上设置 `data-appearance="light"` 或 `data-appearance="d
 
 | 变量 | 作用 | 基础值 |
 | --- | --- | --- |
-| `--mint-caret` | 光标颜色 | `#1f2328` |
-| `--mint-selection` | 选区背景 | `#cfe5df` |
-| `--mint-heading-fg` | 标题文字颜色 | `#14171a` |
+| `--mint-caret` | 光标颜色 | `#24123a` |
+| `--mint-selection` | 选区背景 | `#ddd3f8` |
+| `--mint-heading-fg` | 标题文字颜色 | `#1b0c2e` |
 | `--mint-heading-weight` | 标题字重 | `650` |
 | `--mint-heading-1-size`、`--mint-heading-2-size`、`--mint-heading-3-size`、`--mint-heading-4-size`、`--mint-heading-5-size`、`--mint-heading-6-size` | 一到六级标题的字号，相对正文 | `1.75em`、`1.5em`、`1.3em`、`1.15em`、`1em`、`0.95em` |
 | `--mint-strong-fg` | 粗体文字颜色 | `inherit` |
 | `--mint-emphasis-fg` | 斜体文字颜色 | `inherit` |
-| `--mint-link` | 链接文字颜色 | `#2f7d6d` |
-| `--mint-code-fg` | 行内代码文字颜色 | `#3b4048` |
-| `--mint-code-bg` | 实时预览中行内代码的背景 | `#eff1f3` |
-| `--mint-quote-fg` | 引用块文字颜色 | `#5b616a` |
+| `--mint-link` | 链接文字颜色 | `#5b36c2` |
+| `--mint-code-fg` | 行内代码文字颜色 | `#43364f` |
+| `--mint-code-bg` | 实时预览中行内代码的背景 | `#f2f0f5` |
+| `--mint-quote-fg` | 引用块文字颜色 | `#5f566b` |
 | `--mint-highlight-bg` | 实时预览中 `==高亮==`（扩展语法）的背景 | `#fff0a6` |
 | `--mint-marker` | Markdown 标记（`#`、`**`、`>` 等）在显示时的颜色 | `#8a9099` |
 | `--mint-find-match` | 查找时所有匹配项的背景 | `#ffe58a99` |

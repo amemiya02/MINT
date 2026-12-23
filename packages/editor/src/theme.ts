@@ -57,7 +57,7 @@ const markdownTheme = EditorView.baseTheme({
   ".cm-mint-md-emphasis": { fontStyle: "italic", color: "var(--mint-emphasis-fg, inherit)" },
   ".cm-mint-md-strong": { fontWeight: "bold", color: "var(--mint-strong-fg, inherit)" },
   ".cm-mint-md-strikethrough": { textDecoration: "line-through" },
-  ".cm-mint-md-link": { color: "var(--mint-link, #2f7d6d)" },
+  ".cm-mint-md-link": { color: "var(--mint-link, #5b36c2)" },
   ".cm-mint-md-url": { color: "var(--mint-muted, #6b717a)" },
   ".cm-mint-md-code": {
     fontFamily: "var(--mint-font-code, monospace)",

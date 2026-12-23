@@ -39,8 +39,8 @@ h6 { font-size: var(--mint-heading-6-size, 0.95em); }
 p, ul, ol, blockquote, pre, table, figure { margin: 0 0 1em; }
 strong { font-weight: bold; color: var(--mint-strong-fg, inherit); }
 em { font-style: italic; color: var(--mint-emphasis-fg, inherit); }
-a { color: var(--mint-link, #2f7d6d); }
-::selection { background: var(--mint-selection, #cfe5df); }
+a { color: var(--mint-link, #5b36c2); }
+::selection { background: var(--mint-selection, #ddd3f8); }
 code, pre, kbd, samp {
   font-family: var(--mint-font-code, ui-monospace, monospace);
   color: var(--mint-code-fg, inherit);
@@ -75,7 +75,7 @@ table { border-collapse: collapse; display: block; overflow-x: auto; }
 th, td { border: 1px solid var(--mint-border, #e3e5e8); padding: 0.3em 0.7em; }
 th { font-weight: 600; }
 li.task-list-item { list-style: none; }
-li.task-list-item input[type="checkbox"] { margin: 0 0.4em 0 -1.3em; accent-color: var(--mint-accent, #2f7d6d); }
+li.task-list-item input[type="checkbox"] { margin: 0 0.4em 0 -1.3em; accent-color: var(--mint-accent, #5b36c2); }
 section.footnotes { border-top: 1px solid var(--mint-border, #e3e5e8); font-size: 0.9em; margin-top: 2em; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
 .katex-display { overflow-x: auto; overflow-y: hidden; }
