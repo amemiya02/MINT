@@ -235,7 +235,7 @@ test("requesting a rewrite sends only that change and keeps explanations in the 
     .getByRole("textbox", { name: "Rewrite instruction" })
     .fill("Say the team confirmed the result.");
   await ending.getByRole("button", { name: "Send rewrite" }).click();
-  await expect(ending.getByText("The team confirmed the result.")).toBeVisible();
+  await expect(ending.getByText("The team confirmed the result.", { exact: true })).toBeVisible();
   await expect(opening.getByText("New opening.", { exact: true })).toBeVisible();
   expect(sent[1]).toEqual([
     { role: "system", content: expect.stringContaining("<replacement>") },
