@@ -28,7 +28,6 @@ jobs:
       - uses: ./.github/actions/setup
       - run: pnpm exec biome ci .
       - run: pnpm typecheck
-      - run: pnpm test:packaging
       - run: pnpm test
 
   e2e:

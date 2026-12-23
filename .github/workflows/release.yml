@@ -8,7 +8,6 @@
 #   secret   TAURI_SIGNING_PRIVATE_KEY           updater private key
 #   secret   TAURI_SIGNING_PRIVATE_KEY_PASSWORD  its password
 #   variable TAURI_UPDATER_PUBKEY                matching public key
-# Then distribute.yml prepares the Homebrew and winget package manifests.
 name: Release
 
 on:
@@ -138,25 +137,19 @@ jobs:
     needs: build
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v5
-      # The package managers and the README link to these exact file names
-      # (packaging/render.mjs): the macOS dmgs, the Windows NSIS setup, the
-      # Linux AppImage and deb.
-      - name: Check the distributed installers are attached
+      - name: Check that the installers for every system are attached
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[].name' \
-            | node packaging/render.mjs check-assets "${GITHUB_REF_NAME#v}"
+          names=$(gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[].name')
+          missing=0
+          for end in aarch64.dmg x64.dmg x64-setup.exe amd64.AppImage amd64.deb; do
+            name="MINT_${GITHUB_REF_NAME#v}_${end}"
+            grep -Fxq "${name}" <<< "${names}" || { echo "::error::${name} is missing"; missing=1; }
+          done
+          exit "${missing}"
       # Publishing makes releases/latest (and so latest.json) point at this version.
       - name: Publish the draft release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release edit "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --draft=false --latest
-
-  distribute:
-    name: Render package manifests
-    needs: publish
-    uses: ./.github/workflows/distribute.yml
-    with:
-      tag: ${{ github.ref_name }}

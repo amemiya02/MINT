@@ -19,7 +19,6 @@ Architectural decisions live in `docs/adr/`.
 | Unit tests (editor core, Markdown package, shell checks such as the theme variable list) | `pnpm test` |
 | E2E tests (Playwright) | `pnpm test:e2e` (first time: `pnpm --filter @mint/desktop exec playwright install chromium`) |
 | Rust tests | `pnpm test:rust` |
-| Homebrew cask and winget manifest templates | `pnpm test:packaging` |
 | Type check | `pnpm typecheck` |
 | Lint and format check (Biome, rustfmt, clippy) | `pnpm lint` |
 | Auto-format | `pnpm format` |
@@ -57,7 +56,6 @@ apps/desktop/            Tauri app
   e2e/                   Playwright tests
 packages/editor/         Editor core: CodeMirror 6, no framework or platform imports
 packages/markdown/       Dialect definition and export pipeline
-packaging/               Homebrew cask and winget manifest templates (see Distribution channels)
 ```
 
 ## Rules of the road
@@ -201,37 +199,14 @@ Windows SmartScreen warns about an unrecognised app. Updates work either way.
 2. Commit, then tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
    The workflow refuses a tag that does not match `tauri.conf.json`.
 3. When the workflow finishes, the release is public and installed copies see
-   the update on their next check. Its last job generates Homebrew and winget
-   manifests (next section).
+   the update on their next check.
 
-## Distribution channels
+### Installers
 
-`release.yml` publishes installers to GitHub Releases. The AppImage and
+`release.yml` publishes the installers to GitHub Releases. The AppImage and
 `.deb` come from the Linux build on Ubuntu 22.04 and run on glibc 2.35+.
-Before publishing, the workflow checks that the installers required by the
-README and package manifests are attached. Their names are defined in
-`packaging/render.mjs` (`releaseAssets`).
-
-`packaging/` holds the Homebrew cask template and the winget manifest
-templates. `.github/workflows/distribute.yml` downloads the released `.dmg`s and
-`-setup.exe`, fills in the version and SHA-256 with `packaging/render.mjs`, and
-uploads the result as the `package-manifests` artifact. It runs after
-`release.yml`, when a release is published by hand, and from **Actions ›
-Distribute › Run workflow** with a tag. Update the templates to change future
-manifests. `pnpm test:packaging` checks them.
-
-To render the manifests locally for a published release:
-
-```sh
-mkdir -p /tmp/mint-assets
-gh release download v0.2.0 --dir /tmp/mint-assets --pattern '*.dmg' --pattern '*_x64-setup.exe'
-node packaging/render.mjs manifests 0.2.0 /tmp/mint-assets /tmp/mint-manifests
-```
-
-To publish the packages manually, copy `homebrew/Casks/mint.rb` from the
-artifact into the tap's `Casks/` directory. For winget, validate
-`winget/manifests/a/amemiya02/MINT/<version>` with `winget validate --manifest`
-and submit that version directory to `microsoft/winget-pkgs`.
+Before publishing, the workflow checks that the installers for every system are
+attached.
 
 ## Commits
 
