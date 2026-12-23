@@ -49,13 +49,14 @@ jobs:
           path: apps/desktop/test-results/
           if-no-files-found: ignore
 
-  # The backend has code of its own for each system.
+  # The backend has code of its own for each system. macOS runs on Intel machines because GitHub
+  # often has no free Apple silicon ones, and then cancels the job.
   rust:
     name: Rust (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, macos-latest, windows-latest]
+        os: [ubuntu-22.04, macos-26-intel, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
